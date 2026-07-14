@@ -109,7 +109,7 @@
   {% endif %}
   {% if client_auth_enabled %}
   <script>window.BSX_SESSION_TIMEOUT_MIN = {{ session_timeout_minutes }};</script>
-  <script src="/static/js/modules/session-heartbeat.js"></script>
+  <script src="/static/js/modules/session-heartbeat.js?v={{ static_v }}"></script>
   {% endif %}
   <!-- Memory management -->
   <script src="/static/js/modules/memory-manager.js?v={{ static_v }}"></script>
