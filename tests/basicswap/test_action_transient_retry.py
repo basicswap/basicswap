@@ -368,28 +368,10 @@ def make_activation_client():
     sc.events = []
     sc.logEvent = lambda concept, linked_id, event, msg, cursor: sc.events.append(event)
     sc.logException = lambda msg: None
-    sc.deactivated = []
-    sc.deactivateBid = lambda cursor, offer, bid: sc.deactivated.append(bid.bid_id)
     return sc, ci
 
 
 class TestBidActivationRetry(unittest.TestCase):
-    def test_unsynced_headers_retry_activation(self):
-        from basicswap.basicswap_util import EventLogTypes
-
-        sc, ci = make_activation_client()
-
-        sc.loadFromDB()
-        self.assertEqual(sc._activate_retry, {BID_ID})
-        self.assertNotIn(BID_ID, sc.swaps_in_progress)
-
-        ci._headers_synced = True
-        sc.retryBidActivation()
-        self.assertEqual(sc._activate_retry, set())
-        self.assertIn(BID_ID, sc.swaps_in_progress)
-        self.assertEqual(sc.deactivated, [])
-        self.assertNotIn(EventLogTypes.ERROR, sc.events)
-
     def test_recorded_lock_tx_inputs_locked_again(self):
         import json
 

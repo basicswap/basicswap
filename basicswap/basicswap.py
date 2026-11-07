@@ -1069,11 +1069,11 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 "last_height_checked_" + coin_name, cursor, 0
             )
             try:
-                block_check_min_time = self.getIntKV(
-                    "block_check_min_time_" + coin_name, cursor
+                block_check_min_height = self.getIntKV(
+                    "block_check_min_height_" + coin_name, cursor
                 )
             except Exception as e:  # noqa: F841
-                block_check_min_time = 0xFFFFFFFFFFFFFFFF
+                block_check_min_height = 0xFFFFFFFFFFFFFFFF
         finally:
             self.closeDB(cursor)
 
@@ -1096,7 +1096,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             "watched_outputs": [],
             "watched_scripts": [],
             "last_height_checked": last_height_checked,
-            "block_check_min_time": block_check_min_time,
+            "block_check_min_height": block_check_min_height,
             "use_segwit": chain_client_settings.get("use_segwit", default_segwit),
             "use_csv": chain_client_settings.get("use_csv", default_csv),
             "core_version_group": chain_client_settings.get("core_version_group", 0),
@@ -9081,8 +9081,6 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         if tx_height < 1:
             tx_height = self.lookupChainHeight(coin_type)
 
-        block_header = ci.getBlockHeaderFromHeight(tx_height)
-        block_time = block_header["time"]
         cc = self.coin_clients[coin_type]
         if (
             len(cc["watched_outputs"]) == 0
@@ -9090,13 +9088,13 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             and len(cc["watched_scripts"]) == 0
         ):
             cc["last_height_checked"] = tx_height
-            cc["block_check_min_time"] = block_time
-            self.setIntKV("block_check_min_time_" + coin_name, block_time, cursor)
+            cc["block_check_min_height"] = tx_height
+            self.setIntKV("block_check_min_height_" + coin_name, tx_height, cursor)
             self.log.debug(f"Start checking {coin_name} chain at height {tx_height}")
         elif cc["last_height_checked"] > tx_height:
             cc["last_height_checked"] = tx_height
-            cc["block_check_min_time"] = block_time
-            self.setIntKV("block_check_min_time_" + coin_name, block_time, cursor)
+            cc["block_check_min_height"] = tx_height
+            self.setIntKV("block_check_min_height_" + coin_name, tx_height, cursor)
             self.log.debug(
                 f"Rewind {coin_name} chain last height checked to {tx_height}"
             )
@@ -11880,7 +11878,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
 
         chain_blocks = ci.getChainHeight()
         last_height_checked: int = c["last_height_checked"]
-        block_check_min_time: int = c["block_check_min_time"]
+        block_check_min_height: int = c["block_check_min_height"]
         self.log.debug(
             f"{ci.ticker()} chain_blocks, last_height_checked {chain_blocks} {last_height_checked}."
         )
@@ -11917,7 +11915,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     self.logException(f"getblock error {e}")
                     break
 
-            if block_check_min_time > block["time"] or last_height_checked < 1:
+            if block["height"] <= block_check_min_height or last_height_checked < 1:
                 pass
             elif not self.haveCheckedPrevBlock(ci, c, block):
                 last_height_checked -= 1
