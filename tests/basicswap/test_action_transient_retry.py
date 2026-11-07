@@ -298,20 +298,9 @@ def make_activation_client():
     ci = BTCInterface(coin_settings, "regtest")
     ci._log = BSXLogger("test")
     ci._connection_type = "electrum"
-    backend = SimpleNamespace(_server=SimpleNamespace(primary_key=lambda: "a"))
+    backend = SimpleNamespace()
     ci._backend = backend
     ci.getBackend = lambda: backend
-    ci._header_syncs = {"a": object()}
-    header = {
-        "version": 1,
-        "prev_block_hash": "00" * 32,
-        "merkle_root": "00" * 32,
-        "timestamp": 1700000000,
-        "bits": 0x207FFFFF,
-        "nonce": 0,
-        "block_height": 100,
-    }
-    ci._readHeaderElectrum = lambda sync, height: header
 
     offer = Offer(
         offer_id=b"offer",
@@ -383,7 +372,6 @@ class TestBidActivationRetry(unittest.TestCase):
         )
 
         sc, ci = make_activation_client()
-        ci._headers_synced = True
         tx = CTransaction()
         tx.vin.append(CTxIn(COutPoint(5, 1)))
         tx.vin.append(CTxIn(COutPoint(6, 2)))
