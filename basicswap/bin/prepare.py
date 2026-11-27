@@ -81,6 +81,7 @@ from basicswap.interface.pivx.core import prepare_module as pivx_prepare
 from basicswap.interface.firo.core import prepare_module as firo_prepare
 from basicswap.interface.doge.core import prepare_module as doge_prepare
 from basicswap.interface.nmc.core import prepare_module as nmc_prepare
+from basicswap.interface.north.core import prepare_module as north_prepare
 from basicswap.network.nostr.prepare import prepare_module as nostr_prepare
 from basicswap.network.simplex.prepare import prepare_module as simplex_prepare
 
@@ -97,6 +98,7 @@ coin_prepare_modules = {
     "wownero": wow_prepare,
     "pivx": pivx_prepare,
     "firo": firo_prepare,
+    "truenorth": north_prepare,
 }
 
 electrum_supported_coins = {
@@ -163,6 +165,11 @@ known_coins = {
         doge_prepare.version,
         doge_prepare.version_tag,
         doge_prepare.signers.keys(),
+    ),
+    "truenorth": (
+        north_prepare.version,
+        north_prepare.version_tag,
+        north_prepare.signers.keys(),
     ),
 }
 
@@ -350,7 +357,7 @@ def getWalletName(coin_params: str, default_name: str, prefix_override=None) -> 
 
 def getDescriptorWalletOption(coin_params):
     ticker: str = coin_params["ticker"]
-    default_option: bool = True if ticker in ("BTC", "NMC") else False
+    default_option: bool = True if ticker in ("BTC", "NMC", "NORTH") else False
     return toBool(os.getenv(ticker + "_USE_DESCRIPTORS", default_option))
 
 
@@ -1788,6 +1795,7 @@ def main():
         "firo": firo_prepare.getConfigSegment(prepare_ctx),
         "bitcoincash": bch_prepare.getConfigSegment(prepare_ctx),
         "dogecoin": doge_prepare.getConfigSegment(prepare_ctx),
+        "truenorth": north_prepare.getConfigSegment(prepare_ctx),
     }
     for c in evm_contract_coins:
         chainclients[chainparams[c]["name"]] = getEvmConfigSegment(c, chain)
@@ -1840,7 +1848,7 @@ def main():
 
         ticker: str = coin_params["ticker"]
         if getDescriptorWalletOption(coin_params):
-            if coin_id not in (Coins.BTC, Coins.NMC):
+            if coin_id not in (Coins.BTC, Coins.NMC, Coins.NORTH):
                 raise ValueError(f"Descriptor wallet unavailable for {coin_name}")
 
             coin_settings["use_descriptors"] = True
