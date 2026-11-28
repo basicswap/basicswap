@@ -24,6 +24,7 @@ block, and its end a margin away.
 """
 
 import json
+import traceback
 
 from basicswap.util import ensure, TemporaryError
 from basicswap.chainparams import Coins
@@ -841,10 +842,19 @@ def processEvmXmrBidAccept(self, msg) -> None:
         bid.setState(BidStates.BID_RECEIVING_ACC)
         self.saveBidInSession(bid.bid_id, bid, cursor, evm_swap)
         self.log.info(f"Receiving EVM_XMR_BID_ACCEPT_LF {self.log.id(bid_id)}")
-        if _xmrInterface(self, offer).curve_type() != Curves.ed25519:
-            receiveEvmXmrBidAccept(self, bid, cursor)
     finally:
         self.closeDB(cursor)
+    if _xmrInterface(self, offer).curve_type() != Curves.ed25519:
+        try:
+            try:
+                cursor = self.openDB()
+                receiveEvmXmrBidAccept(self, bid, cursor)
+            finally:
+                self.closeDB(cursor)
+        except Exception as ex:
+            if self.debug_logs:
+                self.log.error(traceback.format_exc())
+            self.setBidError(bid, str(ex))
 
 
 def receiveEvmXmrBidAccept(self, bid, cursor) -> None:
