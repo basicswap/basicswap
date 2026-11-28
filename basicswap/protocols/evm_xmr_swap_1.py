@@ -252,7 +252,6 @@ def _checkPeerKeys(self, ci_xmr, evm_swap, peer_is_evm: bool, offer_id: bytes) -
     else:
         pkbs = ci_xmr.verifyKeyProof(proof, _keyProofMessage(peer_is_evm), offer_id)
         pkas = pkbs
-    evmkeys.commitment(pkas)
     ensure(ci_xmr.verifyPubkey(pkbs), "Invalid peer spend pubkey")
     setattr(evm_swap, f"{peer}_pkas", pkas)
     setattr(evm_swap, f"{peer}_pkbs", pkbs)
