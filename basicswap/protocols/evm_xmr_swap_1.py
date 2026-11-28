@@ -1349,6 +1349,7 @@ def sendXmrLockForEvm(self, bid_id: bytes, cursor) -> None:
         # Too late to send it, it only counts if it was sent in time
         if _findXmrLock(self, offer, bid, evm_swap, cursor):
             b_lock_txid = evm_swap.b_lock_tx_id
+            b_lock_vout = bid.getLockTXBVout()
         elif recorded is not None and ci_xmr.isWalletTransaction(
             bytes.fromhex(recorded["tx"])
         ):
