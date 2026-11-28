@@ -1237,7 +1237,13 @@ def js_offer_fee_estimate(self, url_split, post_string, is_json) -> bytes:
     ci_from = swap_client.ci(coin_from)
 
     rv = {"coin_from": ci_from.ticker(), "fee": None}
+    amount = get_data_entry_or(post_data, "amount", None)
     try:
+        if amount is not None and coin_from in swap_client.xmr_based_coins:
+            lock_tx_fee: int = ci_from.estLockTxsFee(ci_from.make_int(amount, r=1), 1)
+            rv["fee"] = ci_from.format_amount(lock_tx_fee)
+            rv["fee_src"] = "lock_tx"
+            return bytes(json.dumps(rv), "UTF-8")
         if coin_from in swap_client.evm_contract_coins:
             # fee is what each open swap holds back: its fees and refund reserve
             gas_price: int = ci_from.rpc.gas_price()

@@ -116,12 +116,12 @@ def get_wallet_info(coin_ticker):
     return _wallet_info_cache[coin_ticker]
 
 
-def get_fee_reserve(coin_from_id, coin_to_id, multiplier):
-    key = (coin_from_id, coin_to_id)
+def get_fee_reserve(coin_from_id, coin_to_id, amount, multiplier):
+    key = (coin_from_id, coin_to_id, amount)
     if key not in _fee_reserve_cache:
         est = read_json_api(
             "offerfeeestimate",
-            {"coin_from": coin_from_id, "coin_to": coin_to_id},
+            {"coin_from": coin_from_id, "coin_to": coin_to_id, "amount": amount},
         )
         fee = est.get("fee") if isinstance(est, dict) else None
         _fee_reserve_cache[key] = None if fee is None else float(fee) * multiplier
@@ -1004,8 +1004,14 @@ def process_offers(args, config, script_state) -> None:
             min_offer_amount: float = float(
                 offer_template.get("amount_step", max_offer_amount)
             )
+            offer_ceiling: float = max_offer_amount
+            if template_fixed_remaining is not None:
+                offer_ceiling = min(max_offer_amount, template_fixed_remaining)
             fee_reserve = get_fee_reserve(
-                coin_from_data["id"], coin_to_data["id"], config["fee_reserve_mult"]
+                coin_from_data["id"],
+                coin_to_data["id"],
+                offer_ceiling,
+                config["fee_reserve_mult"],
             )
             if fee_reserve is None:
                 print(
@@ -1019,9 +1025,6 @@ def process_offers(args, config, script_state) -> None:
             )
             spendable_balance: float = wallet_balance - template_in_flight
 
-            offer_ceiling: float = max_offer_amount
-            if template_fixed_remaining is not None:
-                offer_ceiling = min(max_offer_amount, template_fixed_remaining)
             min_viable_amount: float = min(min_offer_amount, offer_ceiling)
 
             if spendable_balance - min_viable_amount <= min_wallet_from_amount:
