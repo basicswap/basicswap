@@ -17,7 +17,7 @@ import logging
 import os
 import unittest
 
-from basicswap.basicswap_util import BidStates, SwapTypes
+from basicswap.basicswap_util import ActionTypes, BidStates, EventLogTypes, SwapTypes
 from basicswap.bidplanner import FILL_RECEIVE
 from basicswap.chainparams import Coins
 from basicswap.db import EvmXmrSwap
@@ -197,6 +197,84 @@ class Test(BaseTest):
         )
         # Each offerer locks its own XMR
         self.assertEqual(len(self._xmrLockTxids(sc1, bid_ids)), 2)
+
+    def test_05_timed_out_evm_bid_sends_no_lock(self):
+        logging.info("---------- Test a timed-out EVM bid never sends its lock")
+        sc0, sc1 = self.swap_clients[0], self.swap_clients[1]
+        ci_eth = sc0.ci(Coins.ETH)
+        address: str = ci_eth.account.address
+        nonce_before: int = ci_eth.rpc.get_transaction_count(address)
+        max_fee = ci_eth.getMaxFeePerGas()
+        old_check_expired_seconds = sc0.check_expired_seconds
+        self._waitXmrWalletsSynced()
+        try:
+            # Below the gas price, so the lock fails to sign and stays queued
+            ci_eth.setMaxFeePerGas(1)
+            offer_id = sc0.postOffer(
+                Coins.ETH,
+                Coins.XMR,
+                ETH_COIN,
+                XMR_COIN // 2,
+                ETH_COIN,
+                SwapTypes.EVM_XMR_SWAP,
+                lock_value=LOCK_SECONDS,
+                auto_accept_bids=True,
+            )
+            wait_for_offer(test_delay_event, sc1, offer_id)
+            offer = sc1.listOffers(filters={"offer_id": offer_id})[0]
+            bid_id = sc1.postBid(offer_id, offer.amount_from)
+            wait_for_bid(
+                test_delay_event, sc0, bid_id, BidStates.BID_ACCEPTED, wait_for=120
+            )
+            queued: int = 0
+            for _ in range(60):
+                cursor = sc0.openDB()
+                try:
+                    queued = sc0.countQueuedActions(
+                        cursor, bid_id, ActionTypes.SEND_EVM_LOCK
+                    )
+                finally:
+                    sc0.closeDB(cursor, commit=False)
+                if queued:
+                    break
+                test_delay_event.wait(1)
+            self.assertGreater(queued, 0)
+            # Past its delay and the next action check: it ran, failed at the cap and
+            # stayed queued, as a sent lock would have deleted it
+            test_delay_event.wait(sc0.max_delay_event + sc0.check_actions_seconds + 2)
+            cursor = sc0.openDB()
+            try:
+                self.assertGreater(
+                    sc0.countQueuedActions(cursor, bid_id, ActionTypes.SEND_EVM_LOCK), 0
+                )
+            finally:
+                sc0.closeDB(cursor, commit=False)
+            self.assertEqual(ci_eth.rpc.get_transaction_count(address), nonce_before)
+
+            sc0.setMockTimeOffset(2 * 3600)
+            sc0.check_expired_seconds = 2
+            wait_for_bid(
+                test_delay_event, sc0, bid_id, BidStates.SWAP_TIMEDOUT, wait_for=60
+            )
+            ci_eth.setMaxFeePerGas(max_fee)
+            # Several retry delays, the dropped action would have sent the lock by now
+            test_delay_event.wait(30)
+
+            self.assertEqual(ci_eth.rpc.get_transaction_count(address), nonce_before)
+            bid = sc0.getBid(bid_id)
+            self.assertEqual(BidStates(bid.state), BidStates.SWAP_TIMEDOUT)
+            cursor = sc0.openDB()
+            try:
+                self.assertEqual(sc0.countQueuedActions(cursor, bid_id, None), 0)
+                self.assertEqual(
+                    sc0.countBidEvents(bid, EventLogTypes.EVM_LOCK_TX_SENT, cursor), 0
+                )
+            finally:
+                sc0.closeDB(cursor, commit=False)
+        finally:
+            ci_eth.setMaxFeePerGas(max_fee)
+            sc0.setMockTimeOffset(0)
+            sc0.check_expired_seconds = old_check_expired_seconds
 
 
 if __name__ == "__main__":
