@@ -33,6 +33,7 @@ from basicswap.interface.evm.codec import (
     to_checksum_address,
 )
 from basicswap.interface.evm.keys import commitment
+from basicswap.util import TemporaryError
 from basicswap.util.ecc import ep
 
 _ABI_DIR = os.path.dirname(__file__)
@@ -195,8 +196,13 @@ class SwapContract:
     def completion(self, swap: tuple):
         """("CLAIMED" | "REFUNDED", secret) for a completed swap."""
         secret: bytes = self.call("secrets", self.swap_id(swap))
-        claimed: bool = commitment(PublicKey.from_secret(secret).format()) == swap[2]
-        return ("CLAIMED" if claimed else "REFUNDED"), secret
+        hashed: bytes = commitment(PublicKey.from_secret(secret).format())
+        if hashed == swap[2]:
+            return "CLAIMED", secret
+        if hashed == swap[3]:
+            return "REFUNDED", secret
+        # The contract stores only a secret one commitment accepts, so the node's answer is wrong
+        raise TemporaryError("Revealed secret matches neither commitment")
 
 
 class SwapCreator(SwapContract):
