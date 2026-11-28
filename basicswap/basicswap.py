@@ -8077,15 +8077,7 @@ class BasicSwap(BaseApp, BSXNetwork, UIApp):
 
     def timeoutBid(self, bid_id: bytes, cursor=None) -> None:
         self.log.info(f"Bid {self.log.id(bid_id)} timed-out")
-        try:
-            use_cursor = self.openDB(cursor)
-            self.removeQueuedActions(use_cursor, bid_id, None)
-            self.deactivateBidForReason(
-                bid_id, BidStates.SWAP_TIMEDOUT, cursor=use_cursor
-            )
-        finally:
-            if cursor is None:
-                self.closeDB(use_cursor)
+        self.deactivateBidForReason(bid_id, BidStates.SWAP_TIMEDOUT, cursor=cursor)
 
     def setBidError(
         self,
@@ -11990,12 +11982,11 @@ class BasicSwap(BaseApp, BSXNetwork, UIApp):
         return q[0]
 
     def removeQueuedActions(self, cursor, bid_id: bytes, action_type) -> None:
-        """action_type None removes all of the bid's actions."""
         query: str = (
-            "UPDATE actions SET active_ind = 2" if self.debug else "DELETE FROM actions"
-        ) + " WHERE linked_id = :linked_id"
-        if action_type is not None:
-            query += " AND action_type = :action_type"
+            "DELETE FROM actions WHERE linked_id = :linked_id AND action_type = :action_type"
+        )
+        if self.debug:
+            query = "UPDATE actions SET active_ind = 2 WHERE linked_id = :linked_id AND action_type = :action_type"
         cursor.execute(query, {"linked_id": bid_id, "action_type": action_type})
 
     def isBidTransientError(self, bid_id: bytes, ex, cursor) -> bool:
