@@ -4473,6 +4473,9 @@ class BasicSwap(BaseApp, BSXNetwork, UIApp):
                 evm_xmr_swap_1.ensureEvmFunds(
                     self, ci.coin_type(), ensure_balance + estimated_fee
                 )
+            elif swap_type == SwapTypes.EVM_XMR_SWAP:
+                # The follower's lock is a plain send to the joint address
+                ci.ensureFunds(ensure_balance + estimated_fee)
             elif ci.useBackend():
                 self.log.debug(
                     f"Electrum mode: skipping balance check for {ci.coin_name()}"
@@ -4691,7 +4694,12 @@ class BasicSwap(BaseApp, BSXNetwork, UIApp):
             # If a prefunded txn is not used, check that the wallet balance can cover the tx fee.
             if "prefunded_itx" not in extra_options:
                 if swap_type == SwapTypes.EVM_XMR_SWAP:
-                    self.ensureWalletCanSend(ci_from, swap_type, int(amount), 0)
+                    estimated_fee: int = 0
+                    if coin_from_t not in self.evm_contract_coins:
+                        estimated_fee = evm_xmr_swap_1.followerLockFee(self, ci_from)
+                    self.ensureWalletCanSend(
+                        ci_from, swap_type, int(amount), estimated_fee
+                    )
                 else:
                     # TODO: Better tx size estimate, xmr_swap_b_lock_tx_vsize could be larger than xmr_swap_b_lock_spend_tx_vsize
                     estimated_fee: int = ci_from.feeForVSize(

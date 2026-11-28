@@ -106,6 +106,10 @@ def _lockFeeRate(self, ci_xmr) -> int:
     return ci_xmr.make_int(fee_rate)
 
 
+def followerLockFee(self, ci_xmr) -> int:
+    return ci_xmr.feeForVSize(_lockFeeRate(self, ci_xmr), ci_xmr.est_lock_tx_vsize())
+
+
 def _debugTweak(self, bid, cursor) -> None:
     if self.countBidEvents(bid, EventLogTypes.DEBUG_TWEAK_APPLIED, cursor) < 1:
         self.logBidEvent(
@@ -522,15 +526,23 @@ def postEvmXmrBid(
         evm_coin = evmCoin(self, coin_from, coin_to)
         we_are_evm: bool = weAreEvmSide(self, offer, bid)
         ci_evm = self.ci(evm_coin)
+        ci_xmr = _xmrInterface(self, offer)
         if we_are_evm:
             ensureEvmFunds(self, evm_coin, amount_to)
+        else:
+            self.ensureWalletCanSend(
+                ci_xmr,
+                offer.swap_type,
+                amount_to,
+                followerLockFee(self, ci_xmr),
+                for_offer=False,
+            )
         evm_swap = EvmXmrSwap(
             evm_coin=int(evm_coin),
             contract_address=ci_evm.getContractAddress(),
         )
         ensureContractUnblocked(ci_evm, evm_swap.contract_address)
         self.setMsgSplitInfo(evm_swap)
-        ci_xmr = _xmrInterface(self, offer)
         bid.chain_b_height_start = _xmrRestoreHeight(self, ci_xmr, cursor)
         dleag: bytes = _setOwnKeys(
             self, ci_xmr, evm_swap, bid_created_at, we_are_evm, offer.offer_id, cursor
@@ -735,12 +747,21 @@ def acceptEvmXmrBid(self, bid_id: bytes, cursor=None) -> None:
         ensureContractUnblocked(self.ci(evm_swap.evm_coin), evm_swap.contract_address)
 
         we_are_evm: bool = weAreEvmSide(self, offer, bid)
+        ci_xmr = _xmrInterface(self, offer)
+        # Adaptor-sig funds its lock tx here; the escrow and the follower's lock
+        # are sent after the accept
         if we_are_evm:
-            # Adaptor-sig funds its lock tx here; the escrow is sent after the accept
             ensureEvmFunds(
                 self, evm_swap.evm_coin, evmAmountsForBid(self, offer, bid)[0], bid_id
             )
-        ci_xmr = _xmrInterface(self, offer)
+        else:
+            self.ensureWalletCanSend(
+                ci_xmr,
+                offer.swap_type,
+                evmAmountsForBid(self, offer, bid)[1],
+                followerLockFee(self, ci_xmr),
+                for_offer=False,
+            )
         dleag: bytes = _setOwnKeys(
             self,
             ci_xmr,
