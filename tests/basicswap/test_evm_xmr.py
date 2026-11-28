@@ -691,6 +691,48 @@ class EvmXmrDriverTest(unittest.TestCase):
         self.assertEqual(xmr.step(), BidStates.XMR_SWAP_SCRIPT_COIN_LOCKED)
         self.assertEqual(len(ledger.locks), 1)
 
+    def test_17_ready_reorged_out(self):
+        evm, xmr, ledger = self._locked()
+        self.assertEqual(evm.step(), BidStates.XMR_SWAP_NOSCRIPT_COIN_LOCKED)
+        snapshot = self.anvil.rpc.request("evm_snapshot")
+        self.assertEqual(evm.step(), BidStates.XMR_SWAP_LOCK_RELEASED)
+        # setReady is in the latest block, below the XMR side's confirmed height
+        xmr._eth.blocks_confirmed = 2
+        self.assertEqual(xmr.step(), BidStates.XMR_SWAP_SCRIPT_COIN_LOCKED)
+
+        # A reorg drops setReady and a hostile EVM side refunds before timeout1
+        self.anvil.rpc.request("evm_revert", [snapshot])
+        evm_swap = evm._store[EvmXmrSwap]
+        swap = ethdrv._swap(evm, evm._store[Offer], evm._store[Bid], evm_swap)
+        rpc = evm._eth.rpc
+        tx_hash, raw = ethdrv._contract(evm, evm_swap).sign_refund(
+            evm._eth.account,
+            swap,
+            evm_swap.evm_kbs,
+            rpc.get_transaction_count(evm._eth.account.address),
+        )
+        rpc.broadcast(tx_hash, raw)
+        rpc.wait_receipt(tx_hash)
+
+        self.assertEqual(xmr.step(), BidStates.XMR_SWAP_FAILED_REFUNDED)
+        self.assertIsNone(xmr._eth.signedHandle(xmr._store[Bid].bid_id, "claim"))
+        self.assertEqual(list(ledger.spends.values()), ["xmr_xmr_wallet"])
+
+    def test_18_evm_lock_reorged_out(self):
+        evm, xmr, ledger = self._pair()
+        snapshot = self.anvil.rpc.request("evm_snapshot")
+        self.assertEqual(evm.step(), BidStates.XMR_SWAP_SCRIPT_COIN_LOCKED)
+        self._deliver_lock(evm, xmr)
+        # The lock is in the latest block, below the XMR side's confirmed depth
+        xmr._eth.blocks_confirmed = 2
+        self.assertEqual(xmr.step(), BidStates.XMR_SWAP_SCRIPT_COIN_LOCKED)
+        self.assertEqual(ledger.locks, {})
+
+        self.anvil.rpc.request("evm_revert", [snapshot])
+        with self.assertRaisesRegex(TemporaryError, "EVM lock receipt not available"):
+            xmr.step()
+        self.assertEqual(ledger.locks, {})
+
 
 class EvmXmrFactoryDriverTest(EvmXmrDriverTest):
     DESIGN = "swapfactory"
