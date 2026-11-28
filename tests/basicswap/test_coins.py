@@ -262,6 +262,9 @@ class Test(TestFunctions):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
+        if Coins.PART in (cls.test_coin_a, cls.test_coin_b):
+            # A stake turns node 1's spendable PART into an immature coinstake its lock can't use
+            cls.callpartrpc(1, "reservebalance", [True, 1000000])
         initial_amount: float = 200.0
 
         wallets_password: str = os.getenv("TEST_WALLET_ENCRYPTION_PWD", None)
@@ -360,8 +363,13 @@ class Test(TestFunctions):
                 mnemonics[i] if i < len(mnemonics) else None,
                 num_nodes=NUM_NODES,
                 use_rpcauth=True,
-                # do_test_03_follower_recover_a_lock_tx needs the swipe tx mercy output
-                extra_settings={"min_sequence_lock_seconds": 10, "altruistic": True},
+                extra_settings={
+                    "min_sequence_lock_seconds": 10,
+                    # do_test_03_follower_recover_a_lock_tx needs the swipe tx mercy output
+                    "altruistic": True,
+                    # Each anon input needs its own ring of distinct outputs, and the rig has few
+                    "chainclients": {"particl": {"anon_tx_ring_size": 5}},
+                },
                 port_ofs=PORT_OFS,
                 extra_args=extra_args,
             )
@@ -380,8 +388,6 @@ class Test(TestFunctions):
         self.do_test_01_full_swap(self.test_coin_a, self.test_coin_b)
 
     def test_02_leader_recover_a_lock_tx(self):
-        if self.isEvmPair():
-            return self.do_test_evm_follower_never_locks()
         prepare_balance(
             self.delay_event,
             self.test_coin_b,
@@ -390,11 +396,11 @@ class Test(TestFunctions):
             self.port_node_0,
             True,
         )
+        if self.isEvmPair():
+            return self.do_test_evm_follower_never_locks()
         self.do_test_02_leader_recover_a_lock_tx(self.test_coin_a, self.test_coin_b)
 
     def test_03_follower_recover_a_lock_tx(self):
-        if self.isEvmPair():
-            return self.do_test_evm_claim_after_timeout1()
         prepare_balance(
             self.delay_event,
             self.test_coin_b,
@@ -403,11 +409,11 @@ class Test(TestFunctions):
             self.port_node_0,
             True,
         )
+        if self.isEvmPair():
+            return self.do_test_evm_claim_after_timeout1()
         self.do_test_03_follower_recover_a_lock_tx(self.test_coin_a, self.test_coin_b)
 
     def test_04_follower_recover_b_lock_tx(self):
-        if self.isEvmPair():
-            return self.do_test_evm_follower_recovers_after_refund()
         prepare_balance(
             self.delay_event,
             self.test_coin_b,
@@ -416,6 +422,8 @@ class Test(TestFunctions):
             self.port_node_0,
             True,
         )
+        if self.isEvmPair():
+            return self.do_test_evm_follower_recovers_after_refund()
         self.do_test_04_follower_recover_b_lock_tx(self.test_coin_a, self.test_coin_b)
 
     def test_set_destination(self):
@@ -576,10 +584,26 @@ class Test(TestFunctions):
 
     def test_07_follower_short_b_lock(self):
         self.requireEvmPair()
+        prepare_balance(
+            self.delay_event,
+            self.test_coin_b,
+            100,
+            self.port_node_1,
+            self.port_node_0,
+            True,
+        )
         self.do_test_evm_follower_short_lock(DebugTypes.CREATE_INVALID_COIN_B_LOCK)
 
     def test_08_follower_b_lock_send_missed(self):
         self.requireEvmPair()
+        prepare_balance(
+            self.delay_event,
+            self.test_coin_b,
+            100,
+            self.port_node_1,
+            self.port_node_0,
+            True,
+        )
         self.do_test_evm_follower_short_lock(DebugTypes.B_LOCK_TX_MISSED_SEND)
 
 
