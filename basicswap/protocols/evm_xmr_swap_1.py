@@ -1369,6 +1369,22 @@ def sendXmrLockForEvm(self, bid_id: bytes, cursor) -> None:
             batch = _xmrLockBatch(self, ci_xmr, bid, evm_swap, now, cursor)
             if batch is None:
                 return
+        if (
+            bid.debug_ind
+            in (DebugTypes.CREATE_INVALID_COIN_B_LOCK, DebugTypes.B_LOCK_TX_MISSED_SEND)
+            and self.countBidEvents(bid, EventLogTypes.DEBUG_TWEAK_APPLIED, cursor) < 1
+        ):
+            # Saved before publishing, so a retry looks for the amount sent
+            if Coins(offer.coin_from) in self.evm_contract_coins:
+                bid.amount_to -= int(bid.amount_to * 0.1)
+            else:
+                bid.amount -= int(bid.amount * 0.1)
+            self.log.debug(
+                f"EVM bid {self.log.id(bid_id)}: Debug {bid.debug_ind} - Reducing lock b txn amount by 10% to {ci_xmr.format_amount(evmAmountsForBid(self, offer, bid)[1])}."
+            )
+            _debugTweak(self, bid, cursor)
+            self.saveBidInSession(bid_id, bid, cursor, evm_swap, save_in_progress=offer)
+            self.commitDB()
         _, xmr_pico = evmAmountsForBid(self, offer, bid)
         kbv, Kbs = sharedKeys(self, ci_xmr, evm_swap)
         fee_rate: int = _lockFeeRate(self, ci_xmr)
@@ -1413,6 +1429,17 @@ def sendXmrLockForEvm(self, bid_id: bytes, cursor) -> None:
                         f"No answer publishing the {ci_xmr.ticker_mainnet()} lock for bid {self.log.id(bid_id)}."
                     )
                 b_lock_txid = bytes.fromhex(published)
+            if (
+                bid.debug_ind == DebugTypes.B_LOCK_TX_MISSED_SEND
+                and self.countBidEvents(
+                    bid, EventLogTypes.FAILED_TX_B_LOCK_PUBLISH, cursor
+                )
+                < 1
+            ):
+                self.log.debug(
+                    f"EVM bid {self.log.id(bid_id)}: Debug {bid.debug_ind} - Losing {ci_xmr.ticker_mainnet()} lock tx {self.log.id(b_lock_txid)}."
+                )
+                raise TemporaryError("Fail for debug event")
         except Exception as ex:
             self.logBidEvent(
                 bid_id, EventLogTypes.FAILED_TX_B_LOCK_PUBLISH, str(ex), cursor

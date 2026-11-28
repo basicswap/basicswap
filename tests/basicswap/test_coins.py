@@ -67,6 +67,37 @@ from tests.basicswap.test_persistent import (
 from tests.basicswap.util.mnemonics import mnemonics
 
 logger = logging.getLogger()
+
+
+def getBalance(js_wallets, coin) -> float:
+    if coin == Coins.PART_BLIND:
+        coin_ticker: str = "PART"
+        balance_type: str = "blind_balance"
+        unconfirmed_name: str = "blind_unconfirmed"
+    elif coin == Coins.PART_ANON:
+        coin_ticker: str = "PART"
+        balance_type: str = "anon_balance"
+        unconfirmed_name: str = "anon_pending"
+    elif coin == Coins.PART:
+        # PART stakes during the tests, moving the staked output's whole
+        # value out of the spendable balance until the coinstake matures.
+        coin_wallet = js_wallets[coin.name]
+        return (
+            float(coin_wallet["balance"])
+            + float(coin_wallet["unconfirmed"])
+            + float(coin_wallet.get("immature", 0.0))
+            + float(coin_wallet.get("staked", 0.0))
+        )
+    else:
+        coin_ticker: str = coin.name
+        balance_type: str = "balance"
+        unconfirmed_name: str = "unconfirmed"
+
+    return float(js_wallets[coin_ticker][balance_type]) + float(
+        js_wallets[coin_ticker][unconfirmed_name]
+    )
+
+
 logger.level = logging.DEBUG
 if not len(logger.handlers):
     logger.addHandler(logging.StreamHandler(sys.stdout))
@@ -87,14 +118,22 @@ class Test(TestFunctions):
         if self.isEvmPair():
             self.skipTest("adaptor-signature case")
 
-    def evmBid(self, evm_side_debug=None, follower_debug=None) -> tuple:
-        """Node 0 offers coin A for coin B, node 1 bids; each side's debug state
-        goes on its own bid before node 0 accepts."""
-        evm_port, follower_port = (
+    def requireEvmPair(self):
+        if not self.isEvmPair():
+            self.skipTest("EVM case")
+
+    def evmPorts(self) -> tuple:
+        """(EVM side's port, follower's port)"""
+        return (
             (self.port_node_0, self.port_node_1)
             if self.test_coin_a in evm_contract_coins
             else (self.port_node_1, self.port_node_0)
         )
+
+    def evmBid(self, evm_side_debug=None, follower_debug=None) -> tuple:
+        """Node 0 offers coin A for coin B, node 1 bids; each side's debug state
+        goes on its own bid before node 0 accepts."""
+        evm_port, follower_port = self.evmPorts()
         data = {
             "addr_from": "-1",
             "coin_from": getTickerFromCoinId(self.test_coin_a),
@@ -177,6 +216,48 @@ class Test(TestFunctions):
             BidStates.XMR_SWAP_FAILED_REFUNDED,
             240,
         )
+
+    def do_test_evm_follower_short_lock(self, follower_debug):
+        evm_port, follower_port = self.evmPorts()
+        follower_coin = (
+            self.test_coin_b
+            if self.test_coin_a in evm_contract_coins
+            else self.test_coin_a
+        )
+        balance_before = getBalance(
+            read_json_api(follower_port, "wallets"), follower_coin
+        )
+        bid_id, _, _ = self.evmBid(follower_debug=follower_debug)
+        for _ in range(120):
+            bid = read_json_api(follower_port, f"bids/{bid_id}", {"show_extra": True})
+            if any(tx["type"] == "Chain B Lock" for tx in bid.get("txns", [])):
+                break
+            self.delay_event.wait(2)
+        else:
+            raise ValueError(f"No Chain B Lock recorded for bid {bid_id}")
+        # Past the EVM side's lock deadline, short of timeout1
+        self.anvil.warp(8 * 3600)
+        wait_for_bid_states(
+            self.delay_event,
+            bid_id,
+            evm_port,
+            BidStates.XMR_SWAP_FAILED_REFUNDED,
+            follower_port,
+            BidStates.XMR_SWAP_FAILED_REFUNDED,
+            240,
+        )
+        events = [
+            e["desc"] for e in read_json_api(follower_port, f"bids/{bid_id}")["events"]
+        ]
+        assert any(e.startswith("Debug tweak applied") for e in events)
+        if follower_debug == DebugTypes.B_LOCK_TX_MISSED_SEND:
+            assert "Failed to publish lock tx B: Fail for debug event" in events
+        # A second lock would be left at the joint address
+        spent = balance_before - getBalance(
+            read_json_api(follower_port, "wallets"), follower_coin
+        )
+        max_fee: float = 0.1 if follower_coin == Coins.PART_ANON else 0.02
+        assert spent < max_fee, f"{follower_coin.name} spent {spent}"
 
     @classmethod
     def setUpClass(cls):
@@ -492,6 +573,14 @@ class Test(TestFunctions):
             240,
         )
         # TODO: check lock tx a inputs match prefunded_bid_tx
+
+    def test_07_follower_short_b_lock(self):
+        self.requireEvmPair()
+        self.do_test_evm_follower_short_lock(DebugTypes.CREATE_INVALID_COIN_B_LOCK)
+
+    def test_08_follower_b_lock_send_missed(self):
+        self.requireEvmPair()
+        self.do_test_evm_follower_short_lock(DebugTypes.B_LOCK_TX_MISSED_SEND)
 
 
 if __name__ == "__main__":
