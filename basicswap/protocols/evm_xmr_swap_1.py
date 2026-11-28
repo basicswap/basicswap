@@ -1317,12 +1317,14 @@ def sendXmrLockForEvm(self, bid_id: bytes, cursor) -> None:
     if state_name == "REFUNDED":
         _xmrSideLockEnded(self, bid_id, bid, offer, evm_swap, cursor)
         return
-    # READY when the EVM side saw a lock sent before a restart
-    ensure(state_name in ("PENDING", "READY"), f"EVM lock {state_name}")
     now: int = _chainTime(self, evm_swap)
     if not _validateEvmLock(self, offer, evm_swap, swap, now):
         self.log.debug(f"EVM lock for bid {self.log.id(bid_id)} not yet confirmed.")
         return
+    # READY when the EVM side saw a lock sent before a restart; with the lock
+    # mined, any other stage is a node behind the one that gave the receipt
+    if state_name not in ("PENDING", "READY"):
+        raise TemporaryError(f"EVM lock {state_name}")
 
     # Recorded before its first publish, which may have reached the node
     recorded = self.getStringKV(f"b_lock_tx:{bid_id.hex()}", cursor)
@@ -1674,7 +1676,9 @@ def redeemXmrForEvm(self, bid_id: bytes, cursor) -> None:
     offer = self.queryOne(Offer, cursor, {"offer_id": bid.offer_id})
 
     _, state_name, revealed = _evmLock(self, offer, bid, evm_swap)
-    ensure(state_name == "CLAIMED", f"EVM lock {state_name}, not claimed")
+    if state_name != "CLAIMED":
+        # Queued once a claim was seen, a node behind it shows the stage before
+        raise TemporaryError(f"EVM lock {state_name}, not claimed")
     ci_xmr = _xmrInterface(self, offer)
     evm_swap.xmr_kbs = _revealedKey(self, ci_xmr, revealed, evm_swap.xmr_pkbs)
 
@@ -1772,7 +1776,9 @@ def recoverXmrFromEvmRefund(self, bid_id: bytes, cursor) -> None:
     )
 
     _, state_name, revealed = _evmLock(self, offer, bid, evm_swap)
-    ensure(state_name == "REFUNDED", f"EVM lock {state_name}, not refunded")
+    if state_name != "REFUNDED":
+        # Queued once a refund was seen, a node behind it shows the stage before
+        raise TemporaryError(f"EVM lock {state_name}, not refunded")
     evm_swap.evm_kbs = _revealedKey(self, ci_xmr, revealed, evm_swap.evm_pkbs)
 
     if not _xmrLockSpendable(

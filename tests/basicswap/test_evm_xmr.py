@@ -526,7 +526,7 @@ class EvmXmrDriverTest(unittest.TestCase):
         self._deliver_lock(evm, xmr, tamper=longer_claim_window)
         bid = xmr._store[Bid]
         ethdrv.checkEvmXmrBidState(xmr, bid.bid_id, bid, xmr._store[Offer])
-        with self.assertRaisesRegex(ValueError, "EVM lock INVALID"):
+        with self.assertRaisesRegex(ValueError, "EVM lock tx created another swap"):
             xmr.run_actions()
         self.assertEqual(ledger.locks, {})
 
@@ -536,24 +536,28 @@ class EvmXmrDriverTest(unittest.TestCase):
             (
                 "escrows less",
                 lambda evm: {"value": evm._eth.toWei(self.ETH_AMOUNT) - 1},
-                "EVM lock INVALID",
+                "EVM lock tx created another swap",
             ),
             (
                 "other claim key",
                 lambda evm: {"claim_commitment": other_key},
-                "EVM lock INVALID",
+                "EVM lock tx created another swap",
             ),
             (
                 "other refund key",
                 lambda evm: {"refund_commitment": other_key},
-                "EVM lock INVALID",
+                "EVM lock tx created another swap",
             ),
             (
                 "other claimer",
                 lambda evm: {"claimer": evm._eth.getNewAddress()},
-                "EVM lock INVALID",
+                "EVM lock tx created another swap",
             ),
-            ("other nonce", lambda evm: {"nonce": 1}, "EVM lock INVALID"),
+            (
+                "other nonce",
+                lambda evm: {"nonce": 1},
+                "EVM lock tx created another swap",
+            ),
             (
                 "short timeouts",
                 lambda evm: {f"duration{i}": LOCK_DURATION // 2 for i in (1, 2, 3)},
@@ -577,7 +581,9 @@ class EvmXmrDriverTest(unittest.TestCase):
         self._hostile_lock(evm, xmr, contract=other)
         bid = xmr._store[Bid]
         ethdrv.checkEvmXmrBidState(xmr, bid.bid_id, bid, xmr._store[Offer])
-        with self.assertRaisesRegex(ValueError, "EVM lock INVALID"):
+        with self.assertRaisesRegex(
+            ValueError, "Expected one (New|Locked) event, found 0"
+        ):
             xmr.run_actions()
         self.assertEqual(ledger.locks, {})
 
