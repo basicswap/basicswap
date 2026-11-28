@@ -23,7 +23,7 @@ def _address_hex(value) -> str:
         if len(value) != 20:
             raise ValueError("Address must be 20 bytes")
         return bytes(value).hex()
-    if not isinstance(value, str) or not _HEX_ADDRESS.match(value):
+    if not isinstance(value, str) or not _HEX_ADDRESS.fullmatch(value):
         raise ValueError(f"Invalid address: {value!r}")
     return value[-40:].lower()
 
@@ -46,7 +46,7 @@ def is_address(value) -> bool:
     """20 bytes, or 40 hex digits; mixed case must be the EIP-55 checksum."""
     if isinstance(value, (bytes, bytearray)):
         return len(value) == 20
-    if not isinstance(value, str) or not _HEX_ADDRESS.match(value):
+    if not isinstance(value, str) or not _HEX_ADDRESS.fullmatch(value):
         return False
     digits: str = value[-40:]
     if digits.lower() == digits or digits.upper() == digits:
@@ -138,6 +138,8 @@ def _encode_one(t: str, value) -> bytes:
             raise ValueError("bool value required")
         return int(value).to_bytes(32, "big")
     if t == "bytes32":
+        if not isinstance(value, (bytes, bytearray)):
+            raise ValueError("bytes32 value must be bytes")
         value = bytes(value)
         if len(value) > 32:
             raise ValueError("bytes32 value longer than 32 bytes")
