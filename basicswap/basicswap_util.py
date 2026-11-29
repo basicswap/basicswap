@@ -543,6 +543,10 @@ def strTxType(tx_type):
         return "Chain A Lock Refund Swipe Tx"
     if tx_type == TxTypes.XMR_SWAP_B_LOCK:
         return "Chain B Lock Tx"
+    if tx_type == TxTypes.XMR_SWAP_B_LOCK_SPEND:
+        return "Chain B Lock Spend Tx"
+    if tx_type == TxTypes.XMR_SWAP_B_LOCK_REFUND:
+        return "Chain B Lock Refund Tx"
     if tx_type == TxTypes.ITX_PRE_FUNDED:
         return "Funded mock initiate Tx"
     if tx_type == TxTypes.MERCY:

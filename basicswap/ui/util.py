@@ -195,6 +195,16 @@ def describeEvmXmrState(bid, offer, evm_swap, ci_from, ci_to) -> str:
     return ""
 
 
+def txDepth(swap_client, ci, height, tip=None) -> int | None:
+    """Confirmations of a tx mined at height, from tip or the cached chain height."""
+    if tip is None:
+        tip = swap_client.coin_clients[ci.coin_type()]["chain_height"]
+    if not tip or not height:
+        return None
+    # XMR-based chain heights count blocks, so the difference is the depth
+    return tip - height + (0 if ci.coin_type() in swap_client.xmr_based_coins else 1)
+
+
 def addEvmXmrSwapData(
     swap_client, data, bid, offer, evm_swap, show_txns, show_lock_transfers
 ) -> None:
@@ -217,17 +227,49 @@ def addEvmXmrSwapData(
         return
 
     txns = []
+    # The cached height is polled every 20-30s, behind a receipt on a fast chain
+    evm_tip = None
+    # Each call can wait out the RPC timeout on every endpoint, so one failure ends them
+    evm_reachable: bool = True
     for tx_type, txid in (
         (f"{evm} Lock", evm_swap.evm_lock_tx_id),
         (f"{evm} Lock Claim", evm_swap.evm_spend_tx_id),
         (f"{evm} Lock Refund", evm_swap.evm_refund_tx_id),
         (f"{evm} Gas Drip", evm_swap.gas_drip_txid),
-        ("Chain B Lock", evm_swap.b_lock_tx_id),
     ):
-        if txid is not None:
-            txns.append({"type": tx_type, "txid": txid.hex(), "confirms": None})
+        if txid is None:
+            continue
+        confirms = None
+        if evm_reachable:
+            try:
+                receipt = ci_evm.rpc.get_receipt(txid)
+                if receipt is not None:
+                    if evm_tip is None:
+                        evm_tip = ci_evm.getChainHeight()
+                    confirms = txDepth(
+                        swap_client, ci_evm, receipt["blockNumber"], evm_tip
+                    )
+            except Exception as e:
+                evm_reachable = False
+                swap_client.log.debug(f"{evm} tx {txid.hex()} lookup failed: {e}")
+        txns.append({"type": tx_type, "txid": txid.hex(), "confirms": confirms})
+    if evm_swap.b_lock_tx_id is not None:
+        height = bid.xmr_b_lock_tx.chain_height if bid.xmr_b_lock_tx else None
+        txns.append(
+            {
+                "type": "Chain B Lock",
+                "txid": evm_swap.b_lock_tx_id.hex(),
+                "confirms": txDepth(swap_client, ci_xmr, height),
+            }
+        )
     for tx_type, tx in bid.txns.items():
-        txns.append({"type": strTxType(tx_type), "txid": tx.txid.hex()})
+        txns.append(
+            {
+                "type": strTxType(tx_type),
+                "txid": tx.txid.hex(),
+                "confirms": txDepth(swap_client, ci_xmr, tx.chain_height),
+            }
+        )
     data["txns"] = txns
 
     if (
@@ -503,20 +545,13 @@ def describeBid(
         if offer.swap_type == SwapTypes.XMR_SWAP:
             txns = []
             if bid.xmr_a_lock_tx:
-                confirms = None
-                if (
-                    swap_client.coin_clients[ci_leader.coin_type()]["chain_height"]
-                    and bid.xmr_a_lock_tx.chain_height
-                ):
-                    confirms = (
-                        swap_client.coin_clients[ci_leader.coin_type()]["chain_height"]
-                        - bid.xmr_a_lock_tx.chain_height
-                    ) + 1
                 txns.append(
                     {
                         "type": "Chain A Lock",
                         "txid": hex_or_none(bid.xmr_a_lock_tx.txid),
-                        "confirms": confirms,
+                        "confirms": txDepth(
+                            swap_client, ci_leader, bid.xmr_a_lock_tx.chain_height
+                        ),
                     }
                 )
             if bid.xmr_a_lock_spend_tx:
@@ -526,63 +561,53 @@ def describeBid(
                         "txid": bid.xmr_a_lock_spend_tx.txid.hex(),
                     }
                 )
-            chain_b_height = swap_client.coin_clients[ci_follower.coin_type()][
-                "chain_height"
-            ]
-            # XMR-based chain heights count blocks, so the difference is the depth
-            chain_b_offset: int = (
-                0 if ci_follower.coin_type() in swap_client.xmr_based_coins else 1
-            )
             if bid.xmr_b_lock_tx:
-                confirms = None
-                if chain_b_height and bid.xmr_b_lock_tx.chain_height:
-                    confirms = (
-                        chain_b_height - bid.xmr_b_lock_tx.chain_height + chain_b_offset
-                    )
                 txns.append(
                     {
                         "type": "Chain B Lock",
                         "txid": bid.xmr_b_lock_tx.txid.hex(),
-                        "confirms": confirms,
+                        "confirms": txDepth(
+                            swap_client, ci_follower, bid.xmr_b_lock_tx.chain_height
+                        ),
                     }
                 )
             if bid.xmr_b_lock_tx and bid.xmr_b_lock_tx.spend_txid:
-                confirms = None
                 spend_tx = bid.getTxnByTxid(bid.xmr_b_lock_tx.spend_txid)
-                if chain_b_height and spend_tx and spend_tx.chain_height:
-                    confirms = chain_b_height - spend_tx.chain_height + chain_b_offset
                 txns.append(
                     {
                         "type": "Chain B Lock Spend",
                         "txid": bid.xmr_b_lock_tx.spend_txid.hex(),
-                        "confirms": confirms,
+                        "confirms": txDepth(
+                            swap_client,
+                            ci_follower,
+                            spend_tx.chain_height if spend_tx else None,
+                        ),
                     }
                 )
-            chain_a_height = swap_client.coin_clients[ci_leader.coin_type()][
-                "chain_height"
-            ]
             if xmr_swap.a_lock_refund_tx:
-                confirms = None
                 refund_tx = bid.txns.get(TxTypes.XMR_SWAP_A_LOCK_REFUND)
-                if chain_a_height and refund_tx and refund_tx.block_height:
-                    confirms = (chain_a_height - refund_tx.block_height) + 1
                 txns.append(
                     {
                         "type": strTxType(TxTypes.XMR_SWAP_A_LOCK_REFUND),
                         "txid": xmr_swap.a_lock_refund_tx_id.hex(),
-                        "confirms": confirms,
+                        "confirms": txDepth(
+                            swap_client,
+                            ci_leader,
+                            refund_tx.block_height if refund_tx else None,
+                        ),
                     }
                 )
             if xmr_swap.a_lock_refund_spend_tx:
-                confirms = None
                 refund_spend_tx = bid.txns.get(TxTypes.XMR_SWAP_A_LOCK_REFUND_SPEND)
-                if chain_a_height and refund_spend_tx and refund_spend_tx.chain_height:
-                    confirms = (chain_a_height - refund_spend_tx.chain_height) + 1
                 txns.append(
                     {
                         "type": strTxType(TxTypes.XMR_SWAP_A_LOCK_REFUND_SPEND),
                         "txid": xmr_swap.a_lock_refund_spend_tx_id.hex(),
-                        "confirms": confirms,
+                        "confirms": txDepth(
+                            swap_client,
+                            ci_leader,
+                            refund_spend_tx.chain_height if refund_spend_tx else None,
+                        ),
                     }
                 )
             for tx_type, tx in bid.txns.items():
