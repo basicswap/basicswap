@@ -330,6 +330,12 @@
         if (bodyText) {
           try {
             const doc = new DOMParser().parseFromString(bodyText, 'text/html');
+            // The rejected submit used up the form token; the page sent back carries the next one
+            const freshFormId = doc.querySelector('input[name="formid"]');
+            const formIdInput = authForm.querySelector('input[name="formid"]');
+            if (freshFormId && formIdInput) {
+              formIdInput.value = freshFormId.value;
+            }
             const alerts = doc.querySelectorAll('[role="alert"][data-alert="error"]');
             const texts = [];
             alerts.forEach(function(el) {
