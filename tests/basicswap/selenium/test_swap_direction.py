@@ -270,53 +270,34 @@ def test_swap_dir(driver):
         time.sleep(0.5)
     assert num_found >= 2
 
-    driver.get(f"{node1_url}/bid/{bid_1_id}")
-    td_dir = driver.find_element(By.ID, "bidtype")
-    assert "Received" == td_dir.get_attribute("innerHTML")
-    td_ys = driver.find_element(
-        "xpath", "//td[contains(text(), 'You Send')]/following-sibling::td"
-    )
-    assert "Particl" in td_ys.get_attribute("innerHTML")
-    td_yg = driver.find_element(
-        "xpath", "//td[contains(text(), 'You Get')]/following-sibling::td"
-    )
-    assert "Monero" in td_yg.get_attribute("innerHTML")
+    def check_bid_page(url, direction, send_coin, get_coin):
+        driver.get(url)
+        assert direction == driver.find_element(By.ID, "bidtype").get_attribute(
+            "innerHTML"
+        )
+        send = driver.find_element(By.ID, "bid-send-coin").get_attribute("innerHTML")
+        assert send_coin in send
+        get = driver.find_element(By.ID, "bid-get-coin").get_attribute("innerHTML")
+        assert get_coin in get
 
-    driver.get(f"{node2_url}/bid/{bid_1_id}")
-    td_dir = driver.find_element(By.ID, "bidtype")
-    assert "Sent" == td_dir.get_attribute("innerHTML")
-    td_ys = driver.find_element(
-        "xpath", "//td[contains(text(), 'You Send')]/following-sibling::td"
+    check_bid_page(
+        f"{node1_url}/bid/{bid_1_id}", "You received this bid", "Particl", "Monero"
     )
-    assert "Monero" in td_ys.get_attribute("innerHTML")
-    td_yg = driver.find_element(
-        "xpath", "//td[contains(text(), 'You Get')]/following-sibling::td"
+    check_bid_page(
+        f"{node2_url}/bid/{bid_1_id}", "You sent this bid", "Monero", "Particl"
     )
-    assert "Particl" in td_yg.get_attribute("innerHTML")
-
-    driver.get(f"{node1_url}/bid/{bid_3_id}")
-    td_dir = driver.find_element(By.ID, "bidtype")
-    assert "Sent (Transposed)" == td_dir.get_attribute("innerHTML")
-    td_ys = driver.find_element(
-        "xpath", "//td[contains(text(), 'You Send')]/following-sibling::td"
+    check_bid_page(
+        f"{node1_url}/bid/{bid_3_id}",
+        "You sent this bid (Transposed)",
+        "Particl",
+        "Monero",
     )
-    assert "Particl" in td_ys.get_attribute("innerHTML")
-    td_yg = driver.find_element(
-        "xpath", "//td[contains(text(), 'You Get')]/following-sibling::td"
+    check_bid_page(
+        f"{node2_url}/bid/{bid_3_id}",
+        "You received this bid (Transposed)",
+        "Monero",
+        "Particl",
     )
-    assert "Monero" in td_yg.get_attribute("innerHTML")
-
-    driver.get(f"{node2_url}/bid/{bid_3_id}")
-    td_dir = driver.find_element(By.ID, "bidtype")
-    assert "Received (Transposed)" == td_dir.get_attribute("innerHTML")
-    td_ys = driver.find_element(
-        "xpath", "//td[contains(text(), 'You Send')]/following-sibling::td"
-    )
-    assert "Monero" in td_ys.get_attribute("innerHTML")
-    td_yg = driver.find_element(
-        "xpath", "//td[contains(text(), 'You Get')]/following-sibling::td"
-    )
-    assert "Particl" in td_yg.get_attribute("innerHTML")
 
     logger.info(f"Waiting for {node1_url}/active")
     driver.get(f"{node1_url}/active")
