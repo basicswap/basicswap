@@ -2246,7 +2246,9 @@ class DCRInterface(FeeValidator, Secp256k1Interface):
         lock_vout = findOutput(self.loadTx(b_lock_tx), self.getPkDest(Kbs))
         return self.signTxWithWallet(b_lock_tx), lock_vout
 
-    def publishBLockTx(self, kbv, Kbs, output_amount, feerate, unlock_time: int = 0):
+    def publishBLockTx(
+        self, kbv, Kbs, output_amount, feerate, unlock_time: int = 0
+    ) -> tuple[bytes, int | None]:
         b_lock_tx, lock_vout = self.fundBLockTx(Kbs, output_amount, feerate)
         txid = bytes.fromhex(self.publishTx(b_lock_tx))
         return txid, lock_vout
@@ -2315,7 +2317,7 @@ class DCRInterface(FeeValidator, Secp256k1Interface):
                 ],
             )
             lock_tx = self.loadTx(bytes.fromhex(wtx["hex"]))
-            locked_n = findOutput(lock_tx, script_pk)
+            locked_n = findOutput(lock_tx, script_pk, lock_tx_vout)
             if locked_n is not None:
                 actual_value = lock_tx.vout[locked_n].value
             else:
@@ -2333,16 +2335,6 @@ class DCRInterface(FeeValidator, Secp256k1Interface):
             )
             actual_value = self.make_int(txout["value"])
             locked_n = lock_tx_vout
-
-        if (
-            locked_n is not None
-            and lock_tx_vout is not None
-            and locked_n != lock_tx_vout
-        ):
-            self._log.warning(
-                f"spendBLockTx: Stored vout {lock_tx_vout} differs from actual vout {locked_n} "
-                f"for tx {self._log.id(chain_b_lock_txid)}"
-            )
 
         ensure(locked_n is not None, "Output not found in tx")
 
@@ -2374,15 +2366,13 @@ class DCRInterface(FeeValidator, Secp256k1Interface):
         return bytes.fromhex(self.publishTx(b_lock_spend_tx))
 
     def findConfirmedTxnByHash(self, txid_hex: str):
+        # Only works for wallet txns; gettxout loses a tx once its output 0 is spent
         try:
-            txout = self.rpc("gettxout", [txid_hex, 0, 0, True])
+            rv = self.rpc_wallet("gettransaction", [txid_hex])
         except Exception as e:  # noqa: F841
-            # self._log.warning(f"gettxout {e}"))
             return None
 
-        confirmations: int = (
-            0 if "confirmations" not in txout else txout["confirmations"]
-        )
+        confirmations: int = rv.get("confirmations", 0)
         if confirmations >= self.blocks_confirmed:
             block_height = self.getChainHeight() - (confirmations - 1)
             return {"txid": txid_hex, "amount": 0, "height": block_height}

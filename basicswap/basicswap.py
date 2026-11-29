@@ -134,7 +134,12 @@ from .util.network import (
 )
 from .util.smsg import smsgGetID
 from .interface.base import Curves
-from .interface.evm.base import nodesWithSelected, normaliseNodes, validateRpcUrl
+from .interface.evm.base import (
+    EvmTxStates,
+    nodesWithSelected,
+    normaliseNodes,
+    validateRpcUrl,
+)
 from .interface.part.part import PARTInterface, PARTInterfaceAnon, PARTInterfaceBlind
 from .script import OpCodes
 from .messages_npb import (
@@ -665,7 +670,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         )  # Seconds
         self._evm_xmr_lock_wait = self.get_int_setting(
             "evm_xmr_lock_wait", 7200, 3600, 24 * 3600
-        )  # Seconds the EVM side waits for a mined XMR lock before refunding
+        )  # Seconds the XMR side has to send its lock, its coin's confirm allowance is added
         self._redeem_rebroadcast_seconds = self.get_int_setting(
             "redeem_rebroadcast_seconds", 10 * 60, 1, 24 * 3600
         )  # Seconds
@@ -3697,20 +3702,15 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
 
         if offer.swap_type == SwapTypes.EVM_XMR_SWAP:
             self.swaps_in_progress[bid.bid_id] = (bid, offer)
+            self.relockRecordedBLockTx(
+                self.ci(evm_xmr_swap_1.xmrCoin(self, offer.coin_from, offer.coin_to)),
+                bid.bid_id,
+                cursor,
+            )
         elif offer.swap_type == SwapTypes.XMR_SWAP:
             xmr_swap = self.queryOne(XmrSwap, cursor, {"bid_id": bid.bid_id})
             self.watchXmrSwap(bid, offer, xmr_swap, cursor)
-            recorded = self.getStringKV(f"b_lock_tx:{bid.bid_id.hex()}", cursor)
-            if recorded is not None:
-                # The wallet's locks on its inputs don't outlast a daemon restart
-                try:
-                    ci_to.lockPrefundedTxInputs(
-                        bytes.fromhex(json.loads(recorded)["tx"]), bid.bid_id, cursor
-                    )
-                except Exception as e:
-                    self.log.warning(
-                        f"Locking the inputs of the recorded coin B lock tx for bid {self.log.id(bid.bid_id)} failed: {e}"
-                    )
+            self.relockRecordedBLockTx(ci_to, bid.bid_id, cursor)
             if (
                 ci_to.watch_blocks_for_scripts()
                 and bid.xmr_a_lock_tx
@@ -4040,9 +4040,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
 
         if swap_type == SwapTypes.EVM_XMR_SWAP:
             coins = {coin_from, coin_to}
-            if not (
-                Coins.XMR in coins and len(coins & set(self.evm_contract_coins)) == 1
-            ):
+            if not (len(coins) == 2 and len(coins & set(self.evm_contract_coins)) == 1):
                 raise ValueError(
                     f"Invalid swap type for: {coin_from.name} -> {coin_to.name}"
                 )
@@ -4360,7 +4358,9 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             # Leave the XMR side time to lock before the EVM side gives up
             min_lock: int = max(
                 evm_xmr_swap_1.MIN_LOCK_SECONDS,
-                evm_xmr_swap_1.xmrLockMinMargin(self)
+                evm_xmr_swap_1.xmrLockMinMargin(
+                    self, self.ci(evm_xmr_swap_1.xmrCoin(self, coin_from, coin_to))
+                )
                 + self._sc_lock_release_min_margin,
             )
             ensure(
@@ -4488,6 +4488,9 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 evm_xmr_swap_1.ensureEvmFunds(
                     self, ci.coin_type(), ensure_balance + estimated_fee
                 )
+            elif swap_type == SwapTypes.EVM_XMR_SWAP:
+                # The follower's lock is a plain send to the joint address
+                ci.ensureFunds(ensure_balance + estimated_fee)
             elif ci.useBackend():
                 self.log.debug(
                     f"Electrum mode: skipping balance check for {ci.coin_name()}"
@@ -4706,7 +4709,12 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             # If a prefunded txn is not used, check that the wallet balance can cover the tx fee.
             if "prefunded_itx" not in extra_options:
                 if swap_type == SwapTypes.EVM_XMR_SWAP:
-                    self.ensureWalletCanSend(ci_from, swap_type, int(amount), 0)
+                    estimated_fee: int = 0
+                    if coin_from_t not in self.evm_contract_coins:
+                        estimated_fee = evm_xmr_swap_1.followerLockFee(self, ci_from)
+                    self.ensureWalletCanSend(
+                        ci_from, swap_type, int(amount), estimated_fee
+                    )
                 else:
                     # TODO: Better tx size estimate, xmr_swap_b_lock_tx_vsize could be larger than xmr_swap_b_lock_spend_tx_vsize
                     estimated_fee: int = ci_from.feeForVSize(
@@ -6116,6 +6124,10 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             return self.postXmrBid(offer_id, amount, addr_send_from, extra_options)
 
         if offer.swap_type == SwapTypes.EVM_XMR_SWAP:
+            ensure(
+                "dest_af" not in extra_options and "dest_bl" not in extra_options,
+                "EVM swaps pay this wallet, a destination is not supported",
+            )
             return evm_xmr_swap_1.postEvmXmrBid(
                 self, offer_id, amount, addr_send_from, extra_options
             )
@@ -6327,7 +6339,15 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     leg.is_adaptor and leg.evm_swap.evm_lock_tx_id is not None
                 )
                 leg.lock_remaining_seconds = (
-                    evm_xmr_swap_1.xmrLockRemaining(self, leg.evm_swap)
+                    evm_xmr_swap_1.xmrLockRemaining(
+                        self,
+                        self.ci(
+                            evm_xmr_swap_1.xmrCoin(
+                                self, leg_offer.coin_from, leg_offer.coin_to
+                            )
+                        ),
+                        leg.evm_swap,
+                    )
                     if leg.locks_coin_b
                     else None
                 )
@@ -8080,15 +8100,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
 
     def timeoutBid(self, bid_id: bytes, cursor=None) -> None:
         self.log.info(f"Bid {self.log.id(bid_id)} timed-out")
-        try:
-            use_cursor = self.openDB(cursor)
-            self.removeQueuedActions(use_cursor, bid_id, None)
-            self.deactivateBidForReason(
-                bid_id, BidStates.SWAP_TIMEDOUT, cursor=use_cursor
-            )
-        finally:
-            if cursor is None:
-                self.closeDB(use_cursor)
+        self.deactivateBidForReason(bid_id, BidStates.SWAP_TIMEDOUT, cursor=cursor)
 
     def setBidError(
         self,
@@ -10767,7 +10779,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 )
 
     def addWatchedScript(
-        self, coin_type, bid_id, script: bytes, tx_type, swap_type=None
+        self, coin_type, bid_id, script: bytes, tx_type, swap_type=None, scan_to=None
     ):
         self.log.debug(
             f"Adding watched script {Coins(coin_type).name} bid {self.log.id(bid_id)} type {tx_type}."
@@ -10779,7 +10791,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 self.log.debug("Script already being watched.")
                 return
 
-        watched.append(WatchedScript(bid_id, script, tx_type, swap_type))
+        watched.append(WatchedScript(bid_id, script, tx_type, swap_type, scan_to))
 
     def removeWatchedScript(
         self, coin_type, bid_id: bytes, script: bytes, tx_type: TxTypes = None
@@ -11274,13 +11286,16 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 coin_type, watched_script.bid_id, watched_script.script
             )
             return True
-        bid = bid_in_progress[0]
+        bid, offer = bid_in_progress
+        b_lock_value: int = bid.amount_to
+        if offer.swap_type == SwapTypes.EVM_XMR_SWAP:
+            b_lock_value = evm_xmr_swap_1.evmAmountsForBid(self, offer, bid)[1]
 
         # Anyone can pay to the script, and later lookups only check the output adopted here
         expect_value = {
             TxTypes.PTX: bid.amount_to,
             TxTypes.XMR_SWAP_A_LOCK: bid.amount,
-            TxTypes.XMR_SWAP_B_LOCK: bid.amount_to,
+            TxTypes.XMR_SWAP_B_LOCK: b_lock_value,
         }.get(watched_script.tx_type)
         if expect_value is not None and value != expect_value:
             if (txid, vout) not in watched_script.ignored_outputs:
@@ -11957,6 +11972,8 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 + "WHERE b.active_ind = 1 AND s.state_id = b.state "
                 + " AND s.can_timeout AND b.state_time + (CASE WHEN EXISTS(SELECT event_id FROM eventlog WHERE linked_type = :event_linked_type AND linked_id = b.bid_id AND event_type = :tx_mempool_event_type) THEN :tx_mempool_grace_period ELSE :tx_grace_period END) <= :now "
                 + " AND NOT EXISTS(SELECT event_id FROM eventlog WHERE linked_type = :event_linked_type AND linked_id = b.bid_id AND event_type IN (:tx_sent_event_type, :itx_sent_event_type, :evm_lock_sent_event_type))"
+                # A signed EVM lock may be out though no send was answered
+                + " AND NOT EXISTS(SELECT record_id FROM evm_signed_txs WHERE bid_id = b.bid_id AND kind = 'lock' AND state != :evm_tx_dropped)"
             )
             q = cursor.execute(
                 query_str,
@@ -11969,6 +11986,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     "tx_sent_event_type": EventLogTypes.LOCK_TX_A_PUBLISHED,
                     "itx_sent_event_type": EventLogTypes.ITX_PUBLISHED,
                     "evm_lock_sent_event_type": EventLogTypes.EVM_LOCK_TX_SENT,
+                    "evm_tx_dropped": int(EvmTxStates.DROPPED),
                 },
             )
             for row in q:
@@ -11990,12 +12008,11 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         return q[0]
 
     def removeQueuedActions(self, cursor, bid_id: bytes, action_type) -> None:
-        """action_type None removes all of the bid's actions."""
         query: str = (
-            "UPDATE actions SET active_ind = 2" if self.debug else "DELETE FROM actions"
-        ) + " WHERE linked_id = :linked_id"
-        if action_type is not None:
-            query += " AND action_type = :action_type"
+            "DELETE FROM actions WHERE linked_id = :linked_id AND action_type = :action_type"
+        )
+        if self.debug:
+            query = "UPDATE actions SET active_ind = 2 WHERE linked_id = :linked_id AND action_type = :action_type"
         cursor.execute(query, {"linked_id": bid_id, "action_type": action_type})
 
     def isBidTransientError(self, bid_id: bytes, ex, cursor) -> bool:
@@ -14136,6 +14153,20 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 return True
         return False
 
+    def relockRecordedBLockTx(self, ci_to, bid_id: bytes, cursor) -> None:
+        recorded = self.getStringKV(f"b_lock_tx:{bid_id.hex()}", cursor)
+        if recorded is None:
+            return
+        # The wallet's locks on its inputs don't outlast a daemon restart
+        try:
+            ci_to.lockPrefundedTxInputs(
+                bytes.fromhex(json.loads(recorded)["tx"]), bid_id, cursor
+            )
+        except Exception as e:
+            self.log.warning(
+                f"Locking the inputs of the recorded coin B lock tx for bid {self.log.id(bid_id)} failed: {e}"
+            )
+
     def dropRecordedBLockTx(self, ci_to, bid_id: bytes, cursor) -> None:
         recorded = self.getStringKV(f"b_lock_tx:{bid_id.hex()}", cursor)
         if recorded is None:
@@ -14415,17 +14446,13 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             ) is not None:
                 b_lock_tx, b_lock_vout = funded
             else:
-                result = ci_to.publishBLockTx(
+                b_lock_tx_id, b_lock_vout = ci_to.publishBLockTx(
                     xmr_swap.vkbv,
                     xmr_swap.pkbs,
                     bid.amount_to,
                     b_fee_rate,
                     unlock_time=unlock_time,
                 )
-                if isinstance(result, tuple):
-                    b_lock_tx_id, b_lock_vout = result
-                else:
-                    b_lock_tx_id = result
             if b_lock_tx is not None:
                 if recorded is None:
                     self.recordSignedBLockTx(

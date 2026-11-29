@@ -39,7 +39,7 @@ params = {
             "https://ethereum-rpc.publicnode.com",
         ],
         "chain_id": 1,
-        "min_amount": ETH_COIN // 1000,
+        "min_amount": ETH_COIN // 200,
         "max_amount": 10 * ETH_COIN,
         "blocks_confirmed": 4,
     },
@@ -47,14 +47,14 @@ params = {
         "rpcport": 8545,
         "rpc_nodes_default": ["https://ethereum-sepolia-rpc.publicnode.com"],
         "chain_id": 11155111,  # Sepolia
-        "min_amount": ETH_COIN // 1000,
+        "min_amount": ETH_COIN // 200,
         "max_amount": 1000 * ETH_COIN,
         "blocks_confirmed": 4,
     },
     "regtest": {
         "rpcport": 8545,
         "chain_id": 31337,  # anvil default
-        "min_amount": ETH_COIN // 1000,
+        "min_amount": ETH_COIN // 200,
         "max_amount": 1000 * ETH_COIN,
         "blocks_confirmed": 1,
     },

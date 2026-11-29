@@ -24,7 +24,6 @@ import unittest
 from types import SimpleNamespace
 
 from coincurve import PublicKey
-from eth_utils import to_checksum_address
 
 from basicswap.basicswap import BasicSwap
 from basicswap.chainparams import Coins
@@ -32,6 +31,7 @@ from basicswap.interface.eth.chainparams import ETH_COIN
 from basicswap.basicswap_util import ActionTypes, BidStates, MessageTypes, SwapTypes
 from basicswap.db import Bid, EvmXmrSwap, Offer
 from basicswap.interface.evm import keys as evmkeys
+from basicswap.interface.evm.codec import to_checksum_address
 from basicswap.interface.evm.keys import LocalAccount
 from basicswap.interface.evm.rpc import EthRpcClient, ReceiptTimeout
 from basicswap.interface.evm.swapfactory import SwapFactory
@@ -53,6 +53,7 @@ RELEASE_MARGIN = 600
 B_LOCK_MARGIN = 1200
 LOCK_WAIT = 1800
 CONFIRM_ALLOWANCE = 300
+LOCK_DEADLINE = LOCK_WAIT + CONFIRM_ALLOWANCE
 
 
 class FakeLog:
@@ -94,7 +95,7 @@ class FakeXmr(XMRInterface):
     def publishBLockTx(self, kbv, Kbs, amount, feerate, unlock_time=0):
         txid = secrets.token_bytes(32)
         self.ledger.locks[self._addr(kbv, Kbs)] = (txid, amount)
-        return txid
+        return txid, None
 
     def findTxB(
         self, kbv, Kbs, amount, confs, restore_height, bid_sender, check_amount=True
@@ -174,6 +175,9 @@ class FakeNode:
 
     def notifyBidChanged(self, bid_id):
         pass
+
+    def getStringKV(self, key, cursor=None):
+        return None
 
     def clearStringKV(self, key, cursor):
         pass
@@ -315,7 +319,9 @@ class EvmXmrDriverTest(unittest.TestCase):
                 evm_coin=int(Coins.ETH),
                 contract_address=self.anvil.contract_address,
             )
-            dleag = ethdrv._setOwnKeys(node, evm_swap, 0, we_are_evm, None)
+            dleag = ethdrv._setOwnKeys(
+                node, node._xmr, evm_swap, 0, we_are_evm, offer_id, None
+            )
             addr = node._eth.getNewAddress()
             if we_are_evm:
                 evm_swap.evm_addr = addr
@@ -339,11 +345,11 @@ class EvmXmrDriverTest(unittest.TestCase):
         ):
             evm_swap = node._store[EvmXmrSwap]
             ethdrv._storePeerMessage(node, evm_swap, peer_msg, peer_is_evm)
-            ethdrv._checkPeerKeys(node, evm_swap, peer_is_evm)
-            ethdrv._checkDistinctKeys(node, evm_swap)
+            ethdrv._checkPeerKeys(node, node._xmr, evm_swap, peer_is_evm, offer_id)
+            ethdrv._checkDistinctKeys(node, node._xmr, evm_swap)
         self.assertEqual(
-            ethdrv.sharedKeys(evm, evm._store[EvmXmrSwap]),
-            ethdrv.sharedKeys(xmr, xmr._store[EvmXmrSwap]),
+            ethdrv.sharedKeys(evm, evm._xmr, evm._store[EvmXmrSwap]),
+            ethdrv.sharedKeys(xmr, xmr._xmr, xmr._store[EvmXmrSwap]),
         )
         return evm, xmr, ledger
 
@@ -394,7 +400,7 @@ class EvmXmrDriverTest(unittest.TestCase):
             )
             receipt = ci.sendTx(
                 lambda tx_nonce: contract.sign_lock(
-                    ci.account, swap, start + LOCK_WAIT, tx_nonce
+                    ci.account, swap, start + LOCK_DEADLINE, tx_nonce
                 ),
                 "lock",
             )
@@ -412,7 +418,7 @@ class EvmXmrDriverTest(unittest.TestCase):
         m.owner = evm_swap.evm_addr
         m.timeout1, m.timeout2, m.timeout3 = t1, t2, t3
         m.lock_tx_id = bytes(receipt["transactionHash"])
-        m.xmr_lock_deadline = start + LOCK_WAIT
+        m.xmr_lock_deadline = start + LOCK_DEADLINE
         payload_hex = "{:02x}".format(MessageTypes.EVM_XMR_LOCK) + m.to_bytes().hex()
         ethdrv.processEvmXmrLock(xmr, lockMsg(payload_hex))
 
@@ -457,7 +463,7 @@ class EvmXmrDriverTest(unittest.TestCase):
     def test_02_refund_when_no_lock_is_mined(self):
         evm, xmr, ledger = self._locked(evm_sees_lock=False)
         self.assertEqual(evm.step(), BidStates.XMR_SWAP_SCRIPT_COIN_LOCKED)
-        self.anvil.warp(LOCK_WAIT - 60)
+        self.anvil.warp(LOCK_DEADLINE - 60)
         self.assertEqual(evm.step(), BidStates.XMR_SWAP_SCRIPT_COIN_LOCKED)
 
         self.anvil.warp(120)
@@ -471,7 +477,7 @@ class EvmXmrDriverTest(unittest.TestCase):
         evm, xmr, ledger = self._pair()
         self.assertEqual(evm.step(), BidStates.XMR_SWAP_SCRIPT_COIN_LOCKED)
         self._deliver_lock(evm, xmr)
-        self.anvil.warp(LOCK_WAIT - CONFIRM_ALLOWANCE + 10)
+        self.anvil.warp(LOCK_DEADLINE - CONFIRM_ALLOWANCE + 10)
         self.assertEqual(xmr.step(), BidStates.XMR_SWAP_SCRIPT_COIN_LOCKED)
         self.assertEqual(ledger.locks, {})
         self.assertEqual(xmr.step(), BidStates.XMR_SWAP_SCRIPT_COIN_LOCKED)
@@ -484,11 +490,11 @@ class EvmXmrDriverTest(unittest.TestCase):
         evm, xmr, ledger = self._pair()
         self.assertEqual(evm.step(), BidStates.XMR_SWAP_SCRIPT_COIN_LOCKED)
         self._deliver_lock(evm, xmr)
-        self.anvil.warp(LOCK_WAIT - CONFIRM_ALLOWANCE + 10)
+        self.anvil.warp(LOCK_DEADLINE - CONFIRM_ALLOWANCE + 10)
         self.assertEqual(xmr.step(), BidStates.XMR_SWAP_SCRIPT_COIN_LOCKED)
         self.assertEqual(ledger.locks, {})
 
-        kbv, Kbs = ethdrv.sharedKeys(xmr, xmr._store[EvmXmrSwap])
+        kbv, Kbs = ethdrv.sharedKeys(xmr, xmr._xmr, xmr._store[EvmXmrSwap])
         xmr._xmr.publishBLockTx(kbv, Kbs, self.XMR_PICO, 0)
         xmr.step()
         self.assertIsNotNone(xmr._store[EvmXmrSwap].b_lock_tx_id)
@@ -520,7 +526,7 @@ class EvmXmrDriverTest(unittest.TestCase):
         self._deliver_lock(evm, xmr, tamper=longer_claim_window)
         bid = xmr._store[Bid]
         ethdrv.checkEvmXmrBidState(xmr, bid.bid_id, bid, xmr._store[Offer])
-        with self.assertRaisesRegex(ValueError, "EVM lock INVALID"):
+        with self.assertRaisesRegex(ValueError, "EVM lock tx created another swap"):
             xmr.run_actions()
         self.assertEqual(ledger.locks, {})
 
@@ -530,24 +536,28 @@ class EvmXmrDriverTest(unittest.TestCase):
             (
                 "escrows less",
                 lambda evm: {"value": evm._eth.toWei(self.ETH_AMOUNT) - 1},
-                "EVM lock INVALID",
+                "EVM lock tx created another swap",
             ),
             (
                 "other claim key",
                 lambda evm: {"claim_commitment": other_key},
-                "EVM lock INVALID",
+                "EVM lock tx created another swap",
             ),
             (
                 "other refund key",
                 lambda evm: {"refund_commitment": other_key},
-                "EVM lock INVALID",
+                "EVM lock tx created another swap",
             ),
             (
                 "other claimer",
                 lambda evm: {"claimer": evm._eth.getNewAddress()},
-                "EVM lock INVALID",
+                "EVM lock tx created another swap",
             ),
-            ("other nonce", lambda evm: {"nonce": 1}, "EVM lock INVALID"),
+            (
+                "other nonce",
+                lambda evm: {"nonce": 1},
+                "EVM lock tx created another swap",
+            ),
             (
                 "short timeouts",
                 lambda evm: {f"duration{i}": LOCK_DURATION // 2 for i in (1, 2, 3)},
@@ -571,7 +581,9 @@ class EvmXmrDriverTest(unittest.TestCase):
         self._hostile_lock(evm, xmr, contract=other)
         bid = xmr._store[Bid]
         ethdrv.checkEvmXmrBidState(xmr, bid.bid_id, bid, xmr._store[Offer])
-        with self.assertRaisesRegex(ValueError, "EVM lock INVALID"):
+        with self.assertRaisesRegex(
+            ValueError, "Expected one (New|Locked) event, found 0"
+        ):
             xmr.run_actions()
         self.assertEqual(ledger.locks, {})
 
@@ -597,7 +609,9 @@ class EvmXmrDriverTest(unittest.TestCase):
         dleag[100] ^= 1
         evm_swap.peer_dleag = bytes(dleag)
         with self.assertRaisesRegex(ValueError, "Invalid DLEAG proof"):
-            ethdrv._checkPeerKeys(evm, evm_swap, False)
+            ethdrv._checkPeerKeys(
+                evm, evm._xmr, evm_swap, False, evm._store[Offer].offer_id
+            )
 
     def test_06_lock_resent_after_crash(self):
         evm, _, _ = self._pair()
@@ -677,6 +691,48 @@ class EvmXmrDriverTest(unittest.TestCase):
         self.assertEqual(xmr.step(), BidStates.XMR_SWAP_SCRIPT_COIN_LOCKED)
         self.assertEqual(len(ledger.locks), 1)
 
+    def test_17_ready_reorged_out(self):
+        evm, xmr, ledger = self._locked()
+        self.assertEqual(evm.step(), BidStates.XMR_SWAP_NOSCRIPT_COIN_LOCKED)
+        snapshot = self.anvil.rpc.request("evm_snapshot")
+        self.assertEqual(evm.step(), BidStates.XMR_SWAP_LOCK_RELEASED)
+        # setReady is in the latest block, below the XMR side's confirmed height
+        xmr._eth.blocks_confirmed = 2
+        self.assertEqual(xmr.step(), BidStates.XMR_SWAP_SCRIPT_COIN_LOCKED)
+
+        # A reorg drops setReady and a hostile EVM side refunds before timeout1
+        self.anvil.rpc.request("evm_revert", [snapshot])
+        evm_swap = evm._store[EvmXmrSwap]
+        swap = ethdrv._swap(evm, evm._store[Offer], evm._store[Bid], evm_swap)
+        rpc = evm._eth.rpc
+        tx_hash, raw = ethdrv._contract(evm, evm_swap).sign_refund(
+            evm._eth.account,
+            swap,
+            evm_swap.evm_kbs,
+            rpc.get_transaction_count(evm._eth.account.address),
+        )
+        rpc.broadcast(tx_hash, raw)
+        rpc.wait_receipt(tx_hash)
+
+        self.assertEqual(xmr.step(), BidStates.XMR_SWAP_FAILED_REFUNDED)
+        self.assertIsNone(xmr._eth.signedHandle(xmr._store[Bid].bid_id, "claim"))
+        self.assertEqual(list(ledger.spends.values()), ["xmr_xmr_wallet"])
+
+    def test_18_evm_lock_reorged_out(self):
+        evm, xmr, ledger = self._pair()
+        snapshot = self.anvil.rpc.request("evm_snapshot")
+        self.assertEqual(evm.step(), BidStates.XMR_SWAP_SCRIPT_COIN_LOCKED)
+        self._deliver_lock(evm, xmr)
+        # The lock is in the latest block, below the XMR side's confirmed depth
+        xmr._eth.blocks_confirmed = 2
+        self.assertEqual(xmr.step(), BidStates.XMR_SWAP_SCRIPT_COIN_LOCKED)
+        self.assertEqual(ledger.locks, {})
+
+        self.anvil.rpc.request("evm_revert", [snapshot])
+        with self.assertRaisesRegex(TemporaryError, "EVM lock receipt not available"):
+            xmr.step()
+        self.assertEqual(ledger.locks, {})
+
 
 class EvmXmrFactoryDriverTest(EvmXmrDriverTest):
     DESIGN = "swapfactory"
@@ -697,7 +753,7 @@ class EvmXmrFactoryDriverTest(EvmXmrDriverTest):
             with self.assertRaisesRegex(TemporaryError, "not mined yet"):
                 ethdrv.sendEvmLock(evm, bid_id, None)
             lock = evm._eth.signedHandle(bid_id, "lock")
-            self.anvil.warp(LOCK_WAIT + 10)
+            self.anvil.warp(LOCK_DEADLINE + 10)
         finally:
             EthRpcClient.wait_receipt = wait_receipt
             anvil.request("evm_setAutomine", [True])

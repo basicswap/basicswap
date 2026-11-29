@@ -18,9 +18,11 @@ import functools
 import json
 import os
 
-from eth_abi import decode as abi_decode, encode as abi_encode
 from coincurve import PublicKey
-from eth_utils import (
+
+from basicswap.interface.evm.codec import (
+    abi_decode,
+    abi_encode,
     collapse_if_tuple,
     event_abi_to_log_topic,
     filter_abi_by_type,
@@ -30,8 +32,8 @@ from eth_utils import (
     keccak,
     to_checksum_address,
 )
-
 from basicswap.interface.evm.keys import commitment
+from basicswap.util import TemporaryError
 from basicswap.util.ecc import ep
 
 _ABI_DIR = os.path.dirname(__file__)
@@ -194,8 +196,17 @@ class SwapContract:
     def completion(self, swap: tuple):
         """("CLAIMED" | "REFUNDED", secret) for a completed swap."""
         secret: bytes = self.call("secrets", self.swap_id(swap))
-        claimed: bool = commitment(PublicKey.from_secret(secret).format()) == swap[2]
-        return ("CLAIMED" if claimed else "REFUNDED"), secret
+        try:
+            hashed: bytes = commitment(PublicKey.from_secret(secret).format())
+        except ValueError:
+            # Zero from a node that hasn't seen the completing block yet
+            raise TemporaryError("Revealed secret not available yet")
+        if hashed == swap[2]:
+            return "CLAIMED", secret
+        if hashed == swap[3]:
+            return "REFUNDED", secret
+        # The contract stores only a secret one commitment accepts, so the node's answer is wrong
+        raise TemporaryError("Revealed secret matches neither commitment")
 
 
 class SwapCreator(SwapContract):

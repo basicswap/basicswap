@@ -214,7 +214,12 @@ class CTransaction:
         raise ValueError("todo")
 
 
-def findOutput(tx, script_pk: bytes):
+def findOutput(tx, script_pk: bytes, vout: int | None = None):
+    if vout is not None:
+        # Several outputs may pay the script, only the validated one counts
+        if 0 <= vout < len(tx.vout) and tx.vout[vout].script_pubkey == script_pk:
+            return vout
+        return None
     for i in range(len(tx.vout)):
         if tx.vout[i].script_pubkey == script_pk:
             return i

@@ -126,7 +126,12 @@ def ensure_op(v, err_string="Bad opcode"):
     ensure(v, err_string)
 
 
-def findOutput(tx, script_pk: bytes):
+def findOutput(tx, script_pk: bytes, vout: int | None = None):
+    if vout is not None:
+        # Several outputs may pay the script, only the validated one counts
+        if 0 <= vout < len(tx.vout) and tx.vout[vout].scriptPubKey == script_pk:
+            return vout
+        return None
     for i in range(len(tx.vout)):
         if tx.vout[i].scriptPubKey == script_pk:
             return i
@@ -3608,7 +3613,7 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
         output_amount: int,
         feerate: int,
         unlock_time: int = 0,
-    ) -> (bytes, int):
+    ) -> tuple[bytes, int | None]:
         b_lock_tx, lock_vout = self.fundBLockTx(Kbs, output_amount, feerate)
         txid = bytes.fromhex(self.publishTx(b_lock_tx))
         return txid, lock_vout
@@ -3705,7 +3710,7 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
             tx_hex = backend.getTransactionRaw(chain_b_lock_txid.hex())
             if tx_hex:
                 lock_tx = self.loadTx(bytes.fromhex(tx_hex))
-                locked_n = findOutput(lock_tx, script_pk)
+                locked_n = findOutput(lock_tx, script_pk, lock_tx_vout)
                 if locked_n is not None:
                     actual_value = lock_tx.vout[locked_n].nValue
                 else:
@@ -3729,7 +3734,7 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
                 raise
             wtx = self.rpc_wallet("gettransaction", [chain_b_lock_txid.hex()])
         lock_tx = self.loadTx(bytes.fromhex(wtx["hex"]))
-        locked_n = findOutput(lock_tx, script_pk)
+        locked_n = findOutput(lock_tx, script_pk, lock_tx_vout)
         if locked_n is not None:
             actual_value = lock_tx.vout[locked_n].nValue
         return locked_n, actual_value
@@ -3755,16 +3760,6 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
         locked_n, actual_value = self.getBLockTxo(
             chain_b_lock_txid, lock_tx_vout, script_pk
         )
-
-        if (
-            locked_n is not None
-            and lock_tx_vout is not None
-            and locked_n != lock_tx_vout
-        ):
-            self._log.warning(
-                f"spendBLockTx: Stored vout {lock_tx_vout} differs from actual vout {locked_n} "
-                f"for tx {self._log.id(chain_b_lock_txid)}"
-            )
 
         ensure(locked_n is not None, "Output not found in tx")
 
