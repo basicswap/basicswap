@@ -376,7 +376,7 @@ class TestPartFindTxB(unittest.TestCase):
 
         self.assertEqual(ci.findTxB(key(1), key(2), make_int(2), 1, 0, False), -1)
 
-    def test_blind_lock_output_must_be_blind(self):
+    def test_blind_skips_an_output_that_is_not_blind(self):
         tx = {
             "txid": "cd" * 32,
             "confirmations": 1,
@@ -387,8 +387,7 @@ class TestPartFindTxB(unittest.TestCase):
         }
         ci = FakeBlind([tx])
 
-        with self.assertRaises(ValueError):
-            ci.findTxB(key(1), key(2), make_int(2), 1, 0, False)
+        self.assertIsNone(ci.findTxB(key(1), key(2), make_int(2), 1, 0, False))
 
 
 class Leg:

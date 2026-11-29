@@ -1402,7 +1402,7 @@ class PARTInterfaceBlind(PARTInterface):
                 )
                 self.rpc_wallet("rescanblockchain", [restore_height])
 
-        params = [{"include_watchonly": True, "search": sx_addr}]
+        params = [{"include_watchonly": True, "search": sx_addr, "count": 0}]
         txns = self.rpc_wallet("filtertransactions", params)
         found_invalid_txid_hex: str = None
         for tx in txns:
@@ -1414,7 +1414,9 @@ class PARTInterfaceBlind(PARTInterface):
                     f"Skipping tx {txid_hex} received on different stealth address"
                 )
                 continue
-            ensure(output["type"] == "blind", "Output is not blind")
+            if output.get("type") != "blind":
+                # Anyone can pay the joint address, only an output of the lock's type counts
+                continue
             if not bid_sender:
                 self.lockWatchOnlyOutput(txid_hex, output["vout"])
             tx_amount = self.make_int(output["amount"])
@@ -1763,7 +1765,7 @@ class PARTInterfaceAnon(PARTInterface):
                 )
                 self.rpc_wallet("rescanblockchain", [restore_height])
 
-        params = [{"include_watchonly": True, "search": sx_addr}]
+        params = [{"include_watchonly": True, "search": sx_addr, "count": 0}]
         txns = self.rpc_wallet("filtertransactions", params)
         found_invalid_txid_hex: str = None
         for tx in txns:
@@ -1775,7 +1777,9 @@ class PARTInterfaceAnon(PARTInterface):
                     f"Skipping tx {txid_hex} received on different stealth address"
                 )
                 continue
-            ensure(output["type"] == "anon", "Output is not anon")
+            if output.get("type") != "anon":
+                # Anyone can pay the joint address, only an output of the lock's type counts
+                continue
             tx_amount: int = self.make_int(output["amount"])
             if bid_sender:
                 tx_amount *= -1
