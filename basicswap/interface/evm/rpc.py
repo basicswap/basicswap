@@ -17,6 +17,7 @@ import json
 import time
 import urllib.error
 import urllib.request
+import zlib
 
 import socks
 
@@ -163,11 +164,17 @@ class HttpEndpoint:
             body,
             {"Content-Type": "application/json", "User-Agent": "jsonrpc"},
         )
-        with self._opener.open(request, timeout=self._timeout) as response:
-            data: bytes = response.read()
-            if response.headers.get("Content-Encoding") == "gzip":
-                data = gzip.decompress(data)
-            return json.loads(data)
+        try:
+            with self._opener.open(request, timeout=self._timeout) as response:
+                data: bytes = response.read()
+                if response.headers.get("Content-Encoding") == "gzip":
+                    data = gzip.decompress(data)
+        except (urllib.error.URLError, ConnectionError, TimeoutError):
+            raise
+        except (OSError, EOFError, zlib.error) as e:
+            # urllib wraps only the request, so TLS read and gzip errors arrive bare
+            raise urllib.error.URLError(e)
+        return json.loads(data)
 
     def is_connected(self) -> bool:
         try:
