@@ -1998,10 +1998,13 @@ def main():
                 and coin_settings["manage_daemon"] is False
             ):
                 logger.info(f"Enabling coin: {add_coin}")
-                coin_settings["connection_type"] = "rpc"
-                coin_settings["manage_daemon"] = True
-                if "manage_wallet_daemon" in coin_settings:
-                    coin_settings["manage_wallet_daemon"] = True
+                if add_coin in evm_coins:
+                    coin_settings["connection_type"] = "web3"
+                else:
+                    coin_settings["connection_type"] = "rpc"
+                    coin_settings["manage_daemon"] = True
+                    if "manage_wallet_daemon" in coin_settings:
+                        coin_settings["manage_wallet_daemon"] = True
                 save_config(config_path, settings)
                 logger.info("Done.")
                 return 0
