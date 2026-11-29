@@ -13,6 +13,7 @@ params = {
         "coingecko.com": "namecoin",
         # "kraken.com": N/A  # not listed on Kraken
         # "kucoin.com": N/A  # not listed on KuCoin
+        # "hyperliquid.xyz": N/A  # no perp on Hyperliquid
         # "mexc.com": N/A  # not listed on MEXC
         # "coinlore.com": "323",  # no per-coin timestamp, used only where CoinPaprika is unreliable
         "coinpaprika.com": "nmc-namecoin",

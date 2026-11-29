@@ -14,6 +14,7 @@ params = {
         "coingecko.com": "ethereum",
         "kraken.com": "XETHZUSD",
         "kucoin.com": "ETH-USDT",
+        "hyperliquid.xyz": "ETH",
         "mexc.com": "ETHUSDT",
         # "coinlore.com": "80",  # no per-coin timestamp, used only where CoinPaprika is unreliable
         "coinpaprika.com": "eth-ethereum",

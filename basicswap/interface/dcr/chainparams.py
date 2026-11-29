@@ -13,6 +13,7 @@ params = {
         "coingecko.com": "decred",
         "kraken.com": "DCRUSD",
         "kucoin.com": "DCR-USDT",
+        # "hyperliquid.xyz": N/A  # no perp on Hyperliquid
         "mexc.com": "DCRUSDT",
         # "coinlore.com": "99",  # no per-coin timestamp, used only where CoinPaprika is unreliable
         "coinpaprika.com": "dcr-decred",

@@ -15,6 +15,7 @@ params = {
         # "coingecko.com": "wownero",  # last updated 2025-09-08, 4x the market price
         # "kraken.com": N/A  # not listed on Kraken
         # "kucoin.com": N/A  # not listed on KuCoin
+        # "hyperliquid.xyz": N/A  # no perp on Hyperliquid
         # "mexc.com": N/A  # not listed on MEXC
         # "coinlore.com": "36551",  # zero volume market that only tracks BTC
         # "coinpaprika.com": "wow-wownero",  # inactive on CoinPaprika, no ticker

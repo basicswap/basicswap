@@ -13,6 +13,7 @@ params = {
         "coingecko.com": "litecoin",
         "kraken.com": "XLTCZUSD",
         "kucoin.com": "LTC-USDT",
+        "hyperliquid.xyz": "LTC",
         "mexc.com": "LTCUSDT",
         # "coinlore.com": "1",  # no per-coin timestamp, used only where CoinPaprika is unreliable
         "coinpaprika.com": "ltc-litecoin",

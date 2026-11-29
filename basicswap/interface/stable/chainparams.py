@@ -23,6 +23,7 @@ params = {
         "coingecko.com": "tether",
         "kraken.com": "USDTZUSD",
         # "kucoin.com": "USDT-USDC",  # quoted in USDC; rates here are taken as USDT
+        # "hyperliquid.xyz": N/A  # no perp on Hyperliquid
         # "mexc.com": N/A  # only USDCUSDT, the inverse
         # "coinlore.com": "518",  # no per-coin timestamp, used only where CoinPaprika is unreliable
         "coinpaprika.com": "usdt-tether",

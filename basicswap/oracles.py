@@ -17,6 +17,7 @@ rate_sources_ordered = (
     "coingecko.com",
     "kraken.com",
     "kucoin.com",
+    "hyperliquid.xyz",
     "mexc.com",
     "coinlore.com",
     "coinpaprika.com",
@@ -27,6 +28,7 @@ rate_source_names = {
     "coingecko.com": "CoinGecko",
     "kraken.com": "Kraken",
     "kucoin.com": "KuCoin",
+    "hyperliquid.xyz": "Hyperliquid Perps",
     "mexc.com": "MEXC",
     "coinlore.com": "CoinLore",
     "coinpaprika.com": "CoinPaprika",
@@ -156,6 +158,43 @@ def fetchKuCoinRates(
     return rates
 
 
+def fetchHyperliquidRates(
+    swap_client, coins_list, currency_to, oldest_valid_update: int
+) -> dict:
+    ensure(currency_to == Fiat.USD, "Hyperliquid rates are USDC only")
+    headers = {
+        "User-Agent": "Mozilla/5.0",
+        "Connection": "close",
+        "Content-Type": "application/json",
+    }
+    name_map = {
+        name: c for c in coins_list if (name := getExchangeName(c, "hyperliquid.xyz"))
+    }
+    if not name_map:
+        return {}
+
+    meta, ctxs = json.loads(
+        swap_client.readURL(
+            "https://api.hyperliquid.xyz/info",
+            timeout=5,
+            headers=headers,
+            data=b'{"type":"metaAndAssetCtxs"}',
+        )
+    )
+    rates = {}
+    for asset, ctx in zip(meta["universe"], ctxs):
+        if asset["name"] not in name_map or asset.get("isDelisted"):
+            continue
+        price = float(ctx["markPx"])
+        prev_price = _finite(ctx.get("prevDayPx"))
+        rates[name_map[asset["name"]]] = (
+            price,
+            ctx.get("dayNtlVlm"),
+            (price / prev_price - 1) * 100 if prev_price else None,
+        )
+    return rates
+
+
 def fetchMexcRates(
     swap_client, coins_list, currency_to, oldest_valid_update: int
 ) -> dict:
@@ -280,6 +319,7 @@ oracle_fetchers = {
     "coingecko.com": fetchCoinGeckoRates,
     "kraken.com": fetchKrakenRates,
     "kucoin.com": fetchKuCoinRates,
+    "hyperliquid.xyz": fetchHyperliquidRates,
     "mexc.com": fetchMexcRates,
     "coinlore.com": fetchCoinLoreRates,
     "coinpaprika.com": fetchCoinPaprikaRates,

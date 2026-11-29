@@ -21,6 +21,10 @@ params = {
     "rate_ids": {
         "coingecko.com": "usd-coin",
         "kraken.com": "USDCUSD",
+        "kucoin.com": "USDC-USDT",
+        # "hyperliquid.xyz": N/A  # no perp on Hyperliquid
+        "mexc.com": "USDCUSDT",
+        # "coinlore.com": "33285",  # no per-coin timestamp, used only where CoinPaprika is unreliable
         "coinpaprika.com": "usdc-usd-coin",
         "neroswap.com": "USDC",
     },

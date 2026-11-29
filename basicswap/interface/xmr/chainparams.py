@@ -14,7 +14,8 @@ params = {
     "rate_ids": {
         "coingecko.com": "monero",
         "kraken.com": "XXMRZUSD",
-        "kucoin.com": "XMR-USDT",
+        # "kucoin.com": "XMR-USDT",  # delisted
+        "hyperliquid.xyz": "XMR",
         # "mexc.com": "XMRUSDT",  # delisted 2026-11-13
         # "coinlore.com": "28",  # no per-coin timestamp, used only where CoinPaprika is unreliable
         "coinpaprika.com": "xmr-monero",
