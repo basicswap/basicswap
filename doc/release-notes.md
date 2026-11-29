@@ -1,3 +1,93 @@
+0.19.3
+==============
+
+**EVM swaps**
+- A new swap type trades Ethereum (ETH), USDT0 on Stable and USDC on Arc against Monero or
+  any other non-EVM coin.  The EVM side locks its coin in a contract: SwapCreator on
+  Ethereum, a per-swap escrow address from SwapFactory on Stable and Arc.  The other coin
+  follows with its lock, as coin B does in an adaptor-sig swap.
+- EVM coins connect to an external JSON-RPC node, with no core to download.
+  `basicswap-prepare --withcoins=ethereum` (or `--addcoin=`; also `stable` and `arc`) sets
+  a coin up with default public nodes and failover, and `ETH_RPC_URL`, `STABLE_RPC_URL` or
+  `ARC_RPC_URL` points it at another node.  The settings page takes the RPC URL, automatic
+  node selection and a maximum fee per gas.
+- `basicswap-prepare` prints each EVM account's private key when it sets the coin up, for
+  import into an EVM wallet such as MetaMask.
+- Minimum amounts are 0.005 ETH, 1 USDT0 and 1 USDC.  A lock counts after 4 confirmations
+  on Ethereum, 2 on Stable and 1 on Arc.
+- Offers, bids and accepts check the follower coin's balance, including its lock fee.
+- The bid page shows the confirmations of an EVM swap's txs.
+
+**Adaptor-sig swaps**
+- Particl blind and anon coin B locks are found however many txs pay the lock address,
+  and an output of another type paying it is skipped instead of failing the lookup.
+- A reverse bid accepted later by auto-accept is sized from its own side.
+- A bid at an offer's minimum is no longer trimmed below it to match the rate.
+
+**Monero**
+- Offers are posted and bids accepted only when both coins' wallets are ready, Monero and
+  Wownero included.
+- A `get_address` timeout no longer reopens the wallet, and a wallet that fails to open
+  for a moment is no longer created again.
+
+**Fees**
+- A per-coin "Offer Fee Rate Increase (%)" setting raises the coin's fee rate in offers
+  from the form, the API and the AMM.
+- Electrum fee estimates keep their fraction.  When the server has no estimate, the last
+  one is used, otherwise the action is retried later, instead of falling back to 1 sat/vB.
+- A reverse offer's lock chain fee rate no longer falls back to the default after a
+  `fee_from_conf` error.
+
+**Offers and AMM**
+- A coin's minimum and maximum amounts are inclusive, and `/json/coins` returns them.
+- `createoffers` uses each coin's minimum instead of a fixed 0.001, and caps an offer at
+  each coin's maximum, skipping one that can't fit.
+- `fixed_total` templates count the fills of revoked offers, so they stop reposting once
+  sold out.
+- Smart Buy plans again when an offer in the book is revoked.
+- For an offer from Monero or Wownero, the AMM keeps the lock tx fee the offer is checked
+  against in reserve.  `/json/offerfeeestimate` returns that fee when given an `amount`.
+
+**SMSG**
+- Offer and bid receiving addresses that nothing live uses are disabled in batches, so
+  particld's key count stops growing and unlocking the wallet scans less.
+- Receive flags are checked against particld at startup, since a crash undoes the changes
+  particld made since it started.
+- Disabling an address no longer adds a missing key back.
+
+**Tor**
+- Startup waits for Tor before setting up the coins, so the Monero remote daemon check
+  goes through it.
+- The Tor page creates an onion service for the web UI, API and WebSocket ports, with
+  client keys required by default.  Each key is shown once, as a QR code.  A client
+  password must be set first.
+
+**UI**
+- The adaptor-sig bid page is redesigned.
+- After a wrong password the unlock page takes a new form token, so the next try works
+  without a reload.
+
+**Rates**
+- Hyperliquid mark prices are added.
+- KuCoin is no longer used for XMR, nor MEXC for XMR and DASH (delisted).
+
+**Logging**
+- The log file is written as UTF-8.
+- Message errors log a short message id, and protocol refusals and temporary API errors
+  log without a traceback.
+
+**Fixes**
+- Decred's lookup of a confirmed tx by hash reads the wallet tx, not its first output.
+
+**Docker**
+- The venv, git data and caches are kept out of the Docker build context.
+
+**Upgrade notes**
+- The database is upgraded to version 43 on the first start, adding the EVM swap tables.
+- The adaptor-sig and secret-hash protocols are unchanged, so swaps with 0.19.2 work as
+  before.  EVM swaps are protocol version 1 and need both sides on 0.19.3.
+
+
 0.19.2
 ==============
 
