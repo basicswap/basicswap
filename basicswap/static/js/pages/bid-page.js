@@ -198,10 +198,9 @@ const BidPage = {
       this.previousStateInd = this.findPreviousState();
     }
 
-    this.applyStateTooltips();
-    this.applyEventTooltips();
+    this.applyTooltips();
     this.createProgressBar();
-    this.startElapsedTimeUpdater();
+    this.startTimeUpdater();
     this.setupRealtime();
   },
 
@@ -447,10 +446,9 @@ const BidPage = {
     if (this.bidStateInd === this.DELAYING_STATE) {
       this.previousStateInd = this.findPreviousState();
     }
-    try { this.applyStateTooltips(); } catch (e) { /* ignore */ }
-    try { this.applyEventTooltips(); } catch (e) { /* ignore */ }
+    try { this.applyTooltips(); } catch (e) { /* ignore */ }
     try { this.createProgressBar(); } catch (e) { /* ignore */ }
-    try { this.startElapsedTimeUpdater(); } catch (e) { /* ignore */ }
+    try { this.startTimeUpdater(); } catch (e) { /* ignore */ }
   },
 
   createTooltip: function(element, tooltipText) {
@@ -475,50 +473,17 @@ const BidPage = {
     }
   },
 
-  applyStateTooltips: function() {
-    const sections = document.querySelectorAll('section');
-    let oldStatesSection = null;
-
-    sections.forEach(section => {
-      const h4 = section.querySelector('h4');
-      if (h4 && h4.textContent.includes('Old states')) {
-        oldStatesSection = section.nextElementSibling;
+  applyTooltips: function() {
+    document.querySelectorAll('[data-bid-state]').forEach((el) => {
+      const tooltip = this.getStateTooltip(el.dataset.bidState);
+      if (tooltip) {
+        this.addHelpIcon(el, tooltip);
       }
     });
-
-    if (oldStatesSection) {
-      const table = oldStatesSection.querySelector('table');
-      if (table) {
-        const rows = table.querySelectorAll('tr');
-        rows.forEach(row => {
-          const cells = row.querySelectorAll('td');
-          if (cells.length >= 2) {
-            const stateCell = cells[cells.length - 1];
-            const stateText = stateCell.textContent.trim();
-            const tooltip = this.getStateTooltip(stateText) || this.getStateTooltip('Bid ' + stateText);
-            if (tooltip) {
-              this.addHelpIcon(stateCell, tooltip);
-            }
-          }
-        });
-      }
-    }
-
-    const allRows = document.querySelectorAll('table tr');
-    allRows.forEach(row => {
-      const firstCell = row.querySelector('td');
-      if (firstCell) {
-        const labelText = firstCell.textContent.trim();
-        if (labelText === 'Bid State') {
-          const valueCell = row.querySelectorAll('td')[1];
-          if (valueCell) {
-            const stateText = valueCell.textContent.trim();
-            const tooltip = this.getStateTooltip(stateText) || this.getStateTooltip('Bid ' + stateText);
-            if (tooltip) {
-              this.addHelpIcon(valueCell, tooltip);
-            }
-          }
-        }
+    document.querySelectorAll('[data-bid-event]').forEach((el) => {
+      const tooltip = this.getEventTooltip(el.dataset.bidEvent);
+      if (tooltip) {
+        this.addHelpIcon(el, tooltip);
       }
     });
   },
@@ -540,58 +505,31 @@ const BidPage = {
     }, 50);
   },
 
-  applyEventTooltips: function() {
-    const sections = document.querySelectorAll('section');
-    let eventsSection = null;
-
-    sections.forEach(section => {
-      const h4 = section.querySelector('h4');
-      if (h4 && h4.textContent.includes('Events')) {
-        eventsSection = section.nextElementSibling;
-      }
-    });
-
-    if (eventsSection) {
-      const table = eventsSection.querySelector('table');
-      if (table) {
-        const rows = table.querySelectorAll('tr');
-        rows.forEach(row => {
-          const cells = row.querySelectorAll('td');
-          if (cells.length >= 2) {
-            const eventCell = cells[cells.length - 1];
-            const eventText = eventCell.textContent.trim();
-
-            let tooltip = this.EVENT_TOOLTIPS[eventText];
-
-            if (!tooltip) {
-              for (const [key, value] of Object.entries(this.EVENT_TOOLTIPS)) {
-                if (eventText.startsWith(key.replace(':', ''))) {
-                  tooltip = value;
-                  break;
-                }
-              }
-            }
-
-            if (!tooltip && eventText.startsWith('Warning:')) {
-              tooltip = 'System warning - check message for details';
-            }
-            if (!tooltip && eventText.startsWith('Error:')) {
-              tooltip = 'Error occurred - check message for details';
-            }
-            if (!tooltip && eventText.startsWith('Temporary RPC error')) {
-              tooltip = 'Temporary error checking transaction. Will retry automatically';
-            }
-
-            if (tooltip) {
-              this.addHelpIcon(eventCell, tooltip);
-            }
-          }
-        });
+  getEventTooltip: function(eventText) {
+    const tooltip = this.EVENT_TOOLTIPS[eventText];
+    if (tooltip) {
+      return tooltip;
+    }
+    for (const [key, value] of Object.entries(this.EVENT_TOOLTIPS)) {
+      if (eventText.startsWith(key.replace(':', ''))) {
+        return value;
       }
     }
+    if (eventText.startsWith('Warning:')) {
+      return 'System warning - check message for details';
+    }
+    if (eventText.startsWith('Error:')) {
+      return 'Error occurred - check message for details';
+    }
+    if (eventText.startsWith('Temporary RPC error')) {
+      return 'Temporary error checking transaction. Will retry automatically';
+    }
+    return null;
   },
 
   createProgressBar: function() {
+    // bid_xmr.html renders its own progress steps
+    if (this.swapType !== 'secret-hash') return;
     let stateForProgress = this.bidStateInd;
     let isDelaying = false;
 
@@ -660,58 +598,37 @@ const BidPage = {
     targetRow.parentNode.insertBefore(progressRow, targetRow.nextSibling);
   },
 
-  startElapsedTimeUpdater: function() {
-    if (!this.createdAtTimestamp) return;
-
-    let createdAtRow = null;
-    const rows = document.querySelectorAll('table tr');
-    rows.forEach(row => {
-      const firstTd = row.querySelector('td');
-      if (firstTd && firstTd.textContent.includes('Created At')) {
-        createdAtRow = row;
-      }
-    });
-
-    if (!createdAtRow) return;
-
+  startTimeUpdater: function() {
+    const display = document.getElementById('elapsed-time-display');
+    const label = document.getElementById('elapsed-time-label');
+    const countdowns = document.querySelectorAll('[data-countdown]');
+    const showElapsed = display && this.createdAtTimestamp;
     const isCompleted = !this.isActiveState() && this.stateTimeTimestamp;
+    const loadedAt = Math.floor(Date.now() / 1000);
 
-    const elapsedRow = document.createElement('tr');
-    elapsedRow.className = 'opacity-100 text-gray-500 dark:text-gray-100 hover:bg-coolGray-200 dark:hover:bg-gray-600';
+    if (showElapsed && isCompleted) {
+      if (label) {
+        label.textContent = 'Swap duration';
+      }
+      display.textContent = this.formatDuration(this.stateTimeTimestamp - this.createdAtTimestamp);
+    }
 
-    const labelText = isCompleted ? 'Swap Duration' : 'Time Elapsed';
-    const iconColor = isCompleted ? '#10B981' : '#3B82F6';
+    const update = () => {
+      const now = Math.floor(Date.now() / 1000);
+      if (showElapsed && !isCompleted) {
+        display.textContent = this.formatDuration(now - this.createdAtTimestamp);
+      }
+      countdowns.forEach((el) => {
+        // Lock deadlines count in the chain's median time, which trails the clock
+        const chainNow = el.dataset.chainNow ? parseInt(el.dataset.chainNow, 10) + now - loadedAt : now;
+        const remaining = parseInt(el.dataset.countdown, 10) - chainNow;
+        el.textContent = remaining > 0 ? 'in ' + this.formatDuration(remaining) : 'passed';
+      });
+    };
 
-    elapsedRow.innerHTML = `
-      <td class="flex items-center px-46 whitespace-nowrap">
-        <svg alt="" class="w-5 h-5 rounded-full ml-5" xmlns="http://www.w3.org/2000/svg" height="20" width="20" viewBox="0 0 24 24">
-          <g stroke-linecap="round" stroke-width="2" fill="none" stroke="${iconColor}" stroke-linejoin="round">
-            <circle cx="12" cy="12" r="11"></circle>
-            <polyline points="12,6 12,12 18,12" stroke="${iconColor}"></polyline>
-          </g>
-        </svg>
-        <div class="py-3 pl-2 bold">
-          <div>${labelText}</div>
-        </div>
-      </td>
-      <td class="py-3 px-6" id="elapsed-time-display">Calculating...</td>
-    `;
-    createdAtRow.parentNode.insertBefore(elapsedRow, createdAtRow.nextSibling);
-
-    const elapsedDisplay = document.getElementById('elapsed-time-display');
-
-    if (isCompleted) {
-      const duration = this.stateTimeTimestamp - this.createdAtTimestamp;
-      elapsedDisplay.textContent = this.formatDuration(duration);
-    } else {
-      const updateElapsed = () => {
-        const now = Math.floor(Date.now() / 1000);
-        const elapsed = now - this.createdAtTimestamp;
-        elapsedDisplay.textContent = this.formatDuration(elapsed);
-      };
-
-      updateElapsed();
-      this.elapsedTimeInterval = setInterval(updateElapsed, 1000);
+    update();
+    if ((showElapsed && !isCompleted) || countdowns.length) {
+      this.elapsedTimeInterval = setInterval(update, 1000);
     }
   },
 

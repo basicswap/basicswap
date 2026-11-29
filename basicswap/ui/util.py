@@ -25,6 +25,9 @@ from basicswap.basicswap_util import (
     bidStatesForSwapType,
     canAcceptBidState,
     getLastBidState,
+    inactive_states,
+    isErrorBidState,
+    isFailingBidState,
     strBidState,
     strTxState,
     strTxType,
@@ -533,6 +536,16 @@ def describeBid(
         "message_nets": bid.message_nets,
     }
 
+    if not for_api and offer.swap_type in (SwapTypes.XMR_SWAP, SwapTypes.EVM_XMR_SWAP):
+        data["bid_rate_inverse"] = (
+            ci_from.format_amount(ci_from.make_int(ci_to.COIN() / bid_rate, r=1))
+            if bid_rate > 0
+            else None
+        )
+        data["progress_steps"] = describeAdsProgress(
+            bid, xmr_swap, ci_leader.ticker(), ci_follower.ticker()
+        )
+
     if edit_bid:
         data["bid_state_ind"] = int(bid.state)
         data["bid_states"] = listBidStates(offer.swap_type)
@@ -695,6 +708,7 @@ def describeBid(
         )
 
     if offer.swap_type == SwapTypes.XMR_SWAP:
+        data["coin_a_ticker"] = ci_leader.ticker()
         data["coin_a_lock_refund_tx_est_final"] = "None"
         data["coin_a_lock_refund_swipe_tx_est_final"] = "None"
 
@@ -712,7 +726,7 @@ def describeBid(
                 if coin_mtp is not None:
                     data["coin_a_lock_refund_tx_est_final"] = coin_mtp + seconds_locked
                 data["coin_a_last_median_time"] = swap_client.coin_clients[
-                    offer.coin_from
+                    ci_leader.coin_type()
                 ]["chain_median_time"]
 
             if TxTypes.XMR_SWAP_A_LOCK_REFUND in bid.txns:
@@ -782,28 +796,78 @@ def describeBid(
     return data
 
 
+ADS_PROGRESS_STEP = {
+    BidStates.BID_ACCEPTED: 1,
+    BidStates.XMR_SWAP_MSG_SCRIPT_LOCK_TX_SIGS: 1,
+    BidStates.XMR_SWAP_MSG_SCRIPT_LOCK_SPEND_TX: 1,
+    BidStates.XMR_SWAP_HAVE_SCRIPT_COIN_SPEND_TX: 1,
+    BidStates.XMR_SWAP_SCRIPT_COIN_LOCKED: 2,
+    BidStates.XMR_SWAP_NOSCRIPT_COIN_LOCKED: 4,
+    BidStates.XMR_SWAP_LOCK_RELEASED: 5,
+    BidStates.XMR_SWAP_SCRIPT_TX_REDEEMED: 6,
+    BidStates.XMR_SWAP_NOSCRIPT_TX_REDEEMED: 6,
+    BidStates.SWAP_COMPLETED: 7,
+}
+
+
+def stateEntries(states: bytes):
+    """(state, timestamp) for each 12-byte entry of a states log."""
+    for i in range(len(states) // 12):
+        yield struct.unpack_from("<iq", states, i * 12)
+
+
+def describeAdsProgress(bid, swap, leader: str, follower: str):
+    labels = (
+        "Bid sent",
+        "Accepted",
+        f"{leader} locked",
+        f"{follower} lock sent",
+        f"{follower} lock confirmed",
+        f"{leader} lock released",
+        f"{leader} claimed",
+        "Complete",
+    )
+    reached_at = {0: bid.created_at}
+    for state, ts in stateEntries(bid.states):
+        step = ADS_PROGRESS_STEP.get(state)
+        if step is not None:
+            reached_at.setdefault(step, ts)
+    reached = max(reached_at)
+    if swap is not None and swap.b_lock_tx_id is not None:
+        reached = max(reached, 3)
+
+    failed = bid.state != BidStates.SWAP_COMPLETED and (
+        isFailingBidState(bid.state)
+        or isErrorBidState(bid.state)
+        or bid.state in inactive_states
+    )
+    steps = []
+    for i, label in enumerate(labels):
+        if i <= reached:
+            status = "done"
+        elif i == reached + 1 and not failed:
+            status = "current"
+        else:
+            status = "todo"
+        steps.append({"label": label, "status": status, "at": reached_at.get(i)})
+    if failed:
+        steps[-1] = {
+            "label": strBidState(bid.state),
+            "status": "fail",
+            "at": getLastStateTimestamp(bid),
+        }
+    return steps
+
+
 def listOldBidStates(bid):
-    old_states = []
-    num_states = len(bid.states) // 12
-    for i in range(num_states):
-        up = struct.unpack_from("<iq", bid.states[i * 12 : (i + 1) * 12])
-        old_states.append((up[1], "Bid " + strBidState(up[0])))
-    if bid.initiate_tx and bid.initiate_tx.states is not None:
-        num_states = len(bid.initiate_tx.states) // 12
-        for i in range(num_states):
-            up = struct.unpack_from(
-                "<iq", bid.initiate_tx.states[i * 12 : (i + 1) * 12]
-            )
-            if up[0] != TxStates.TX_NONE:
-                old_states.append((up[1], "ITX " + strTxState(up[0])))
-    if bid.participate_tx and bid.participate_tx.states is not None:
-        num_states = len(bid.participate_tx.states) // 12
-        for i in range(num_states):
-            up = struct.unpack_from(
-                "<iq", bid.participate_tx.states[i * 12 : (i + 1) * 12]
-            )
-            if up[0] != TxStates.TX_NONE:
-                old_states.append((up[1], "PTX " + strTxState(up[0])))
+    old_states = [
+        (ts, "Bid " + strBidState(state)) for state, ts in stateEntries(bid.states)
+    ]
+    for prefix, tx in (("ITX", bid.initiate_tx), ("PTX", bid.participate_tx)):
+        if tx and tx.states is not None:
+            for state, ts in stateEntries(tx.states):
+                if state != TxStates.TX_NONE:
+                    old_states.append((ts, prefix + " " + strTxState(state)))
     if len(old_states) > 0:
         old_states.sort(key=lambda x: x[0])
     return old_states

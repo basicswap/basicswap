@@ -138,11 +138,16 @@ def page_bid(self, url_split, post_string):
             (-1, "None"),
         ] + listBidActions()
 
-    template = server.env.get_template(
-        "bid_xmr.html"
-        if offer.swap_type in (SwapTypes.XMR_SWAP, SwapTypes.EVM_XMR_SWAP)
-        else "bid.html"
-    )
+    is_ads: bool = offer.swap_type in (SwapTypes.XMR_SWAP, SwapTypes.EVM_XMR_SWAP)
+    if is_ads:
+        data["activity"] = sorted(
+            [(at, True, desc) for at, desc in old_states]
+            + [(e["at"], False, e["desc"]) for e in data["events"]],
+            key=lambda entry: entry[0],
+            reverse=True,
+        )
+
+    template = server.env.get_template("bid_xmr.html" if is_ads else "bid.html")
     return self.render_template(
         template,
         {
