@@ -2317,7 +2317,7 @@ class DCRInterface(FeeValidator, Secp256k1Interface):
                 ],
             )
             lock_tx = self.loadTx(bytes.fromhex(wtx["hex"]))
-            locked_n = findOutput(lock_tx, script_pk)
+            locked_n = findOutput(lock_tx, script_pk, lock_tx_vout)
             if locked_n is not None:
                 actual_value = lock_tx.vout[locked_n].value
             else:
@@ -2335,16 +2335,6 @@ class DCRInterface(FeeValidator, Secp256k1Interface):
             )
             actual_value = self.make_int(txout["value"])
             locked_n = lock_tx_vout
-
-        if (
-            locked_n is not None
-            and lock_tx_vout is not None
-            and locked_n != lock_tx_vout
-        ):
-            self._log.warning(
-                f"spendBLockTx: Stored vout {lock_tx_vout} differs from actual vout {locked_n} "
-                f"for tx {self._log.id(chain_b_lock_txid)}"
-            )
 
         ensure(locked_n is not None, "Output not found in tx")
 
