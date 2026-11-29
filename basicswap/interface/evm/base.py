@@ -707,12 +707,16 @@ class EVMInterface(CoinInterface):
                 if bid_id is not None
                 else []
             )
+            used: int | None = None
             if rows and rows[-1].state == EvmTxStates.DROPPED:
-                # A receipt missed once marks a tx dropped, it may be mined
-                for prior in rows:
-                    receipt = self._minedReceipt(prior.handle, cursor)
+                # A receipt missed once marks a tx dropped, it may be mined, but
+                # only at a nonce that is used. Read once: a block between two
+                # reads would let a tx mined in it be signed again at a new nonce
+                used = self.rpc.get_transaction_count(self.account.address)
+                for handle in dict.fromkeys(r.handle for r in rows if r.nonce < used):
+                    receipt = self._minedReceipt(handle, cursor)
                     if receipt is not None and receipt["status"] == 1:
-                        return receipt if wait else prior.handle
+                        return receipt if wait else handle
             row = rows[-1] if rows and rows[-1].state != EvmTxStates.DROPPED else None
             if row is not None:
                 # Nonce first: a tx mined between the two reads must not look dropped
@@ -735,17 +739,47 @@ class EVMInterface(CoinInterface):
                     )
             fresh: bool = row is None
             if fresh:
-                nonce: int = self._nextNonce(cursor)
+                last = rows[-1] if rows else None
+                handle = None
+                if last is None:
+                    nonce: int = self._nextNonce(cursor)
+                else:
+                    if used is None:
+                        used = self.rpc.get_transaction_count(self.account.address)
+                    # A tx marked dropped may still be in a mempool, and one nonce mines
+                    # one tx, so it is re-signed at its own nonce while that is free.
+                    # Once the nonce is used a receipt can lag, so a new nonce waits
+                    # for confirmed depth
+                    if last.nonce >= used and not self._signedTxs(
+                        cursor, nonce=last.nonce, state=EvmTxStates.PENDING
+                    ):
+                        nonce = last.nonce
+                        handle = last.handle
+                    elif (
+                        last.nonce < used
+                        and self.rpc.get_transaction_count(
+                            self.account.address, self.confirmedHeight()
+                        )
+                        <= last.nonce
+                    ):
+                        raise TemporaryError(
+                            f"{self.coin_name()} {kind} nonce {last.nonce} used, no receipt yet"
+                        )
+                    else:
+                        nonce = self._nextNonce(cursor)
                 txid, raw = sign(nonce)
-                row = self._signedTxRow(nonce, txid, txid, raw, kind, bid_id, bump_at)
+                row = self._signedTxRow(
+                    nonce, handle or txid, txid, raw, kind, bid_id, bump_at
+                )
                 sc.add(row, cursor)
         finally:
             sc.closeDB(cursor)
 
         try:
             self.rpc.broadcast(row.txid, row.raw, error_decoder)
-        except EthRpcError:
+        except Exception:
             if fresh:
+                # No node acknowledged it, and a pending tx is resent without its caller
                 cursor = sc.openDB()
                 try:
                     self._setTxState(row.handle, EvmTxStates.DROPPED, cursor)

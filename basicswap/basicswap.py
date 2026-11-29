@@ -134,7 +134,12 @@ from .util.network import (
 )
 from .util.smsg import smsgGetID
 from .interface.base import Curves
-from .interface.evm.base import nodesWithSelected, normaliseNodes, validateRpcUrl
+from .interface.evm.base import (
+    EvmTxStates,
+    nodesWithSelected,
+    normaliseNodes,
+    validateRpcUrl,
+)
 from .interface.part.part import PARTInterface, PARTInterfaceAnon, PARTInterfaceBlind
 from .script import OpCodes
 from .messages_npb import (
@@ -11957,6 +11962,8 @@ class BasicSwap(BaseApp, BSXNetwork, UIApp):
                 + "WHERE b.active_ind = 1 AND s.state_id = b.state "
                 + " AND s.can_timeout AND b.state_time + (CASE WHEN EXISTS(SELECT event_id FROM eventlog WHERE linked_type = :event_linked_type AND linked_id = b.bid_id AND event_type = :tx_mempool_event_type) THEN :tx_mempool_grace_period ELSE :tx_grace_period END) <= :now "
                 + " AND NOT EXISTS(SELECT event_id FROM eventlog WHERE linked_type = :event_linked_type AND linked_id = b.bid_id AND event_type IN (:tx_sent_event_type, :itx_sent_event_type, :evm_lock_sent_event_type))"
+                # A signed EVM lock may be out though no send was answered
+                + " AND NOT EXISTS(SELECT record_id FROM evm_signed_txs WHERE bid_id = b.bid_id AND kind = 'lock' AND state != :evm_tx_dropped)"
             )
             q = cursor.execute(
                 query_str,
@@ -11969,6 +11976,7 @@ class BasicSwap(BaseApp, BSXNetwork, UIApp):
                     "tx_sent_event_type": EventLogTypes.LOCK_TX_A_PUBLISHED,
                     "itx_sent_event_type": EventLogTypes.ITX_PUBLISHED,
                     "evm_lock_sent_event_type": EventLogTypes.EVM_LOCK_TX_SENT,
+                    "evm_tx_dropped": int(EvmTxStates.DROPPED),
                 },
             )
             for row in q:

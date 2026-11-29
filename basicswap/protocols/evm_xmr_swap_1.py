@@ -1022,7 +1022,20 @@ def sendEvmLock(self, bid_id: bytes, cursor) -> None:
         self.saveBidInSession(bid.bid_id, bid, cursor, evm_swap)
         self.commitDB()
 
+    sent: bool = self.countBidEvents(bid, EventLogTypes.EVM_LOCK_TX_SENT, cursor) > 0
+
     def sign(tx_nonce):
+        # Checked when a lock is signed: one already mined has left the balance
+        if not sent:
+            if _anyBlocked(self, ci_evm, (contract.address, evm_swap.evm_addr)):
+                raise TemporaryError("EVM lock not sent, an address is blocked")
+            # Its reserve was checked on accept; a gas price rise since mustn't fail the swap
+            free: int = evmFree(self, evm_swap.evm_coin, bid_id)
+            if evm_amount + ci_evm.estSwapFee(ready=False, drip=False) > free:
+                raise TemporaryError(
+                    f"EVM lock not sent: {ci_evm.format_amount(max(0, free))} "
+                    f"{ci_evm.coin_name()} free after open swaps"
+                )
         if per_swap:
             return contract.sign_lock(
                 ci_evm.account,
@@ -1043,19 +1056,8 @@ def sendEvmLock(self, bid_id: bytes, cursor) -> None:
             tx_nonce=tx_nonce,
         )
 
-    sent: bool = self.countBidEvents(bid, EventLogTypes.EVM_LOCK_TX_SENT, cursor) > 0
     if per_swap and _evmLockMissedDeadline(self, bid, evm_swap, ci_evm, cursor):
         return
-    if not sent:
-        if _anyBlocked(self, ci_evm, (contract.address, evm_swap.evm_addr)):
-            raise TemporaryError("EVM lock not sent, an address is blocked")
-        # Its reserve was checked on accept; a gas price rise since mustn't fail the swap
-        free: int = evmFree(self, evm_swap.evm_coin, bid_id)
-        if evm_amount + ci_evm.estSwapFee(ready=False, drip=False) > free:
-            raise TemporaryError(
-                f"EVM lock not sent: {ci_evm.format_amount(max(0, free))} "
-                f"{ci_evm.coin_name()} free after open swaps"
-            )
     try:
         # Signed once: a retry rebroadcasts it, and its nonce stops a second escrow
         bump_at: int = evm_swap.xmr_lock_deadline if per_swap else None
