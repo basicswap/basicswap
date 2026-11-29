@@ -505,6 +505,7 @@ class BaseApp(DBMethods):
         timeout: int = 120,
         headers={},
         check_public: bool = False,
+        data: bytes | None = None,
     ) -> bytes:
         if not is_url_scheme_allowed(url):
             raise ValueError("Unsupported URL scheme.")
@@ -539,7 +540,7 @@ class BaseApp(DBMethods):
         opener = urllib.request.build_opener(*build_args)
         if headers is None:
             opener.addheaders = [("User-agent", "Mozilla/5.0")]
-        request = urllib.request.Request(url, headers=headers)
+        request = urllib.request.Request(url, data=data, headers=headers)
         with deadline, opener.open(request, timeout=timeout) as response:
             return read_response(response, READ_URL_MAX_BYTES)
 

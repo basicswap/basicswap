@@ -13,6 +13,7 @@ params = {
         "coingecko.com": "bitcoin",
         "kraken.com": "XXBTZUSD",
         "kucoin.com": "BTC-USDT",
+        "hyperliquid.xyz": "BTC",
         "mexc.com": "BTCUSDT",
         # "coinlore.com": "90",  # no per-coin timestamp, used only where CoinPaprika is unreliable
         "coinpaprika.com": "btc-bitcoin",

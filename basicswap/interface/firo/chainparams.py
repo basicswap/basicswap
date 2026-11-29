@@ -13,6 +13,7 @@ params = {
         "coingecko.com": "zcoin",
         # "kraken.com": N/A  # not listed on Kraken
         # "kucoin.com": N/A  # not listed on KuCoin
+        # "hyperliquid.xyz": N/A  # no perp on Hyperliquid
         "mexc.com": "FIROUSDT",
         # "coinlore.com": "46573",  # no per-coin timestamp, used only where CoinPaprika is unreliable
         "coinpaprika.com": "firo-firo",
