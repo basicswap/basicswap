@@ -570,12 +570,13 @@ class BaseApp(DBMethods):
             )
         )
 
-    def torControl(self, query):
-        try:
-            command = 'AUTHENTICATE "{}"\r\n{}\r\nQUIT\r\n'.format(
-                self.tor_control_password, query
-            ).encode("utf-8")
-            c = socket.create_connection((self.tor_proxy_host, self.tor_control_port))
+    def torRequest(self, query) -> bytearray:
+        command = 'AUTHENTICATE "{}"\r\n{}\r\nQUIT\r\n'.format(
+            self.tor_control_password, query
+        ).encode("utf-8")
+        with socket.create_connection(
+            (self.tor_proxy_host, self.tor_control_port), timeout=10
+        ) as c:
             c.send(command)
             response = bytearray()
             while True:
@@ -583,10 +584,14 @@ class BaseApp(DBMethods):
                 if not rv:
                     break
                 response += rv
-            c.close()
-            return response
+        return response
+
+    def torControl(self, query, log_errors: bool = True):
+        try:
+            return self.torRequest(query)
         except Exception as e:
-            self.log.error(f"torControl {e}")
+            if log_errors:
+                self.log.error(f"torControl {e}")
             return
 
     def getTime(self) -> int:
