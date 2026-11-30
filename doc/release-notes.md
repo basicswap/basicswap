@@ -1,4 +1,4 @@
-0.19.3
+0.19.4
 ==============
 
 **EVM swaps**
@@ -82,10 +82,15 @@
 **Docker**
 - The venv, git data and caches are kept out of the Docker build context.
 
+**basicswap-prepare (0.19.3 -> 4)**
+- `--upgradecores`, which `bsx-update` runs, skips EVM coins instead of failing.
+- `--addcoin` of an EVM coin turned off with `--disablecoin` enables it again as an EVM
+  coin, instead of as a managed daemon.
+
 **Upgrade notes**
 - The database is upgraded to version 43 on the first start, adding the EVM swap tables.
 - The adaptor-sig and secret-hash protocols are unchanged, so swaps with 0.19.2 work as
-  before.  EVM swaps are protocol version 1 and need both sides on 0.19.3.
+  before.  EVM swaps are protocol version 1 and need both sides on atleast 0.19.3.
 
 
 0.19.2
