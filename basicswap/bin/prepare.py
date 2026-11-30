@@ -2158,6 +2158,8 @@ def main():
                 current_coin_settings = chainclients[coin_name]
                 if coin_name not in settings["chainclients"]:
                     exitWithError(f"{coin_name} not found in basicswap.json")
+                if coin_name in evm_coins:
+                    continue
                 coin_settings = settings["chainclients"][coin_name]
 
                 have_version = coin_settings.get("core_version_no", "")
