@@ -90,7 +90,7 @@
 **Upgrade notes**
 - The database is upgraded to version 43 on the first start, adding the EVM swap tables.
 - The adaptor-sig and secret-hash protocols are unchanged, so swaps with 0.19.2 work as
-  before.  EVM swaps are protocol version 1 and need both sides on atleast 0.19.3.
+  before.  EVM swaps are protocol version 1 and need both sides on at least 0.19.3.
 
 
 0.19.2
