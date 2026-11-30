@@ -166,6 +166,58 @@ class Test(unittest.TestCase):
                 )
                 assert settings.get("use_tor", False) is False
 
+            logger.info("Test addcoin ethereum")
+            testargs = [
+                "basicswap-prepare",
+                "-datadir=" + test_path_plain,
+                "-addcoin=ethereum",
+            ]
+            with patch.object(sys, "argv", testargs):
+                prepareSystem.main()
+            with open(config_path) as fs:
+                settings = json.load(fs)
+                self.assertTrue(
+                    settings["chainclients"]["ethereum"]["connection_type"] == "web3"
+                )
+
+            logger.info("Test disablecoin ethereum")
+            testargs = [
+                "basicswap-prepare",
+                "-datadir=" + test_path_plain,
+                "-disablecoin=ethereum",
+            ]
+            with patch.object(sys, "argv", testargs):
+                prepareSystem.main()
+            with open(config_path) as fs:
+                settings = json.load(fs)
+                self.assertTrue(
+                    settings["chainclients"]["ethereum"]["connection_type"] == "none"
+                )
+
+            logger.info("Test addcoin ethereum existing")
+            testargs = [
+                "basicswap-prepare",
+                "-datadir=" + test_path_plain,
+                "-addcoin=ethereum",
+            ]
+            with patch.object(sys, "argv", testargs):
+                prepareSystem.main()
+            with open(config_path) as fs:
+                settings = json.load(fs)
+                self.assertTrue(
+                    settings["chainclients"]["ethereum"]["connection_type"] == "web3"
+                )
+                self.assertFalse(settings["chainclients"]["ethereum"]["manage_daemon"])
+
+            logger.info("Test upgradecores")
+            testargs = [
+                "basicswap-prepare",
+                "-datadir=" + test_path_plain,
+                "--upgradecores",
+            ]
+            with patch.object(sys, "argv", testargs):
+                self.assertEqual(prepareSystem.main(), 0)
+
             logging.info("notorproxy")
             testargs = [
                 "basicswap-prepare",

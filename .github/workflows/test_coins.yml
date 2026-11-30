@@ -73,6 +73,7 @@ jobs:
             firo) add_entry test_firo firo;;
             bch) add_entry test_bch bitcoincash;;
             doge) add_entry test_doge dogecoin;;
+            eth) add_entry test_eth ethereum;;
             *)
               echo "Unknown coin: $1" >&2
               exit 1;;
@@ -98,7 +99,7 @@ jobs:
             exit 1
           fi
           if [ "$TEST_COINS" = "all" ]; then
-            TEST_COINS="part,ltc,dcr,nmc,wow,pivx,dash,firo,bch,doge"
+            TEST_COINS="part,ltc,dcr,nmc,wow,pivx,dash,firo,bch,doge,eth"
           fi
           IFS=','
           for c in $TEST_COINS; do
@@ -145,19 +146,24 @@ jobs:
       name: Running basicswap-prepare for base coins
       run: |
         basicswap-prepare --bindir="$BIN_DIR" --preparebinonly --withcoins="$BASE_COINS"
+    - name: Install Foundry
+      if: ${{ contains(matrix.coins_list, 'ethereum') }}
+      uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf  # v1.9.2
+      with:
+        version: v1.7.1
     - name: Prepare ${{ matrix.test_coin }} core version file
-      if: ${{ !contains(env.BASE_COINS, matrix.test_coin) }}
+      if: ${{ !contains(env.BASE_COINS, matrix.test_coin) && matrix.test_coin != 'ethereum' }}
       run: |
         basicswap-prepare --version --withcoins=${{ matrix.test_coin }} | tail -n +2 > test_coin_version.txt
         cat test_coin_version.txt
     - name: Cache ${{ matrix.test_coin }} core
-      if: ${{ !contains(env.BASE_COINS, matrix.test_coin) }}
+      if: ${{ !contains(env.BASE_COINS, matrix.test_coin) && matrix.test_coin != 'ethereum' }}
       id: cache-test-coin
       uses: actions/cache@v6
       with:
         path: ${{ matrix.cache_paths }}
         key: ${{ matrix.key_coins }}-core-${{ runner.os }}-${{ hashFiles('**/test_coin_version.txt') }}
-    - if: ${{ !contains(env.BASE_COINS, matrix.test_coin) && steps.cache-test-coin.outputs.cache-hit != 'true' }}
+    - if: ${{ !contains(env.BASE_COINS, matrix.test_coin) && matrix.test_coin != 'ethereum' && steps.cache-test-coin.outputs.cache-hit != 'true' }}
       name: Running basicswap-prepare for ${{ matrix.test_coin }}
       run: |
         basicswap-prepare --bindir="$BIN_DIR" --preparebinonly --withcoins=${{ matrix.test_coin }}
@@ -170,6 +176,9 @@ jobs:
         TEST_COIN_B: ${{ matrix.test_coin_b }}
       run: |
         export PYTHONPATH=$(pwd)
+        if [ "${{ contains(matrix.coins_list, 'ethereum') }}" = "true" ]; then
+          export ANVIL_BINDIR="$(dirname "$(which anvil)")"
+        fi
         mkdir -p ${TEST_PATH}/bin
         cp -r $BIN_DIR/* ${TEST_PATH}/bin/
         pytest -v -s -x --log-cli-level=DEBUG tests/basicswap/test_coins.py --deselect tests/basicswap/test_coins.py::Test::test_set_destination
