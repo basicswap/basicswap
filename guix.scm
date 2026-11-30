@@ -111,15 +111,15 @@
 (define-public basicswap
 (package
   (name "basicswap")
-  (version "0.19.3")
+  (version "0.19.4")
   (source (origin
     (method git-fetch)
     (uri (git-reference
       (url "https://github.com/basicswap/basicswap")
-      (commit "531d2620cbfa256b6827bcc2fa4993978b83fd8c")))
+      (commit "70f42edfc51a555627f9f1bd687d1e0a56996a58")))
     (sha256
       (base32
-        "04x31g2glgzi6rvhngl34g64z6141s83zp5nb1z0jh9jfi29mr2j"))
+        "149wkmkjn0r4nnm3m1rqr3cbypj6fxs1xg6642md7rzim0kc9k21"))
     (file-name (git-file-name name version))))
   (build-system pyproject-build-system)
 
