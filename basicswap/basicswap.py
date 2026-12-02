@@ -4897,11 +4897,17 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 # Use default strategy
                 automation_id = 1
             if automation_id != -1:
+                rate_check = extra_options.get("rate_check")
                 auto_link = AutomationLink(
                     active_ind=1,
                     linked_type=Concepts.OFFER,
                     linked_id=offer_id,
                     strategy_id=automation_id,
+                    data=(
+                        json.dumps({"rate_check": rate_check}).encode("UTF-8")
+                        if rate_check
+                        else None
+                    ),
                     created_at=offer_created_at,
                     repeat_limit=1,
                     repeat_count=0,

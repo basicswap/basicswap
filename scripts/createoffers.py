@@ -1271,14 +1271,14 @@ def process_offers(args, config, script_state) -> None:
                 template_offer_ids.add(prev_offer["offer_id"])
 
         use_rate = None
-        if get_adjust_rates_mode(offer_template, config) in (
+        oracle_priced: bool = get_adjust_rates_mode(offer_template, config) not in (
             "static",
             "only",
             "minrate",
-        ):
-            default_drift_percent = 0.0
-        else:
-            default_drift_percent = max(offer_template["ratetweakpercent"], 1.0)
+        )
+        default_drift_percent = (
+            max(offer_template["ratetweakpercent"], 1.0) if oracle_priced else 0.0
+        )
         revoke_drift_percent = float(
             offer_template.get("revoke_drift_percent", default_drift_percent)
         )
@@ -1560,6 +1560,10 @@ def process_offers(args, config, script_state) -> None:
 
         if "min_swap_amount" in offer_template:
             offer_data["amt_bid_min"] = min_swap_amount
+
+        if oracle_priced and revoke_drift_percent > 0:
+            offer_data["rate_check_tweak"] = offer_template["ratetweakpercent"]
+            offer_data["rate_check_drift"] = revoke_drift_percent
 
         offer_mode = offer_template.get("offer_mode", "standing")
         offer_data["offer_mode"] = offer_mode
