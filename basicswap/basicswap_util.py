@@ -273,6 +273,7 @@ class EventLogTypes(IntEnum):
     EVM_GAS_DRIP_TX_PUBLISHED = auto()
     EVM_LOCK_TX_SENT = auto()
     SMSG_SEND_FAILED = auto()
+    AUTOMATION_RATE_CHECK = auto()
 
 
 class XmrSplitMsgTypes(IntEnum):
@@ -644,6 +645,8 @@ def describeEventEntry(event_type, event_msg):
         return "Failed auto accepting"
     if event_type == EventLogTypes.AUTOMATION_ACCEPTING_BID:
         return "Auto accepting"
+    if event_type == EventLogTypes.AUTOMATION_RATE_CHECK:
+        return "Rate check: " + event_msg
     if event_type == EventLogTypes.ITX_PUBLISHED:
         return "Initiate tx published"
     if event_type == EventLogTypes.ITX_REDEEM_PUBLISHED:
