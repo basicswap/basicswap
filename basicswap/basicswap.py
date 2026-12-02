@@ -19488,6 +19488,38 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         finally:
             self.closeDB(cursor, commit=False)
 
+    def marketDriftPercent(
+        self,
+        coin_given,
+        amount_given: int,
+        coin_received,
+        amount_received: int,
+        max_age: int,
+    ) -> float | None:
+        # Positive when the market values what was given above the agreed rate.
+        # None when there is nothing to judge by: price sources are disabled, so
+        # no price call may be made, or no source has ever priced the coin.
+        if not any(enabled for _, _, enabled in self.getRateSources()):
+            return None
+
+        price_coins = [priceCoin(coin_given), priceCoin(coin_received)]
+        prices = self.lookupFiatRates(price_coins, saved_ttl=max_age)
+        missing = [c for c in price_coins if c not in prices]
+        if missing:
+            ever_priced = self.lookupFiatRates(missing, saved_ttl=int(time.time()))
+            if any(c not in ever_priced for c in missing):
+                return None
+            names = ", ".join(Coins(c).name for c in missing)
+            raise TemporaryError(f"no recent {names} price")
+
+        ci_given = self.ci(coin_given)
+        ci_received = self.ci(coin_received)
+        agreed = (amount_received / ci_received.COIN()) / (
+            amount_given / ci_given.COIN()
+        )
+        market = float(prices[price_coins[0]]) / float(prices[price_coins[1]])
+        return (market / agreed - 1.0) * 100.0
+
     def lookupRates(self, coin_from, coin_to, output_array=False):
         self.log.debug(
             "lookupRates {}, {}.".format(
