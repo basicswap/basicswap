@@ -4024,6 +4024,13 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             return False
         return coin_from in self.scriptless_coins + self.coins_without_segwit
 
+    def is_coin_from_b_lock(self, coin_from, coin_to) -> bool:
+        # The XMR side of an EVM swap, like a reverse bid's, is a coin B lock
+        return (
+            self.is_reverse_ads_bid(coin_from, coin_to)
+            or coin_to in self.evm_contract_coins
+        )
+
     def validateSwapType(self, coin_from, coin_to, swap_type):
 
         for coin in (coin_from, coin_to):

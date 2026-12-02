@@ -1254,15 +1254,13 @@ def js_offer_fee_estimate(self, url_split, post_string, is_json) -> bytes:
             rv["fee"] = ci_from.format_amount(swap_fee + refund_reserve)
             rv["fee_src"] = "gas_price"
             return bytes(json.dumps(rv), "UTF-8")
-        reverse_bid: bool = swap_client.is_reverse_ads_bid(coin_from, coin_to)
         from_fee_override, fee_src = swap_client.getOfferFeeRate(
             coin_from, *swap_client.getOfferFeeDefaults(coin_from)
         )
         fee_rate_int = ci_from.make_int(from_fee_override, r=1)
-        # The XMR side of an EVM swap, like a reverse bid's, pays an XMR lock
         lock_spend_tx_fee: int = (
             ci_from.feeForVSize(fee_rate_int, ci_from.xmr_swap_b_lock_spend_tx_vsize())
-            if reverse_bid or coin_to in swap_client.evm_contract_coins
+            if swap_client.is_coin_from_b_lock(coin_from, coin_to)
             else ci_from.estLockSpendFee(fee_rate_int)
         )
         rv["fee"] = ci_from.format_amount(lock_spend_tx_fee)
