@@ -701,6 +701,7 @@ def page_newoffer(self, url_split, post_string, get_string=""):
         "validhrs": 1,
         "lockhrs": 24,
         "lockmins": 30,  # used in debug mode
+        "min_lockhrs": -(-swap_client.min_sequence_lock_seconds // 3600),
         "debug_ui": swap_client.debug_ui,
         "automation_strat_id": -1,
         "amt_bid_min": format_amount(1, 3),
