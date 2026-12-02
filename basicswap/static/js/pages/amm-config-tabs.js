@@ -94,6 +94,7 @@
         document.getElementById('min_seconds_between_offers').value = config.min_seconds_between_offers || 15;
         document.getElementById('max_seconds_between_offers').value = config.max_seconds_between_offers || 60;
         document.getElementById('main_loop_delay').value = config.main_loop_delay || 60;
+        document.getElementById('rate_max_age_seconds').value = config.rate_max_age_seconds || 120;
 
         const minSecondsBetweenBidsEl = document.getElementById('min_seconds_between_bids');
         const maxSecondsBetweenBidsEl = document.getElementById('max_seconds_between_bids');
@@ -124,6 +125,7 @@
         config.min_seconds_between_offers = parseInt(document.getElementById('min_seconds_between_offers').value) || 15;
         config.max_seconds_between_offers = parseInt(document.getElementById('max_seconds_between_offers').value) || 60;
         config.main_loop_delay = parseInt(document.getElementById('main_loop_delay').value) || 60;
+        config.rate_max_age_seconds = parseInt(document.getElementById('rate_max_age_seconds').value) || 120;
 
         const minSecondsBetweenBidsEl = document.getElementById('min_seconds_between_bids');
         const maxSecondsBetweenBidsEl = document.getElementById('max_seconds_between_bids');

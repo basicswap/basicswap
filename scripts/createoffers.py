@@ -17,6 +17,7 @@ Create offers
     "wallet_port_override": Used for testing.
     "prune_state_delay": Seconds between pruning old state data, set to 0 to disable pruning.
     "main_loop_delay": Seconds between main loop iterations.
+    "rate_max_age_seconds": Oldest oracle price in seconds the AMM uses (60-3600, default 120); older prices make the node fetch.
     "prune_state_after_seconds": Seconds to keep old state data for.
     "auth": Basicswap API auth string, e.g., "admin:password". Ignored if client auth is not enabled.
     "offers": [
@@ -536,6 +537,15 @@ def readConfig(args, known_coins):
         print("Setting main_loop_delay to 1000")
         config["main_loop_delay"] = 1000
         num_changes += 1
+    config["rate_max_age_seconds"] = config.get("rate_max_age_seconds", 120)
+    if config["rate_max_age_seconds"] < 60:
+        print("Setting rate_max_age_seconds to 60")
+        config["rate_max_age_seconds"] = 60
+        num_changes += 1
+    if config["rate_max_age_seconds"] > 3600:
+        print("Setting rate_max_age_seconds to 3600")
+        config["rate_max_age_seconds"] = 3600
+        num_changes += 1
     config["prune_state_delay"] = config.get("prune_state_delay", 120)
     config["fee_reserve_mult"] = config.get("fee_reserve_mult", 4)
 
@@ -838,6 +848,7 @@ def get_template_rate(offer_template, coin_from_data, coin_to_data, config, args
                 {
                     "coin_from": coin_from_id_for_rates,
                     "coin_to": coin_to_id_for_rates,
+                    "max_age": config["rate_max_age_seconds"],
                 },
             )
 

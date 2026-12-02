@@ -857,6 +857,15 @@ def page_amm(self, _, post_string):
                         except ValueError:
                             pass
 
+                    if "rate_max_age_seconds" in form_data:
+                        try:
+                            current_config["rate_max_age_seconds"] = int(
+                                form_data.get("rate_max_age_seconds", ["120"])[0]
+                                or "120"
+                            )
+                        except ValueError:
+                            pass
+
                     if swap_client.debug_ui:
                         if "min_seconds_between_bids" in form_data:
                             try:
@@ -1136,6 +1145,7 @@ def page_amm(self, _, post_string):
                     "min_seconds_between_offers": 15,  # Minimum delay between creating offers
                     "max_seconds_between_offers": 60,  # Maximum delay between creating offers
                     "main_loop_delay": 60,  # Seconds between main loop iterations (10-1000)
+                    "rate_max_age_seconds": 120,  # Oldest oracle price in seconds the AMM uses (60-3600)
                     # Optional settings
                     "auth": "",  # BasicSwap API auth string, e.g., "admin:password" (if auth is enabled)
                     # "wallet_port_override": 12345,  # Override wallet API port (for testing only) - uncomment and set if needed

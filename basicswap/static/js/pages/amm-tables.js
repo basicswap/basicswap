@@ -2805,7 +2805,7 @@ const AmmTablesManager = (function() {
             }
         };
 
-        const params = `coin_from=${encodeURIComponent(coinFromSymbol)}&coin_to=${encodeURIComponent(coinToSymbol)}`;
+        const params = `coin_from=${encodeURIComponent(coinFromSymbol)}&coin_to=${encodeURIComponent(coinToSymbol)}&max_age=60`;
         debugLog('Sending rate request with params:', params);
         xhr.send(params);
     }

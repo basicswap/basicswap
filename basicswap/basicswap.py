@@ -240,6 +240,10 @@ MAXPROTO_VERSION = 10
 
 MSG_TIME_LEEWAY = 2 * 60
 
+PRICE_REFRESH_MIN_GAP = 60
+PRICE_IDLE_SECONDS = 15 * 60
+PRICE_API_WAIT = 15
+
 
 def validOfferStateToReceiveBid(offer_state):
     if offer_state == OfferStates.OFFER_RECEIVED:
@@ -711,6 +715,12 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         self._price_fetch_thread = None
         self._price_fetch_running = False
         self._last_price_fetch = 0
+        self._last_price_fetch_attempt = 0
+        self._last_price_read = int(time.time())
+        self._price_refresh_requested = False
+        self._price_wake = threading.Event()
+        self._price_fetch_done = threading.Condition()
+        self._price_fetch_count = 0
         self.price_fetch_interval = self.get_int_setting(
             "price_fetch_interval", 5 * 60, 60, 60 * 60
         )
@@ -898,6 +908,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 traceback.print_exc()
 
         self._price_fetch_running = False
+        self._price_wake.set()
         if self._price_fetch_thread and self._price_fetch_thread.is_alive():
             self._price_fetch_thread.join(timeout=5)
             self.log.info("Background price fetching stopped")
@@ -2207,6 +2218,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
 
             if coin is None or coin == Coins.PART:
                 self._is_locked = False
+                self.requestPriceRefresh()
 
             self.loadFromDB()
 
@@ -18995,24 +19007,50 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         with self._price_cache_lock:
             self._rate_limit_backoff.pop(rate_source, None)
 
+    def requestPriceRefresh(self, wait: bool = False) -> None:
+        if not self._price_fetch_running or self._is_locked is True:
+            return
+        with self._price_fetch_done:
+            count: int = self._price_fetch_count
+            self._price_refresh_requested = True
+            self._price_wake.set()
+            if wait:
+                self._price_fetch_done.wait_for(
+                    lambda: self._price_fetch_count != count, timeout=PRICE_API_WAIT
+                )
+
     def _backgroundPriceFetchLoop(self):
         while self._price_fetch_running:
+            wait_seconds: int = 60
             try:
                 now = int(time.time())
-
-                if now - self._last_price_fetch >= self.price_fetch_interval:
+                due: bool = (
+                    now - self._last_price_fetch >= self.price_fetch_interval
+                    and now - self._last_price_read < PRICE_IDLE_SECONDS
+                )
+                since_attempt: int = now - self._last_price_fetch_attempt
+                if self._is_locked is True:
+                    self._price_refresh_requested = False
+                elif (self._price_refresh_requested or due) and (
+                    since_attempt < PRICE_REFRESH_MIN_GAP
+                ):
+                    wait_seconds = PRICE_REFRESH_MIN_GAP - since_attempt
+                elif self._price_refresh_requested or due:
+                    self._price_refresh_requested = False
+                    self._last_price_fetch_attempt = now
                     try:
                         self._fetchPricesAndVolumeBackground()
                         self._last_price_fetch = now
                     except Exception as e:
                         self.log.warning(f"Background price/volume fetch failed: {e}")
+                    with self._price_fetch_done:
+                        self._price_fetch_count += 1
+                        self._price_fetch_done.notify_all()
             except Exception as e:
                 self.log.error(f"Background price/volume fetch error: {e}")
 
-            for _ in range(60):
-                if not self._price_fetch_running:
-                    break
-                time.sleep(1)
+            self._price_wake.wait(wait_seconds)
+            self._price_wake.clear()
 
     def _coingeckoAuth(self) -> tuple[str, dict]:
         api_key: str = get_api_key_setting(
@@ -19215,10 +19253,38 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         coins_list,
         currency_to: int = Fiat.USD,
         rate_source: str | None = None,
-        saved_ttl: int = 300,
+        saved_ttl: int | None = None,
+        refresh: bool = True,
+        wait: bool = False,
     ):
+        # A price older than the fetch interval (or saved_ttl, if shorter)
+        # wakes the fetch, unless a fetch was attempted within that time, so a
+        # failing source can't speed up fetching; wait blocks until it lands,
+        # up to PRICE_API_WAIT.
         ensure(len(coins_list) > 0, "Must specify coin/s")
+        if saved_ttl is None:
+            saved_ttl = 2 * self.price_fetch_interval
         ensure(saved_ttl >= 0, "Invalid saved time")
+        self._last_price_read = int(time.time())
+
+        if refresh:
+            refresh_age: int = min(saved_ttl, self.price_fetch_interval)
+            fresh = self._cachedFiatRates(
+                coins_list, currency_to, rate_source, refresh_age
+            )
+            stale = [c for c in coins_list if c not in fresh]
+            if (
+                stale
+                and int(time.time()) - self._last_price_fetch_attempt >= refresh_age
+                and self._cachedFiatRates(
+                    stale, currency_to, rate_source, int(time.time())
+                )
+            ):
+                self.requestPriceRefresh(wait)
+
+        return self._cachedFiatRates(coins_list, currency_to, rate_source, saved_ttl)
+
+    def _cachedFiatRates(self, coins_list, currency_to, rate_source, saved_ttl):
         if rate_source is None:
             rate_source = rate_sources_ordered[0]
 
@@ -19226,7 +19292,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             fallback_source = self.nextRateSource(rate_source)
             if fallback_source is None:
                 return {}
-            return self.lookupFiatRates(
+            return self._cachedFiatRates(
                 coins_list, currency_to, fallback_source, saved_ttl
             )
 
@@ -19276,7 +19342,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         missing = [c for c in coins_list if c not in return_rates]
         if fallback_source and missing:
             return_rates.update(
-                self.lookupFiatRates(missing, currency_to, fallback_source, saved_ttl)
+                self._cachedFiatRates(missing, currency_to, fallback_source, saved_ttl)
             )
         return return_rates
 
@@ -19288,6 +19354,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
     ):
         ensure(len(coins_list) > 0, "Must specify coin/s")
         ensure(saved_ttl >= 0, "Invalid saved time")
+        self._last_price_read = int(time.time())
         if rate_source is None:
             rate_source = rate_sources_ordered[0]
 
@@ -19497,16 +19564,20 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         max_age: int,
     ) -> float | None:
         # Positive when the market values what was given above the agreed rate.
-        # None when there is nothing to judge by: price sources are disabled, so
-        # no price call may be made, or no source has ever priced the coin.
-        if not any(enabled for _, _, enabled in self.getRateSources()):
+        # None when there is nothing to judge by: price fetching is off, so no
+        # price call may be made, or no source has ever priced the coin.
+        if not self._price_fetch_running or not any(
+            enabled for _, _, enabled in self.getRateSources()
+        ):
             return None
 
         price_coins = [priceCoin(coin_given), priceCoin(coin_received)]
         prices = self.lookupFiatRates(price_coins, saved_ttl=max_age)
         missing = [c for c in price_coins if c not in prices]
         if missing:
-            ever_priced = self.lookupFiatRates(missing, saved_ttl=int(time.time()))
+            ever_priced = self.lookupFiatRates(
+                missing, saved_ttl=int(time.time()), refresh=False
+            )
             if any(c not in ever_priced for c in missing):
                 return None
             names = ", ".join(Coins(c).name for c in missing)
@@ -19520,7 +19591,9 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         market = float(prices[price_coins[0]]) / float(prices[price_coins[1]])
         return (market / agreed - 1.0) * 100.0
 
-    def lookupRates(self, coin_from, coin_to, output_array=False):
+    def lookupRates(
+        self, coin_from, coin_to, output_array=False, max_age=None, wait=False
+    ):
         self.log.debug(
             "lookupRates {}, {}.".format(
                 Coins(int(coin_from)).name, Coins(int(coin_to)).name
@@ -19540,24 +19613,36 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 price_coin_from = priceCoin(coin_from)
                 price_coin_to = priceCoin(coin_to)
 
-                if price_coin_from == price_coin_to:
-                    rate = 1.0
-                    js = self.lookupFiatRates([price_coin_from])
-                    usd_price = js[price_coin_from]
-                    js["rate_inferred"] = ci_to.format_amount(rate, conv_int=True, r=1)
-                    js[name_from] = {"usd": usd_price}
-                    js[name_to] = {"usd": usd_price}
-                    js.pop(price_coin_from)
+                js = self.lookupFiatRates(
+                    [price_coin_from, price_coin_to], saved_ttl=max_age, wait=wait
+                )
+                missing = [
+                    Coins(c).name
+                    for c in (price_coin_from, price_coin_to)
+                    if c not in js
+                ]
+                if missing:
+                    rv["oracle_error"] = f"no recent {', '.join(missing)} price"
                 else:
-                    js = self.lookupFiatRates([price_coin_from, price_coin_to])
-                    rate = float(js[price_coin_from]) / float(js[price_coin_to])
-                    js["rate_inferred"] = ci_to.format_amount(rate, conv_int=True, r=1)
-                    js[name_from] = {"usd": js[price_coin_from]}
-                    js.pop(price_coin_from)
-                    js[name_to] = {"usd": js[price_coin_to]}
-                    js.pop(price_coin_to)
-
-                rv["oracle"] = js
+                    if price_coin_from == price_coin_to:
+                        rate = 1.0
+                        usd_price = js[price_coin_from]
+                        js["rate_inferred"] = ci_to.format_amount(
+                            rate, conv_int=True, r=1
+                        )
+                        js[name_from] = {"usd": usd_price}
+                        js[name_to] = {"usd": usd_price}
+                        js.pop(price_coin_from)
+                    else:
+                        rate = float(js[price_coin_from]) / float(js[price_coin_to])
+                        js["rate_inferred"] = ci_to.format_amount(
+                            rate, conv_int=True, r=1
+                        )
+                        js[name_from] = {"usd": js[price_coin_from]}
+                        js.pop(price_coin_from)
+                        js[name_to] = {"usd": js[price_coin_to]}
+                        js.pop(price_coin_to)
+                    rv["oracle"] = js
             except Exception as e:
                 rv["oracle_error"] = str(e)
                 if self.debug_logs:

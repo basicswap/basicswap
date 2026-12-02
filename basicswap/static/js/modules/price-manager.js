@@ -61,7 +61,7 @@ const PriceManager = (function() {
             }
 
             lastFetchTime = Date.now();
-            fetchPromise = this.fetchPrices()
+            fetchPromise = this.fetchPrices(forceRefresh)
                 .then(prices => {
                     this.triggerEvent('priceUpdate', prices);
                     return prices;
@@ -77,7 +77,7 @@ const PriceManager = (function() {
             return fetchPromise;
         },
 
-        fetchPrices: async function() {
+        fetchPrices: async function(forceRefresh = false) {
             try {
                 if (!NetworkManager.isOnline()) {
                     throw new Error('Network is offline');
@@ -95,7 +95,7 @@ const PriceManager = (function() {
 
                 let apiResponse;
                 try {
-                    apiResponse = await Api.fetchCoinPrices(coinSymbols, 300);
+                    apiResponse = await Api.fetchCoinPrices(coinSymbols, forceRefresh);
 
                     if (!apiResponse) {
                         throw new Error('Empty response received from API');

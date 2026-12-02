@@ -214,7 +214,7 @@ const ApiManager = (function() {
             });
         },
 
-        fetchCoinPrices: async function(coins, ttl = 300) {
+        fetchCoinPrices: async function(coins, refresh = false) {
             if (!coins) {
                 throw new Error('No coins specified for price lookup');
             }
@@ -232,7 +232,7 @@ const ApiManager = (function() {
 
             return this.makeRequest('/json/coinprices', 'POST', {}, {
                 coins: coinsParam,
-                ttl: ttl
+                refresh: refresh
             });
         },
 
