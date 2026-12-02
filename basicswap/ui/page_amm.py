@@ -1242,6 +1242,12 @@ def page_amm(self, _, post_string):
             err_messages.append(f"Failed to read state file: {str(e)}")
 
     coins = listAvailableCoinsWithBalances(swap_client)
+    coin_min_amounts = {}
+    for c in coins:
+        ci = swap_client.ci(c[0])
+        coin_min_amounts[c[1]] = (
+            ci.format_amount(ci.min_amount()).rstrip("0").rstrip(".")
+        )
 
     template = server.env.get_template("amm.html")
     return self.render_template(
@@ -1270,6 +1276,7 @@ def page_amm(self, _, post_string):
             "amm_autostart": swap_client.settings.get("amm_autostart", False),
             "debug_ui_mode": swap_client.debug_ui,
             "coins": coins,
+            "coin_min_amounts": coin_min_amounts,
         },
     )
 
