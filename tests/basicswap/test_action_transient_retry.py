@@ -395,3 +395,40 @@ class TestBidActivationRetry(unittest.TestCase):
                 (f"{6:064x}", 2, BID_ID, 86400),
             ],
         )
+
+    def test_transient_failure_is_retried(self):
+        from basicswap.basicswap_util import EventLogTypes
+
+        sc, ci = make_activation_client()
+        loadBidTxns = sc.loadBidTxns
+
+        def timed_out(bid, cursor):
+            raise TimeoutError("timed out")
+
+        sc.loadBidTxns = timed_out
+        sc.loadFromDB()
+        self.assertEqual(sc._activate_retry, {BID_ID})
+        self.assertNotIn(BID_ID, sc.swaps_in_progress)
+        self.assertNotIn(EventLogTypes.ERROR, sc.events)
+
+        sc.loadBidTxns = loadBidTxns
+        sc.retryBidActivation()
+        self.assertEqual(sc._activate_retry, set())
+        self.assertIn(BID_ID, sc.swaps_in_progress)
+
+    def test_permanent_failure_leaves_bid_as_it_was(self):
+        from basicswap.basicswap_util import EventLogTypes
+
+        sc, ci = make_activation_client()
+        bid = sc.query(None, None)[0]
+        state_before = bid.state
+
+        def bad_row(bid, cursor):
+            raise ValueError("bad row")
+
+        sc.loadBidTxns = bad_row
+        sc.loadFromDB()
+        self.assertEqual(sc._activate_retry, set())
+        self.assertNotIn(BID_ID, sc.swaps_in_progress)
+        self.assertEqual(bid.state, state_before)
+        self.assertIn(EventLogTypes.ERROR, sc.events)

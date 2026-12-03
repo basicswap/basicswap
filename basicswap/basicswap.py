@@ -4013,9 +4013,9 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             self.activateBid(cursor, bid)
             self._activate_retry.discard(bid.bid_id)
         except Exception as ex:
+            # The bid and its queued actions stay as they are until it activates
+            self.swaps_in_progress.pop(bid.bid_id, None)
             if self.isBidTransientError(bid.bid_id, ex, cursor):
-                # The bid and its queued actions stay as they are until it activates
-                self.swaps_in_progress.pop(bid.bid_id, None)
                 self._activate_retry.add(bid.bid_id)
                 self.log.warning(
                     f"Activating bid {self.log.id(bid.bid_id)} failed, will retry: {ex}"
@@ -4027,16 +4027,9 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 Concepts.BID,
                 bid.bid_id,
                 EventLogTypes.ERROR,
-                "Failed to activate",
+                f"Failed to activate: {ex}",
                 cursor,
             )
-            try:
-                bid.setState(BidStates.BID_ERROR)
-
-                offer = self.queryOne(Offer, cursor, {"offer_id": bid.offer_id})
-                self.deactivateBid(cursor, offer, bid)
-            except Exception as ex:
-                self.logException(f"Further error deactivating: {ex}")
 
     def retryBidActivation(self) -> None:
         try:
