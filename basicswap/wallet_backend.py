@@ -177,6 +177,18 @@ class ElectrumBackend(WalletBackend):
         }
         coin_name = coin_name_map.get(coin_type, "bitcoin")
 
+        self._polled_tip = None
+        if coin_type == Coins.XBT:
+            from .interface.xbt.electrum import XBTElectrumTip, electrum_network
+
+            self._polled_tip = XBTElectrumTip()
+            coin_name = electrum_network(
+                chain,
+                clearnet_servers,
+                onion_servers,
+                proxy_host is not None and proxy_port is not None,
+            )
+
         self._host = "localhost"
         self._port = 50002
         self._use_ssl = True
@@ -208,10 +220,14 @@ class ElectrumBackend(WalletBackend):
 
         self._max_batch_size = 5
         self._background_mode = False
+        self._raw_tx_details = None
         self._txid_fn = None
 
     def setBackgroundMode(self, enabled: bool):
         self._background_mode = enabled
+
+    def setRawTransactionDecoder(self, decoder) -> None:
+        self._raw_tx_details = decoder
 
     def setTxidFunction(self, txid_fn) -> None:
         self._txid_fn = txid_fn
@@ -479,14 +495,45 @@ class ElectrumBackend(WalletBackend):
                 raise
         return None
 
+    def broadcastTransactionToPeers(self, tx_hex: str, is_tx_exists_error) -> str:
+        """Try the primary, then connected peers in descending tip order."""
+        txid = self._txid_fn(tx_hex)
+        primary = self._server.primary_key()
+        tips = self._server.get_server_tips()
+        tips.pop(primary, None)
+        deadline = time.monotonic() + 30
+        last_error = TemporaryError("Timed out broadcasting transaction")
+        for key in (primary, *sorted(tips, key=tips.get, reverse=True)):
+            timeout = min(10, deadline - time.monotonic())
+            if timeout <= 0:
+                break
+            try:
+                result = self._server.call_on(
+                    key, "blockchain.transaction.broadcast", [tx_hex], timeout=timeout
+                )
+                if result != txid:
+                    raise ValueError("Unexpected broadcast transaction ID")
+            except Exception as e:
+                if not is_tx_exists_error(str(e)):
+                    last_error = e
+                    continue
+            return txid
+        raise last_error
+
     def getTransaction(self, txid: str) -> dict | None:
         try:
             tx_info = self._call("blockchain.transaction.get", [txid, True])
         except Exception:
+            tx_info = None
+        return self._transactionDetails(txid, tx_info)
+
+    def _transactionDetails(self, txid, response):
+        if response and not self._txMatches(txid, response):
             return None
-        if tx_info and not self._txMatches(txid, tx_info):
-            return None
-        return tx_info
+        if isinstance(response, dict) or self._raw_tx_details is None:
+            return response
+        raw = response or self.getTransactionRaw(txid)
+        return self._raw_tx_details(txid, raw) if raw else None
 
     def getTransactionRaw(self, txid: str) -> str | None:
         try:
@@ -535,8 +582,7 @@ class ElectrumBackend(WalletBackend):
                 calls = [("blockchain.transaction.get", [txid, True]) for txid in chunk]
                 responses = self._call_batch(calls)
                 for txid, tx_info in zip(chunk, responses):
-                    if tx_info and not self._txMatches(txid, tx_info):
-                        tx_info = None
+                    tx_info = self._transactionDetails(txid, tx_info)
                     result[txid] = tx_info if tx_info else None
                     self._cacheConfirmedTx(txid, tx_info)
             except Exception as e:
@@ -569,8 +615,47 @@ class ElectrumBackend(WalletBackend):
 
         return result
 
+    def getHeaderTip(self, *, fresh=False) -> tuple[str | None, int, bytes | None]:
+        """Primary peer, tip height and wire header when polled."""
+        if self._polled_tip is None:
+            height = self.getBlockHeight()
+            return self._server.primary_key(), height, None
+        return self._polled_tip.read(self, fresh=fresh)
+
+    def getFollowedHeaderTip(
+        self, sync, announced_height: int | None
+    ) -> tuple[int, bytes | None]:
+        if self._polled_tip is None:
+            return announced_height, None
+        # A secondary can keep indexing after its notifications stop. Its last
+        # announced height can be lower (or higher after a reorg) than its tip.
+        now = time.monotonic()
+        if sync.last_tip_poll is not None:
+            polled_at, last_announced = sync.last_tip_poll
+            if now - polled_at < self._height_cache_ttl:
+                if announced_height is not None and announced_height != last_announced:
+                    sync.last_tip_poll = (polled_at, announced_height)
+                    return announced_height, None
+                return sync.tip, None
+        tip = self._polled_tip.poll(sync.server.call)
+        sync.last_tip_poll = (now, announced_height)
+        return tip
+
+    def setVerifiedHeaderTip(self, peer, header) -> None:
+        if self._polled_tip is not None:
+            from .interface.electrum_blockchain import serialize_header
+
+            self._polled_tip.verified_tip = (
+                (peer, header["block_height"], serialize_header(header))
+                if header
+                else None
+            )
+
     def getBlockHeight(self) -> int:
         import time
+
+        if self._polled_tip is not None:
+            return self.getHeaderTip()[1]
 
         if hasattr(self._server, "get_subscribed_height"):
             subscribed_height = self._server.get_subscribed_height()
@@ -817,6 +902,9 @@ class ElectrumBackend(WalletBackend):
 
     def getSyncStatus(self) -> dict:
         import time
+
+        if self._polled_tip is not None:
+            return self._polled_tip.sync_status(self._server.primary_key())
 
         height = 0
         height_time = 0

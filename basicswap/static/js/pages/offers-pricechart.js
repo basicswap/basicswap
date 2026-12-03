@@ -1,5 +1,6 @@
 const chartConfig = window.config.chartConfig;
 const coins = window.config.coins;
+const chartButtons = document.querySelectorAll('[data-chart-coin]');
 
 const logger = {
   log: (message) => console.log(`[AppLog] ${new Date().toISOString()}: ${message}`),
@@ -326,14 +327,11 @@ const ui = {
     return price.toFixed(0);
   },
 
-  setActiveContainer: (containerId) => {
-    const containerIds = ['btc', 'xmr', 'part', 'pivx', 'firo', 'dash', 'ltc', 'doge', 'eth', 'dcr', 'nmc', 'zano', 'wow', 'bch'].map(id => `${id}-container`);
-    containerIds.forEach(id => {
-      const container = document.getElementById(id);
-      if (container) {
-        const innerDiv = container.querySelector('div');
-        innerDiv.classList.toggle('active-container', id === containerId);
-      }
+  setActiveContainer: (symbol) => {
+    chartButtons.forEach(button => {
+      const selected = button.dataset.chartCoin === symbol;
+      button.setAttribute('aria-pressed', String(selected));
+      button.parentElement.classList.toggle('active-container', selected);
     });
   },
 
@@ -393,7 +391,7 @@ const ui = {
 
 const chartModule = {
   chart: null,
-  currentCoin: 'BTC',
+  currentCoin: coins.find(coin => document.querySelector(`[data-chart-coin="${coin.symbol}"]`))?.symbol || null,
   hasChartData: false,
   loadStartTime: 0,
   chartRefs: new WeakMap(),
@@ -1027,21 +1025,7 @@ const app = {
       if (chartModule.chart) {
         window.config.currentResolution = 'day';
 
-        let defaultCoin = null;
-        if (window.config.coins && window.config.coins.length > 0) {
-          for (const coin of window.config.coins) {
-            const container = document.getElementById(`${coin.symbol.toLowerCase()}-container`);
-            if (container) {
-              defaultCoin = coin.symbol;
-              break;
-            }
-          }
-        }
-
-        if (!defaultCoin) {
-          defaultCoin = 'BTC';
-        }
-
+        const defaultCoin = chartModule.currentCoin;
         await chartModule.updateChart(defaultCoin);
 
         const chartTitle = document.getElementById('chart-title');
@@ -1049,7 +1033,7 @@ const app = {
           chartTitle.textContent = `Price Chart (${defaultCoin})`;
         }
 
-        ui.setActiveContainer(`${defaultCoin.toLowerCase()}-container`);
+        ui.setActiveContainer(defaultCoin);
       }
 
       app.setupEventListeners();
@@ -1140,21 +1124,14 @@ const app = {
   },
 
   setupEventListeners: function() {
-    window.config.coins.forEach(coin => {
-      const container = document.getElementById(`${coin.symbol.toLowerCase()}-container`);
-      if (container) {
-        CleanupManager.addListener(container, 'click', () => {
-          const chartTitle = document.getElementById('chart-title');
-          if (chartTitle) {
-            chartTitle.textContent = `Price Chart (${coin.symbol})`;
-          }
-          ui.setActiveContainer(`${coin.symbol.toLowerCase()}-container`);
-          if (chartModule.chart) {
-            window.config.currentResolution = 'day';
-            chartModule.updateChart(coin.symbol);
-          }
-        });
-      }
+    chartButtons.forEach(button => {
+      CleanupManager.addListener(button, 'click', () => {
+        const symbol = button.dataset.chartCoin;
+        document.getElementById('chart-title').textContent = `Price Chart (${symbol})`;
+        ui.setActiveContainer(symbol);
+        window.config.currentResolution = 'day';
+        chartModule.updateChart(symbol);
+      });
     });
 
     const refreshAllButton = document.getElementById('refresh-all');

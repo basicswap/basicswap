@@ -77,6 +77,9 @@ jobs:
             - 'tests/basicswap/test_eth.py'
             - 'tests/basicswap/test_evm_*.py'
             - 'tests/basicswap/util/anvil.py'
+          xbt:
+            - 'basicswap/interface/xbt/**'
+            - 'tests/basicswap/test_xbt_scripts.py'
     - name: Build coin test matrix
       id: matrix
       env:
@@ -91,9 +94,10 @@ jobs:
         BCH_CHANGED: ${{ steps.filter.outputs.bch }}
         DOGE_CHANGED: ${{ steps.filter.outputs.doge }}
         EVM_CHANGED: ${{ steps.filter.outputs.evm }}
+        XBT_CHANGED: ${{ steps.filter.outputs.xbt }}
       run: |
         entries=""
-        # add_entry name test_coin [test_coin_a] [test_coin_b] [skip_tests]
+        # add_entry name test_coin [test_coin_a] [test_coin_b] [skip_tests] [coins_list]
         # test_coin_a defaults to test_coin, override for coin variants.
         # test_coin_b defaults to bitcoin.
         # skip_tests defaults to false, set for coins without a working regtest.
@@ -101,7 +105,8 @@ jobs:
           if [ -n "$entries" ]; then
             entries="${entries},"
           fi
-          entries="${entries}{\"name\":\"$1\",\"test_coin\":\"$2\",\"test_coin_a\":\"${3:-$2}\",\"test_coin_b\":\"${4:-bitcoin}\",\"skip_tests\":\"${5:-false}\"}"
+          coins_list="${6:-$2,${4:-bitcoin}}"
+          entries="${entries}{\"name\":\"$1\",\"test_coin\":\"$2\",\"test_coin_a\":\"${3:-$2}\",\"test_coin_b\":\"${4:-bitcoin}\",\"skip_tests\":\"${5:-false}\",\"coins_list\":\"$coins_list\"}"
         }
         if [ "$PART_CHANGED" = "true" ]; then
           add_entry test_part_blind particl "particl blind"
@@ -136,6 +141,11 @@ jobs:
         fi
         if [ "$EVM_CHANGED" = "true" ]; then
           add_entry test_eth ethereum
+        fi
+        if [ "$XBT_CHANGED" = "true" ]; then
+          add_entry test_xbt bitcoinblake2b
+          add_entry test_btc_xbt bitcoinblake2b bitcoin bitcoinblake2b false bitcoin,bitcoinblake2b
+          add_entry test_xmr_xbt bitcoinblake2b monero bitcoinblake2b false monero,bitcoinblake2b
         fi
         echo "Coin test matrix: [$entries]"
         echo "matrix=[$entries]" >> "$GITHUB_OUTPUT"
@@ -217,6 +227,9 @@ jobs:
               pytest tests/basicswap/test_multibid.py
               pytest tests/basicswap/test_batch_lock.py
               pytest tests/basicswap/test_evm_xmr_messages.py
+              pytest tests/basicswap/test_electrum_blockchain.py \
+                tests/basicswap/test_electrum.py::TestBitcoinBlake2bServers \
+                tests/basicswap/test_electrum.py::TestElectrumBackendTxid
           - name: test_nostr
             command: |
               pytest tests/basicswap/test_nostr.py
@@ -484,7 +497,7 @@ jobs:
       if: ${{ matrix.skip_tests != 'true' }}
       env:
         TEST_PATH: /tmp/test_coins
-        TEST_COINS_LIST: ${{ matrix.test_coin }},${{ matrix.test_coin_b }}
+        TEST_COINS_LIST: ${{ matrix.coins_list }}
         TEST_COIN_A: ${{ matrix.test_coin_a }}
         TEST_COIN_B: ${{ matrix.test_coin_b }}
       run: |
@@ -495,6 +508,11 @@ jobs:
         mkdir -p ${TEST_PATH}/bin
         cp -r $BIN_DIR/* ${TEST_PATH}/bin/
         pytest -v -s -x --log-cli-level=DEBUG tests/basicswap/test_coins.py --deselect tests/basicswap/test_coins.py::Test::test_set_destination
+    - name: Verify XBT signatures
+      if: ${{ matrix.name == 'test_xbt' }}
+      run: |
+        export DEFAULT_TEST_BINDIR="$BIN_DIR"
+        pytest tests/basicswap/test_xbt_scripts.py
     - name: Swap tests skipped
       if: ${{ matrix.skip_tests == 'true' }}
       run: |

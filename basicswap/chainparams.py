@@ -22,6 +22,7 @@ from basicswap.interface.bch.chainparams import params as bch_params
 from basicswap.interface.eth.chainparams import params as eth_params
 from basicswap.interface.stable.chainparams import params as stable_params
 from basicswap.interface.arc.chainparams import params as arc_params
+from basicswap.interface.xbt.chainparams import params as xbt_params
 
 
 class Coins(IntEnum):
@@ -46,6 +47,7 @@ class Coins(IntEnum):
     ETH = 19
     STABLE = 20
     ARC = 21
+    XBT = 23
 
 
 class Fiat(IntEnum):
@@ -83,6 +85,7 @@ chainparams = {
     Coins.ETH: eth_params,
     Coins.STABLE: stable_params,
     Coins.ARC: arc_params,
+    Coins.XBT: xbt_params,
 }
 
 name_map = {}

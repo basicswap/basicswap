@@ -235,6 +235,9 @@ class CoinInterface:
     def getConfTarget(self) -> int:
         return self._conf_target
 
+    def ensureFundingReady(self) -> None:
+        """Check any coin-specific prerequisites for committing new swap funds."""
+
     def walletRestoreHeight(self) -> int:
         return self._restore_height
 
@@ -335,6 +338,9 @@ class AdaptorSigInterface:
 
     def getLockRefundVout(self, lock_refund_tx_data: bytes, vbkv: bytes) -> int:
         return 0
+
+    def publishRefundTx(self, tx: bytes) -> str:
+        return self.publishTx(tx)
 
     def haveSignedLockRefundTx(self, xmr_swap) -> bool:
         if xmr_swap.a_lock_refund_tx is None:

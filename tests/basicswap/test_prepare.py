@@ -17,6 +17,8 @@ import threading
 import unittest
 
 from io import StringIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 import basicswap.config as cfg
@@ -49,6 +51,21 @@ def start_prepare(args, env_pairs=[]):
     with patch.object(sys, "argv", args):
         prepareSystemThread.main()
     del prepareSystemThread
+
+
+def prepare_regtest(datadir, *options):
+    start_prepare(
+        [
+            "basicswap-prepare",
+            f"--datadir={datadir}",
+            "--regtest",
+            "--nocores",
+            "--particl_mnemonic=none",
+            "--notorproxy",
+            *options,
+        ]
+    )
+    return json.loads(Path(datadir, cfg.CONFIG_FILENAME).read_text())["chainclients"]
 
 
 def start_run(args, env_pairs=[]):
@@ -86,6 +103,117 @@ class Test(unittest.TestCase):
         except Exception as ex:
             logger.warning(f"tearDownClass {ex}")
         super(Test, self).tearDownClass()
+
+    def test_electrum_wallet_modes(self):
+        coins = {"bitcoin": "btc", "bitcoinblake2b": "xbt", "litecoin": "ltc"}
+        servers = ("[::1]:50100:t", "localhost:50200:s")
+        for rpc_coin, rpc_prefix in coins.items():
+            with self.subTest(rpc_coin=rpc_coin), TemporaryDirectory() as datadir:
+                options = [
+                    f"--{prefix}-electrum-server={server}"
+                    for prefix in coins.values()
+                    for server in servers
+                ]
+                wallets = prepare_regtest(
+                    datadir,
+                    "--withcoins=" + ",".join(coins),
+                    "--light",
+                    f"--{rpc_prefix}-mode=rpc",
+                    *options,
+                )
+                for coin in coins:
+                    wallet = wallets[coin]
+                    if coin == rpc_coin:
+                        self.assertEqual(wallet["connection_type"], "rpc")
+                        self.assertNotIn("electrum_clearnet_servers", wallet)
+                    else:
+                        self.assertEqual(wallet["connection_type"], "electrum")
+                        self.assertFalse(wallet["manage_daemon"])
+                        self.assertEqual(
+                            wallet["electrum_clearnet_servers"], list(servers)
+                        )
+
+    def test_restore_managed_rpc_wallets(self):
+        for coin, prefix in (("bitcoin", "btc"), ("litecoin", "ltc")):
+            with self.subTest(coin=coin), TemporaryDirectory() as datadir:
+                prepare_regtest(datadir)
+                server = "[::1]:50100:t"
+                add = f"--addcoin={coin}"
+                options = (
+                    add,
+                    f"--{prefix}-mode=electrum",
+                    f"--{prefix}-electrum-server={server}",
+                )
+                wallet = prepare_regtest(datadir, *options)[coin]
+                self.assertEqual(wallet["connection_type"], "electrum")
+                self.assertEqual(wallet["electrum_clearnet_servers"], [server])
+                prepare_regtest(datadir, f"--disablecoin={coin}")
+                restored = prepare_regtest(datadir, add)[coin]
+                self.assertEqual(restored["connection_type"], "rpc")
+                self.assertTrue(restored["manage_daemon"])
+
+    def test_xbt_electrum_wallet(self):
+        coin = "bitcoinblake2b"
+        with TemporaryDirectory() as datadir:
+            config = Path(datadir, cfg.CONFIG_FILENAME)
+            server = "[::1]:50100:t"
+            with self.assertRaisesRegex(ValueError, "explicit regtest server"):
+                prepare_regtest(datadir, f"--withcoins={coin}", "--xbt-mode=electrum")
+            wallet = prepare_regtest(
+                datadir,
+                f"--withcoins={coin}",
+                "--light",
+                f"--xbt-electrum-server={server}",
+            )[coin]
+            self.assertEqual(wallet["connection_type"], "electrum")
+            self.assertFalse(wallet["manage_daemon"])
+            self.assertEqual(wallet["electrum_clearnet_servers"], [server])
+
+            prepare_regtest(datadir, f"--disablecoin={coin}")
+            disabled = config.read_bytes()
+            with self.assertRaisesRegex(ValueError, "wallet settings"):
+                prepare_regtest(datadir, f"--addcoin={coin}", "--xbt-mode=rpc")
+            self.assertEqual(config.read_bytes(), disabled)
+            self.assertEqual(
+                prepare_regtest(datadir, f"--addcoin={coin}")[coin], wallet
+            )
+
+    def test_xbt_add_wallet(self):
+        coin = "bitcoinblake2b"
+        with TemporaryDirectory() as datadir:
+            config = Path(datadir, cfg.CONFIG_FILENAME)
+            prepare_regtest(datadir)
+            add = f"--addcoin={coin}"
+            onion = "example.onion:50100:t"
+            options = (add, "--xbt-mode=electrum", f"--xbt-electrum-server={onion}")
+            with self.assertRaisesRegex(ValueError, "explicit regtest server"):
+                prepare_regtest(datadir, *options)
+            settings = json.loads(config.read_text())
+            self.assertNotIn(coin, settings["chainclients"])
+            settings["use_tor"] = True
+            config.write_text(json.dumps(settings))
+            wallet = prepare_regtest(datadir, *options)[coin]
+            self.assertEqual(wallet["electrum_onion_servers"], [onion])
+            self.assertEqual(wallet["electrum_clearnet_servers"], [])
+            prepare_regtest(datadir, f"--disablecoin={coin}")
+            self.assertEqual(prepare_regtest(datadir, add)[coin], wallet)
+
+    def test_xbt_restore_external_rpc_wallet(self):
+        coin = "bitcoinblake2b"
+        with TemporaryDirectory() as datadir:
+            with patch.dict(
+                os.environ, {"XBT_MANAGE_DAEMON": "false", "XBT_RPC_HOST": "external"}
+            ):
+                wallet = prepare_regtest(datadir, f"--withcoin={coin}")[coin]
+            self.assertEqual(wallet["rpchost"], "external")
+            self.assertFalse(wallet["manage_daemon"])
+            prepare_regtest(datadir, f"--disablecoin={coin}")
+            with patch.dict(os.environ, {"XBT_MANAGE_DAEMON": "true"}):
+                with self.assertRaisesRegex(ValueError, "wallet settings"):
+                    prepare_regtest(datadir, f"--addcoin={coin}", "--light")
+                self.assertEqual(
+                    prepare_regtest(datadir, f"--addcoin={coin}")[coin], wallet
+                )
 
     def test_plain(self):
         if os.path.exists(test_path_plain):

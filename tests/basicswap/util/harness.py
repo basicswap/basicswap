@@ -55,6 +55,7 @@ from tests.basicswap.extended.test_doge import (
 
 import basicswap.config as cfg
 import basicswap.bin.run as runSystem
+from basicswap.interface.xbt.core import XBT_ONION_PORT, XBT_PORT
 
 TEST_PATH = os.path.expanduser(os.getenv("TEST_PATH", "/tmp/test_basicswap"))
 
@@ -242,9 +243,14 @@ def run_prepare(
 
     coins_array = with_coins.split(",")
 
-    if "bitcoin" in coins_array:
+    for chain_name, ticker, port_base, onion_base in (
+        ("bitcoin", "btc", BITCOIN_PORT_BASE, BITCOIN_TOR_PORT_BASE),
+        ("bitcoinblake2b", "xbt", XBT_PORT, XBT_ONION_PORT),
+    ):
+        if chain_name not in coins_array:
+            continue
         # Pruned nodes don't provide blocks
-        config_filename = os.path.join(datadir_path, "bitcoin", "bitcoin.conf")
+        config_filename = os.path.join(datadir_path, chain_name, "bitcoin.conf")
         with open(config_filename, "r") as fp:
             lines = fp.readlines()
         with open(config_filename, "w") as fp:
@@ -255,9 +261,7 @@ def run_prepare(
             # listenonion=0 does not stop the node from trying to bind to the tor port
             # https://github.com/bitcoin/bitcoin/issues/22726
             fp.write(
-                "bind=127.0.0.1:{}=onion\n".format(
-                    BITCOIN_TOR_PORT_BASE + node_id + port_ofs
-                )
+                "bind=127.0.0.1:{}=onion\n".format(onion_base + node_id + port_ofs)
             )
             fp.write("dnsseed=0\n")
             fp.write("discover=0\n")
@@ -265,23 +269,19 @@ def run_prepare(
             fp.write("upnp=0\n")
             if use_rpcauth:
                 salt = generate_salt(16)
-                rpc_user = "test_btc_" + str(node_id)
-                rpc_pass = "test_btc_pwd_" + str(node_id)
+                rpc_user = f"test_{ticker}_{node_id}"
+                rpc_pass = f"test_{ticker}_pwd_{node_id}"
                 fp.write(
                     "rpcauth={}:{}${}\n".format(
                         rpc_user, salt, password_to_hmac(salt, rpc_pass)
                     )
                 )
-                settings["chainclients"]["bitcoin"]["rpcuser"] = rpc_user
-                settings["chainclients"]["bitcoin"]["rpcpassword"] = rpc_pass
+                settings["chainclients"][chain_name]["rpcuser"] = rpc_user
+                settings["chainclients"][chain_name]["rpcpassword"] = rpc_pass
             for ip in range(num_nodes):
                 if ip != node_id:
-                    fp.write(
-                        "connect=127.0.0.1:{}\n".format(
-                            BITCOIN_PORT_BASE + ip + port_ofs
-                        )
-                    )
-            for opt in EXTRA_CONFIG_JSON.get(f"btc{node_id}", []):
+                    fp.write("connect=127.0.0.1:{}\n".format(port_base + ip + port_ofs))
+            for opt in EXTRA_CONFIG_JSON.get(f"{ticker}{node_id}", []):
                 fp.write(opt + "\n")
 
     if "litecoin" in coins_array:
