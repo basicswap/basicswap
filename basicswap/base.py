@@ -415,6 +415,8 @@ class BaseApp(DBMethods):
         "broken pipe",
         "remote end closed",
         "temporarily unavailable",
+        "no route to host",
+        "network is unreachable",
         # Core warmup (-28) messages, matching the startup wait loop.
         "loading block index",
         "verifying blocks",
