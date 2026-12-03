@@ -526,8 +526,8 @@ class CoinPrepareModule(ReleasePrepareModule):
                 fp.write(chain + "=1\n")
                 if chain == "testnet":
                     fp.write("[test]\n\n")
-                elif chain == "regtest":
-                    fp.write("[regtest]\n\n")
+                elif chain in ("regtest", "testnet4"):
+                    fp.write(f"[{chain}]\n\n")
                 else:
                     ctx.logger.warning(f"Unknown chain {chain}")
 

@@ -636,7 +636,7 @@ const AmmTablesManager = (function() {
             return null;
         }
 
-        const ticker = getPriceKey(coinName);
+        const ticker = window.CoinManager.getSymbol(coinName) || getPriceKey(coinName);
         let coinPrice = null;
 
         if (typeof window.latestPrices[ticker] === 'number') {
@@ -668,7 +668,7 @@ const AmmTablesManager = (function() {
 
     async function fetchLatestPrices() {
         try {
-            const coins = 'BTC,BCH,DCR,DOGE,LTC,NMC,XMR,PART,WOW,FIRO,DASH,PIVX';
+            const coins = window.CoinManager.getAllCoins().map(coin => coin.symbol).join(',');
 
             const response = await fetch('/json/coinprices', {
                 method: 'POST',

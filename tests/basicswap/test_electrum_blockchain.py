@@ -8,7 +8,9 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
+from basicswap.chainparams import Coins
 from basicswap.interface.btc.btc import BTCInterface
 from basicswap.interface.electrum_blockchain import (
     CHUNK_SIZE,
@@ -22,6 +24,7 @@ from basicswap.interface.electrum_blockchain import (
     LeftSiblingDuplicate,
     MerkleRootMismatch,
     MerkleVerificationFailure,
+    RequestCorrupted,
     hash_decode,
     hash_encode,
     hash_header,
@@ -32,6 +35,11 @@ from basicswap.interface.electrum_blockchain import (
     verify_tx_is_in_block,
 )
 from basicswap.interface.electrumx import ElectrumServer
+from basicswap.interface.xbt.chainparams import FORK_HEIGHT, XBT_FORK_HASH
+from basicswap.interface.xbt.headers import XBTHeaderNet
+from basicswap.interface.xbt.xbt import XBTInterface
+from basicswap.util import TemporaryError
+from basicswap.wallet_backend import ElectrumBackend
 
 EASY_TARGET = (1 << 255) - 1
 
@@ -119,6 +127,11 @@ class ChainServer:
 
     def call(self, method, params):
         self.calls.append((method, params))
+        if method == "blockchain.headers.subscribe":
+            return {
+                "height": len(self.headers) - 1,
+                "hex": serialize_header(self.headers[-1]).hex(),
+            }
         if method == "blockchain.block.header":
             return serialize_header(self.headers[params[0]]).hex()
         if method == "blockchain.block.headers":
@@ -369,6 +382,84 @@ class TestLitecoinRetarget(unittest.TestCase):
         self.assertEqual(len(chain.get_checkpoints()[0]), 3)
 
 
+class TestBitcoinBlake2bHeaders(unittest.TestCase):
+    # Knots 29.5.1 accepted each variant at height 1 via submitheader.
+    # getblockheader returned these hashes and the exact submitted bytes.
+    regtest_hashes = {
+        (0, None): "551fea465ad8360145b1a47aebc0270d8aa7c5cd63a453840aca41ad7ed56437",
+        (1, 7): "2c95abd50b9382c941f77b0eeed1a9904de162618d7523398b4bd54861bf9ef7",
+        (2, 8): "382849d6fe5267cdff7c8af1eda3cb7f84a0b0846eae51d25d6403d9da655a88",
+        (3, 0): "3e6df214c6835c0e1adeada2c966545579a64e3af3e07face2fb3fb7621c3589",
+        (0, 255): "4272a18b97c32be78149ce9d0fcbe40b5dec9ea10dbf63144f7a7e116e239bb7",
+    }
+
+    def test_regtest_hash_profiles(self):
+        template = bytes.fromhex(
+            "000000a006226e46111a0b59caaf126043eb5bbf28c34f3a5e332a1fc7b2b73c"
+            "f188910f144d934f2b8506f8bd84f4a0eba8a3085e7f9784d2f32fb8cb01cf4b"
+            "fe8cb18500105e5fffff7f200800000000000000010203040102030405060708"
+            "090a0b0c0d0e0f10010203040100000000000000000000000000000000000000"
+            "010000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c"
+            "1d1e1f20"
+        )
+        net = XBTHeaderNet("regtest")
+        for (profile, clear_bits), expected in self.regtest_hashes.items():
+            with self.subTest(profile=profile, clear_bits=clear_bits):
+                raw = bytearray(template)
+                raw[110] = profile
+                if clear_bits is not None:
+                    raw[111] = clear_bits
+                    raw[112:128] = bytes(range(1, 17))
+                self.assertEqual(
+                    hash_header(net.decode_header(bytes(raw), 1)), expected
+                )
+
+    def test_electrum_fork_transition(self):
+        # Mainnet headers immediately before and at the Blake2b activation.
+        previous = bytes.fromhex(
+            "10000a205fca17a6566978303e989d163e1aa9dc6715eef5542e000000000000"
+            "0000000080fe52c98f1c1f8484213dff5a88315f7c334d0705f7d79579b28978"
+            "1868c0dff5c1916a3d350217510c87ed"
+        )
+        first = bytes.fromhex(
+            "000000a0657e02138733654183a2c7320d85ca9d743fe139c4bb010000000000"
+            "00000000c137a8515a0f6b3aaf6049cc7611787c022ad523d51094be0a0363d0"
+            "dc0bc7684dca936a4f8d001a5671798c84daeb494dca936a00000000b1ccf00d"
+            "0300000000000000000000001e03000000000000000000000000000000000000"
+            "68ac0e0000000000000000000000000000000000000000000000000000000000"
+            "00000000"
+        )
+        net = XBTHeaderNet("mainnet")
+        h = FORK_HEIGHT
+        batch = {"count": 2, "headers": [previous.hex(), first.hex()]}
+        self.assertEqual(net.unpack_headers(batch, h - 1), [previous, first])
+        self.assertEqual(
+            net.unpack_headers({"count": 2, "hex": (previous + first).hex()}, h - 1),
+            [previous, first],
+        )
+        with self.assertRaises(RequestCorrupted):
+            net.unpack_headers(dict(batch, headers=batch["headers"][::-1]), h - 1)
+        old = net.decode_header(previous, h - 1)
+        new = net.decode_header(first, h)
+        self.assertEqual(hash_header(new), XBT_FORK_HASH)
+        self.assertEqual(hash_header(old), new["prev_block_hash"])
+        self.assertEqual(serialize_header(new), first)
+        self.assertEqual(net.height_at_offset(net.offset(h + 1)), h + 1)
+        old_target = Blockchain.bits_to_target(old["bits"])
+        self.assertEqual(
+            Blockchain.target_to_bits(net.expected_target(h, old_target)), new["bits"]
+        )
+        self.assertEqual(net.work_boundaries(h - 1, h + 2), (h - 1, h, h + 2))
+        for raw, height in (
+            (previous, h),
+            (first[:-1], h),
+            (first, h + 1),
+            (first[:-1] + bytes([1]), h),
+        ):
+            with self.assertRaises(InvalidHeader):
+                net.decode_header(raw, height)
+
+
 class TimingOutServer(ChainServer):
     def call(self, method, params):
         raise RuntimeError("Request timed out")
@@ -378,17 +469,23 @@ class FollowedServers:
     def __init__(self, servers: dict, primary: str):
         self.servers = servers
         self.primary = primary
+        self.announced = {k: len(v.headers) - 1 for k, v in servers.items()}
         self.dropped = []
         self.switched = []
         self.failovers = []
 
-    def get_server_tips(self):
+    def get_server_tips(self, *, include_unannounced=False):
         return {
-            k: len(v.headers) - 1 for k, v in self.servers.items() if k != self.primary
+            k: self.announced.get(k)
+            for k in self.servers
+            if k != self.primary and (include_unannounced or k in self.announced)
         }
 
     def primary_key(self):
         return self.primary
+
+    def call(self, method, params, timeout=10):
+        return self.servers[self.primary].call(method, params)
 
     def server_caller(self, key):
         return self.servers[key]
@@ -410,7 +507,9 @@ class FollowedServers:
         return True
 
 
-class StubBackend:
+class StubBackend(ElectrumBackend):
+    _polled_tip = None
+
     def __init__(self, server):
         self._server = server
 
@@ -418,8 +517,8 @@ class StubBackend:
         return len(self._server.servers[self._server.primary].headers) - 1
 
 
-def make_interface(bc_mgr):
-    ci = BTCInterface.__new__(BTCInterface)
+def make_interface(bc_mgr, interface=BTCInterface):
+    ci = interface.__new__(interface)
     ci._log = StubLog()
     ci._merkle_verified = {}
     ci._merkle_block_hashes = {}
@@ -475,10 +574,231 @@ class TestFollowedServers(unittest.TestCase):
         self.assertEqual(self.bc_mgr.get_best_chain().height(), CHUNK_SIZE + 5)
         self.assertEqual(servers.switched, ["b"])
 
+    def test_primary_poll_failure_uses_verified_secondary(self):
+        first, second = ChainServer(self.main[:-2]), ChainServer(self.main[:-2])
+        backend = ElectrumBackend(Coins.XBT, StubLog())
+        backend._server = servers = FollowedServers({"a": first, "b": second}, "a")
+        self.ci._syncHeadersElectrum(backend)
+        self.assertTrue(backend.getSyncStatus()["synced"])
+        second.headers = self.main
+        with (
+            patch.object(first, "call", side_effect=TimeoutError),
+            patch.object(backend, "_height_cache_ttl", 0),
+        ):
+            self.ci._syncHeadersElectrum(backend)
+        self.assertEqual(servers.switched, ["b"])
+        self.assertEqual(backend.getBlockHeight(), CHUNK_SIZE + 5)
+        self.assertTrue(backend.getSyncStatus()["synced"])
+        self.assertNotIn("a", self.ci._header_syncs)
+
+    def test_primary_header_timeout_after_sync(self):
+        height = len(self.main) - 2
+        txid = self.main[height]["merkle_root"]
+
+        def height_only(method, params):
+            if method == "blockchain.headers.subscribe":
+                return {"height": height + 1}
+            raise TimeoutError(method)
+
+        for coin in (Coins.BTC, Coins.LTC, Coins.XBT):
+            with self.subTest(coin=coin):
+                ci = make_interface(make_manager(self.bc_mgr.net))
+                first = ChainServer(self.main[:-1])
+                backend = ElectrumBackend(coin, StubLog())
+                backend._server = peers = FollowedServers({"a": first}, "a")
+                backend._height_cache_ttl = 0
+                ci._syncHeadersElectrum(backend)
+                proof = {"merkle": [], "pos": 0, "block_height": height}
+                with patch.object(peers, "get_merkle", return_value=proof):
+                    self.assertTrue(ci._verifyTxMerkleElectrum(backend, txid, height))
+
+                first.headers = self.main
+                with patch.object(first, "call", side_effect=height_only):
+                    ci._syncHeadersElectrum(backend)
+                    if coin == Coins.XBT:
+                        self.assertFalse(ci.electrumHeadersSynced())
+                        with self.assertRaises(TemporaryError):
+                            ci._verifyTxMerkleElectrum(backend, txid, height)
+                    else:
+                        self.assertTrue(ci.electrumHeadersSynced())
+                        self.assertTrue(
+                            ci._verifyTxMerkleElectrum(backend, txid, height)
+                        )
+                ci._syncHeadersElectrum(backend)
+                self.assertTrue(ci.electrumHeadersSynced())
+                self.assertEqual(ci._header_syncs["a"].tip, height + 1)
+
+    def test_primary_poll_same_height_fork(self):
+        first = ChainServer(self.main)
+        backend = ElectrumBackend(Coins.XBT, StubLog())
+        backend._server = FollowedServers({"a": first}, "a")
+        backend._height_cache_ttl = 0
+        self.ci._syncHeadersElectrum(backend)
+        self.assertTrue(backend.getSyncStatus()["synced"])
+
+        height = len(self.main) - 1
+        branch = mine_chain(self.main[-2], height, 2, EASY_BITS, tag=7)
+        first.headers = self.main[:-1] + branch[:1]
+        self.assertEqual(backend.getBlockHeight(), height)
+        self.assertFalse(backend.getSyncStatus()["synced"])
+        self.ci._syncHeadersElectrum(backend)
+        self.assertEqual(
+            hash_header(self.ci._header_syncs["a"].tip_header), hash_header(branch[0])
+        )
+        self.assertEqual(
+            self.bc_mgr.get_best_chain().get_hash(height), hash_header(self.main[-1])
+        )
+        self.assertFalse(self.ci.electrumHeadersSynced())
+        self.assertFalse(backend.getSyncStatus()["synced"])
+
+        first.headers.append(branch[1])
+        self.ci._syncHeadersElectrum(backend)
+        self.assertEqual(
+            self.bc_mgr.get_best_chain().get_hash(height + 1), hash_header(branch[1])
+        )
+        self.assertTrue(backend.getSyncStatus()["synced"])
+
     def test_primary_one_behind_kept(self):
         servers = self.follow(self.main[:-1], self.main)
         self.assertEqual(self.bc_mgr.get_best_chain().height(), CHUNK_SIZE + 5)
         self.assertEqual(servers.switched, [])
+
+    @patch("time.monotonic")
+    def test_xbt_finds_advancing_secondary_without_notifications(self, clock):
+        clock.return_value = 1000
+        ci = make_interface(self.bc_mgr, XBTInterface)
+        ci._connection_type = "electrum"
+        ci._backend = backend = ElectrumBackend(Coins.XBT, StubLog())
+        first, second = ChainServer(self.main[:-3]), ChainServer(self.main[:-3])
+        backend._server = peers = FollowedServers({"a": first, "b": second}, "a")
+        peers.announced.clear()
+        self.bc_mgr.net.activation = 1
+        ci._syncHeadersElectrum(backend)
+        subscribe = ("blockchain.headers.subscribe", [])
+        self.assertEqual(second.calls.count(subscribe), 1)
+        # A real notification is still followed inside the polling interval.
+        second.headers = self.main[:-2]
+        peers.announced["b"] = len(second.headers) - 1
+        ci._syncHeadersElectrum(backend)
+        self.assertEqual(self.bc_mgr.get_best_chain().height(), len(self.main) - 3)
+        self.assertEqual(second.calls.count(subscribe), 1)
+
+        second.headers = self.main
+        self.assertEqual(peers.get_server_tips()["b"], len(self.main) - 3)
+        for _ in range(3):
+            ci._syncHeadersElectrum(backend)
+        self.assertEqual(second.calls.count(subscribe), 1)
+        self.assertEqual(peers.primary_key(), "a")
+
+        clock.return_value += backend._height_cache_ttl
+        ci._syncHeadersElectrum(backend)
+        self.assertEqual(second.calls.count(subscribe), 2)
+        self.assertEqual(peers.switched, ["b"])
+        self.assertEqual(
+            self.bc_mgr.get_best_chain().get_hash(len(self.main) - 1),
+            hash_header(self.main[-1]),
+        )
+        ci.ensureFundingReady()
+        # After promotion it is polled as the primary, independently of its
+        # old secondary polling interval.
+        self.assertEqual(second.calls.count(subscribe), 3)
+        # The demoted primary also remains visible without an initial notification.
+        ci._syncHeadersElectrum(backend)
+        self.assertEqual(ci._header_syncs["a"].tip, len(first.headers) - 1)
+
+    def test_xbt_unannounced_secondary_requires_valid_wire_height(self):
+        ci = make_interface(self.bc_mgr, XBTInterface)
+        backend = ElectrumBackend(Coins.XBT, StubLog())
+        first, second = ChainServer(self.main), ChainServer(self.main)
+        for reply in ({}, {"height": 0}, {"height": True}, {"height": "900"}):
+            with self.subTest(reply=reply):
+                backend._server = peers = FollowedServers(
+                    {"a": first, "b": second}, "a"
+                )
+                del peers.announced["b"]
+                with patch.object(second, "call", return_value=reply):
+                    ci._syncHeadersElectrum(backend)
+                self.assertEqual(peers.dropped, ["b"])
+                self.assertNotIn("b", ci._header_syncs)
+
+    @patch("time.monotonic")
+    def test_xbt_secondary_equal_work_holds_funding(self, clock):
+        clock.return_value = 1000
+        ci = make_interface(self.bc_mgr, XBTInterface)
+        ci._connection_type = "electrum"
+        ci._backend = backend = ElectrumBackend(Coins.XBT, StubLog())
+        first, second = ChainServer(self.main), ChainServer(self.main)
+        backend._server = servers = FollowedServers({"a": first, "b": second}, "a")
+        self.bc_mgr.net.activation = 1
+        ci._syncHeadersElectrum(backend)
+        ci.checkSwapChain()
+
+        height = len(self.main) - 1
+        fork = mine_chain(self.main[-2], height, 2, EASY_BITS, tag=7)
+        second.headers = self.main[:-1] + fork[:1]
+        clock.return_value += backend._height_cache_ttl
+        ci._syncHeadersElectrum(backend)
+        self.assertIs(ci._header_syncs["a"].blockchain, self.bc_mgr.get_best_chain())
+        self.assertEqual(servers.primary_key(), "a")
+        self.assertFalse(backend.getSyncStatus()["synced"])
+        with self.assertRaises(TemporaryError):
+            ci.checkSwapChain()
+
+        # The fork is still known if its peer disconnects.
+        servers.servers.pop("b")
+        ci._syncHeadersElectrum(backend)
+        with self.assertRaises(TemporaryError):
+            ci._headerChainElectrum(backend)
+        second.headers.append(fork[1])
+        servers.servers["b"] = second
+        ci._syncHeadersElectrum(backend)
+        self.assertEqual(servers.primary_key(), "b")
+        ci.checkSwapChain()
+
+    def test_xbt_swap_actions_verify_one_new_header(self):
+        ci = make_interface(self.bc_mgr, XBTInterface)
+        ci._connection_type = "electrum"
+        ci._backend = backend = ElectrumBackend(Coins.XBT, StubLog())
+        first = ChainServer(self.main)
+        backend._server = FollowedServers({"a": first}, "a")
+        self.bc_mgr.net.activation = 1
+        ci._syncHeadersElectrum(backend)
+        best = self.bc_mgr.get_best_chain()
+        height = best.height()
+        extension = mine_chain(self.main[-1], height + 1, 2, EASY_BITS)
+        insufficient_work = dict(extension[0])
+        while int(hash_header(insufficient_work), 16) <= Blockchain.bits_to_target(
+            EASY_BITS
+        ):
+            insufficient_work["nonce"] += 1
+        for headers in (
+            # Valid proof of work on a different parent.
+            self.main + mine_chain(self.main[-2], height + 1, 1, EASY_BITS),
+            self.main + [insufficient_work],
+            # A gap must be synchronized by the normal header loop.
+            self.main + extension,
+        ):
+            first.headers = headers
+            with self.assertRaises(TemporaryError):
+                ci.ensureFundingReady()
+            self.assertEqual(best.height(), height)
+
+        first.headers = self.main + extension[:1]
+        first.calls.clear()
+        ci.ensureFundingReady()
+        self.assertEqual(first.calls, [("blockchain.headers.subscribe", [])])
+        self.assertEqual(best.get_hash(height + 1), hash_header(extension[0]))
+        self.assertTrue(backend.getSyncStatus()["synced"])
+
+        # A proven refund parent reaches the required depth in the next block.
+        ci.blocks_confirmed = 3
+        txid = bytes.fromhex("12" * 32)
+        ci._merkle_block_hashes[txid.hex()] = best.get_hash(height)
+        with self.assertRaisesRegex(ValueError, "no longer verified"):
+            ci.checkRefundSpendParent(txid, height)
+        first.headers = self.main + extension
+        ci.checkRefundSpendParent(txid, height)
+        self.assertEqual(best.get_hash(height + 2), hash_header(extension[1]))
 
     def test_primary_on_lighter_fork_switched(self):
         fork = self.main[: CHUNK_SIZE + 3] + mine_chain(
@@ -568,11 +888,16 @@ class TestServerFailover(unittest.TestCase):
         conn_a, conn_b = FakeConnection(), FakeConnection()
         es._connection = conn_a
         es._extra_connections = {"b.example:50002": conn_b}
-        es._server_tips = {"a.example:50002": 900, "b.example:50002": 905}
+        es._server_tips = {"b.example:50002": 905}
         self.assertTrue(es.switch_primary("b.example:50002"))
         self.assertIs(es._connection, conn_b)
         self.assertEqual(es._extra_connections, {"a.example:50002": conn_a})
         self.assertTrue(conn_a.connected)
+        self.assertEqual(es.get_server_tips(), {"b.example:50002": 905})
+        self.assertEqual(
+            es.get_server_tips(include_unannounced=True),
+            {"a.example:50002": None, "b.example:50002": 905},
+        )
         conn_a.header_callback(901)
         self.assertEqual(es.get_server_tips()["a.example:50002"], 901)
 

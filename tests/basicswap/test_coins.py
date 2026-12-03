@@ -424,7 +424,10 @@ class Test(TestFunctions):
         )
         if self.isEvmPair():
             return self.do_test_evm_follower_recovers_after_refund()
-        self.do_test_04_follower_recover_b_lock_tx(self.test_coin_a, self.test_coin_b)
+        pair = (self.test_coin_a, self.test_coin_b)
+        # Monero's wallet refresh must detect the invalid lock before the refund.
+        lock_blocks = 32 if Coins.XMR in pair else 16
+        self.do_test_04_follower_recover_b_lock_tx(*pair, lock_value=lock_blocks)
 
     def test_set_destination(self):
         self.requireAdaptorPair()

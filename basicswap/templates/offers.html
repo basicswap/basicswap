@@ -23,12 +23,14 @@
             <div class="pt-6 pb-8 bg-coolGray-100 dark:bg-gray-500 rounded-xl container-to-blur">
               <div class="flex justify-between items-center mb-4 mr-10 ml-10">
                 <div class="flex items-center justify-between">
-                  <h2 class="text-xl font-bold dark:text-white" id="chart-title">Price Chart</h2>
+                  <h2 class="text-xl font-bold dark:text-white" id="chart-title">{{ 'Price Chart' if historical_chart_coins else 'Market prices' }}</h2>
+                  {% if historical_chart_coins %}
                   <div class="flex items-center space-x-4">
                     <button id="resolution-year" class="ml-5 resolution-button">1Y</button>
                     <button id="resolution-sixMonths" class="resolution-button">6M</button>
                     <button id="resolution-day" class="resolution-button">24H</button>
                   </div>
+                  {% endif %}
                 </div>
                 <div class="flex items-center">
                   <span id="load-time hidden" class="mr-2 text-sm text-gray-600 dark:text-gray-300"></span>
@@ -63,6 +65,7 @@
                   </button>
                 </div>
               </div>
+              {% if historical_chart_coins %}
               <div class="w-full mt-6 ml-6 mr-10 overflow-x-auto">
                 <div class="chart-container relative" style="max-width: 96%; height: 250px;">
                   <div id="chart-loader" class="absolute inset-0 flex items-center justify-center z-10 bg-coolGray-100 dark:bg-gray-500">
@@ -71,6 +74,7 @@
                   <canvas id="coin-chart"></canvas>
                 </div>
               </div>
+              {% endif %}
             </div>
           </div>
           <div id="error-overlay" class="notice-overlay hidden absolute inset-0 bg-opacity-30 backdrop-blur-sm flex items-center justify-center">
@@ -109,6 +113,7 @@
     'PART': {'name': 'Particl', 'symbol': 'PART', 'image': 'Particl.png', 'show': true},
     'LTC': {'name': 'Litecoin', 'symbol': 'LTC', 'image': 'Litecoin.png', 'show': true},
     'BCH': {'name': 'Bitcoin Cash', 'symbol': 'BCH', 'image': 'Bitcoin-Cash.png', 'show': true},
+    'XBT': {'name': 'Bitcoin Blake2b', 'symbol': 'XBT', 'image': 'Bitcoin-Blake2b.png', 'show': true},
     'FIRO': {'name': 'Firo', 'symbol': 'FIRO', 'image': 'Firo.png', 'show': true},
     'PIVX': {'name': 'PIVX', 'symbol': 'PIVX', 'image': 'PIVX.png', 'show': true},
     'DASH': {'name': 'Dash', 'symbol': 'DASH', 'image': 'Dash.png', 'show': true},
@@ -122,7 +127,7 @@
     'WOW': {'name': 'Wownero', 'symbol': 'WOW', 'image': 'Wownero.png', 'show': true}
     }
   %}
-  {% set custom_order = ['BTC', 'ETH', 'XMR', 'PART', 'LTC', 'BCH', 'USDT0_STABLE', 'USDC_ARC', 'FIRO', 'PIVX', 'DASH', 'DOGE', 'DCR', 'NMC', 'ZANO', 'WOW'] %}
+  {% set custom_order = ['BTC', 'ETH', 'XMR', 'PART', 'LTC', 'BCH', 'XBT', 'USDT0_STABLE', 'USDC_ARC', 'FIRO', 'PIVX', 'DASH', 'DOGE', 'DCR', 'NMC', 'ZANO', 'WOW'] %}
 
   {% if enabled_chart_coins is string %}
     {% if enabled_chart_coins == "" %}
@@ -139,7 +144,7 @@
   {% for coin_symbol in custom_order %}
     {% if coin_symbol in display_coins and coin_data[coin_symbol]['show'] %}
     <div class="w-full sm:w-1/2 md:w-1/4 lg:w-1/5 xl:w-1/6 p-3" id="{{ coin_symbol.lower() }}-container">
-        <div class="px-5 py-3 h-full bg-coolGray-100 dark:bg-gray-500 rounded-2xl dark:text-white {% if coin_symbol == 'BTC' %}active-container{% endif %}" style="min-height: 180px;">
+        <div class="relative px-5 py-3 h-full bg-coolGray-100 dark:bg-gray-500 rounded-2xl dark:text-white" style="min-height: 180px;">
          <div class="flex items-center h-10">
           <img src="/static/images/coins/{{ coin_data[coin_symbol]['image'] }}" class="rounded-xl" style="width: 28px; height: 28px; object-fit: contain;" alt="{{ coin_data[coin_symbol]['name'] }}">
           <p class="ml-1 text-black text-sm dark:text-white">
@@ -167,7 +172,13 @@
            <span class="bold mr-2 ml-1">VOL:</span>
            <span id="{{ coin_symbol.lower() }}-volume-24h"></span>
           </div>
+          {% if coin_symbol not in historical_chart_coins %}
+          <p class="mt-2 text-xs text-gray-600 dark:text-gray-300">Spot price only</p>
+          {% endif %}
          </div>
+         {% if coin_symbol in historical_chart_coins %}
+         <button type="button" class="absolute inset-0 w-full h-full rounded-2xl" data-chart-coin="{{ coin_symbol }}" aria-label="Show {{ coin_data[coin_symbol]['name'] }} price history" aria-controls="coin-chart" aria-pressed="false"></button>
+         {% endif %}
         </div>
     </div>
     {% endif %}
