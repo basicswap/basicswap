@@ -386,15 +386,13 @@ def redeem_fees_by_offer(swap_client, coin_from, coin_to, ci_from, candidates) -
     a_fee_rate/b_fee_rate as the from/to rates, not as the chain A/B rates.
 
     A coin that sets its own redeem fee overrides that with the rate it will
-    actually pay. EVM<->XMR offers pay the claim's gas, or sweep the XMR lock at
-    the live rate."""
+    actually pay. EVM offers pay the claim's gas, or sweep the other coin's
+    lock at the live rate."""
     if isEvmPair(swap_client, coin_from, coin_to):
         if coin_from in swap_client.evm_contract_coins:
             fee: int = ci_from.estClaimFee()
         else:
-            fee = ci_from.feeForVSize(
-                ci_from.getRedeemFeeRate(), ci_from.xmr_swap_b_lock_spend_tx_vsize()
-            )
+            fee = evm_xmr_swap_1.lockSweepFee(swap_client, ci_from)
         return {c.offer_id: fee for c in candidates}
     if swap_client.is_reverse_ads_bid(coin_from, coin_to):
         b_lock_spend_vsize: int = ci_from.xmr_swap_b_lock_spend_tx_vsize()
