@@ -524,7 +524,9 @@ class XMRInterface(CoinInterface):
         pk_spend = self.getPubkey(key_spend)
         return xmr_util.encode_address(pk_view, pk_spend, self._addr_prefix)
 
-    def verifyKey(self, k: int) -> bool:
+    def verifyKey(self, k: bytes) -> bool:
+        if len(k) != 32:
+            return False
         i = b2i(k)
         return i < ed25519_l and i > 8
 
