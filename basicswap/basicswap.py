@@ -3606,7 +3606,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         finally:
             self.closeDB(cursor)
 
-    def updateIdentityBidState(self, cursor, address: str, bid) -> None:
+    def updateIdentityBidState(self, cursor, bid) -> None:
         offer = self.getOffer(bid.offer_id, cursor)
         addresses_to_update = [offer.addr_from, bid.bid_addr]
         for addr in addresses_to_update:
@@ -3919,9 +3919,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 BidStates.SWAP_COMPLETED,
                 BidStates.SWAP_TIMEDOUT,
             ):
-                was_sent: bool = bid.was_received if reverse_bid else bid.was_sent
-                peer_address = offer.addr_from if was_sent else bid.bid_addr
-                self.updateIdentityBidState(use_cursor, peer_address, bid)
+                self.updateIdentityBidState(use_cursor, bid)
 
         finally:
             if cursor is None:
@@ -12726,12 +12724,15 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 raise AutomationConstraint("Unknown bidder")
 
             # TODO: More options
-            if identity_stats.num_recv_bids_successful < 1:
+            num_successful: int = zeroIfNone(
+                identity_stats.num_sent_bids_successful
+            ) + zeroIfNone(identity_stats.num_recv_bids_successful)
+            num_failed: int = zeroIfNone(
+                identity_stats.num_sent_bids_failed
+            ) + zeroIfNone(identity_stats.num_recv_bids_failed)
+            if num_successful < 1:
                 raise AutomationConstraint("Bidder has too few successful swaps")
-            if (
-                identity_stats.num_recv_bids_successful
-                <= identity_stats.num_recv_bids_failed
-            ):
+            if num_successful <= num_failed:
                 raise AutomationConstraint("Bidder has too many failed swaps")
         return True
 
