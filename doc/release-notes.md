@@ -1,3 +1,9 @@
+0.19.5
+==============
+
+- Update secp256k1 and coincurve dependencies.
+
+
 0.19.4
 ==============
 
