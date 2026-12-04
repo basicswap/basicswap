@@ -13,7 +13,7 @@ RUN python3 -m venv $VIRTUAL_ENV
 ENV PATH="$VIRTUAL_ENV/bin:$PATH"
 
 ARG BASICSWAP_REPO=https://github.com/basicswap/basicswap.git
-ARG BASICSWAP_COMMIT=18530ba5e5355739ee6ef9fc705f40597506a873
+ARG BASICSWAP_COMMIT=96560bc4667bb27326563b88fbf3f718b453cec6
 ARG BASICSWAP_DIR=basicswap-master
 # The glob keeps COPY from failing when no local basicswap.zip is given
 COPY entrypoint.sh basicswap.zi[p] /tmp/src/
