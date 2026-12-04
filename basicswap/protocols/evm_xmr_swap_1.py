@@ -110,6 +110,13 @@ def followerLockFee(self, ci_xmr) -> int:
     return ci_xmr.feeForVSize(_lockFeeRate(self, ci_xmr), ci_xmr.est_lock_tx_vsize())
 
 
+def lockSweepFee(self, ci_xmr) -> int:
+    fee_rate = ci_xmr.getRedeemFeeRate()
+    if fee_rate is None:
+        fee_rate = _lockFeeRate(self, ci_xmr)
+    return ci_xmr.feeForVSize(fee_rate, ci_xmr.xmr_swap_b_lock_spend_tx_vsize())
+
+
 def _debugTweak(self, bid, cursor) -> None:
     if self.countBidEvents(bid, EventLogTypes.DEBUG_TWEAK_APPLIED, cursor) < 1:
         self.logBidEvent(
