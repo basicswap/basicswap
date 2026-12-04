@@ -13,8 +13,9 @@ import time
 from tests.basicswap.util.common import (
     read_json_api,
 )
-from util import get_driver
+from util import BSX_0_PORT, get_driver
 from selenium.webdriver.common.by import By
+from selenium.webdriver.support.ui import WebDriverWait
 
 logger = logging.getLogger()
 logger.level = logging.INFO
@@ -400,9 +401,98 @@ def test_swap_dir(driver):
     print("Test Passed!")
 
 
+def test_bitcoin_family_filters(driver):
+    coins = {"BTC": "Bitcoin", "BCH": "Bitcoin Cash", "XBT": "Bitcoin Blake2b"}
+    for page in ("offers", "bids"):
+        driver.get(f"http://localhost:{BSX_0_PORT}/{page}")
+        for ticker, name in coins.items():
+            matched = driver.execute_script(
+                "return arguments[0].filter(label => coinMatches(arguments[1], label));",
+                [*coins, *coins.values()],
+                name,
+            )
+            assert matched == [ticker, name], (page, name, matched)
+
+
+def test_amm_xbt_estimate(driver):
+    driver.get(f"http://localhost:{BSX_0_PORT}/amm")
+    WebDriverWait(driver, 30).until(
+        lambda d: d.execute_script("return !!window.ammTablesManager")
+    )
+    # Render a local example without saving the AMM configuration or posting an offer.
+    for rates, expected in (
+        ({"BTC": 90000, "XBT": 42}, "$42.00 USD"),
+        ({"BTC": 90000}, "USD: N/A"),
+    ):
+        text = driver.execute_script(
+            """
+            const config = document.querySelector('textarea[name="config_content"]');
+            config.value = JSON.stringify({offers: [{
+                name: "Price test", coin_from: "Bitcoin", coin_to: "Bitcoin Blake2b",
+                amount: 1, minrate: 1
+            }]});
+            window.latestPrices = arguments[0];
+            window.ammTablesManager.updateTables();
+            return document.getElementById('amm-offers-body').textContent;
+            """,
+            rates,
+        )
+        assert expected in text, text
+
+
+def test_xbt_spot_price_card(driver):
+    base = f"http://localhost:{BSX_0_PORT}"
+
+    def save_chart_settings(show_chart, tickers):
+        driver.get(base + "/settings")
+        form = driver.find_element(By.ID, "general-form")
+        driver.execute_script(
+            """
+            const form = arguments[0];
+            form.elements.showchart.value = arguments[1];
+            form.elements.enabledchartcoins.value = arguments[2];
+            form.requestSubmit(form.elements.apply_chart);
+            """,
+            form,
+            show_chart,
+            tickers,
+        )
+        WebDriverWait(driver, 30).until(
+            lambda d: d.find_element(By.ID, "general-form") != form
+        )
+
+    driver.get(base + "/settings")
+    show_chart = driver.find_element(By.NAME, "showchart").get_property("value")
+    tickers = driver.find_element(By.NAME, "enabledchartcoins").get_property("value")
+    try:
+        for enabled, expected_chart in (("XBT", None), ("XBT,BCH", "BCH")):
+            save_chart_settings("True", enabled)
+            driver.get(base + "/offers")
+            card = driver.find_element(By.ID, "xbt-container")
+            assert "Spot price only" in card.text
+            assert not card.find_elements(By.TAG_NAME, "button")
+            assert bool(driver.find_elements(By.ID, "coin-chart")) == bool(
+                expected_chart
+            )
+            title = driver.find_element(By.ID, "chart-title")
+            expected_title = "Price Chart (BCH)" if expected_chart else "Market prices"
+            WebDriverWait(driver, 30).until(lambda d: title.text == expected_title)
+            card.click()
+            assert title.text == expected_title
+            assert not card.find_elements(By.CLASS_NAME, "active-container")
+            if expected_chart:
+                button = driver.find_element(By.CSS_SELECTOR, "[data-chart-coin=BCH]")
+                assert button.get_attribute("aria-pressed") == "true"
+    finally:
+        save_chart_settings(show_chart, tickers)
+
+
 def run_tests():
     driver = get_driver()
     try:
+        test_bitcoin_family_filters(driver)
+        test_amm_xbt_estimate(driver)
+        test_xbt_spot_price_card(driver)
         test_swap_dir(driver)
     finally:
         driver.close()

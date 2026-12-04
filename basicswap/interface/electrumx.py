@@ -134,6 +134,11 @@ DEFAULT_ELECTRUM_SERVERS = {
         {"host": "electrum.acinq.co", "port": 50002, "ssl": True},
         {"host": "btc.lastingcoin.net", "port": 50002, "ssl": True},
     ],
+    "bitcoinblake2b": [
+        {"host": "pool.paperclip-xbt.xyz", "port": 50002, "ssl": True},
+        {"host": "fulcrum.kilombino.com", "port": 17717, "ssl": True},
+        {"host": "electrum.bitcoinxor.org", "port": 50002, "ssl": True},
+    ],
     "litecoin": [
         {"host": "litecoin.stackwallet.com", "port": 20063, "ssl": True},
         {"host": "electrum-ltc.bysh.me", "port": 50002, "ssl": True},
@@ -711,7 +716,7 @@ SSL_MARKERS = ("s", "ssl", "true", "1", "yes")
 PLAINTEXT_MARKERS = ("t", "tcp", "false", "0", "no")
 
 
-def _parse_server_string(server_str):
+def parse_server_string(server_str):
     # host:port[:s|t]. The port never implies the transport: an entry without a
     # marker is TLS unless the transport is authenticated some other way.
     remainder = server_str.strip()
@@ -741,6 +746,27 @@ def _parse_server_string(server_str):
     return {"host": host, "port": port, "ssl": use_ssl}
 
 
+def _server_entries(servers):
+    if isinstance(servers, str):
+        return [line.strip() for line in servers.splitlines() if line.strip()]
+    if isinstance(servers, dict):
+        return [servers] if servers else []
+    return servers or []
+
+
+def format_server_list(servers) -> str:
+    lines = []
+    for server in _server_entries(servers):
+        if isinstance(server, dict):
+            host = server["host"]
+            if ":" in host and not host.startswith("["):
+                host = f"[{host}]"
+            marker = "true" if server.get("ssl", True) else "false"
+            server = f"{host}:{server['port']}:{marker}"
+        lines.append(server)
+    return "\n".join(lines)
+
+
 PEER_HOST_CHARS = frozenset(
     "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-:"
 )
@@ -767,6 +793,11 @@ class ElectrumServer:
         max_servers: int = 1,
     ):
         self._coin_name = coin_name
+        self._connection_class = ElectrumConnection
+        if coin_name in ("bitcoinblake2b", "bitcoinblake2b-regtest"):
+            from basicswap.interface.xbt.electrum import XBTElectrumConnection
+
+            self._connection_class = XBTElectrumConnection
         self._log = log
         self._max_servers = max(1, int(max_servers))
         self._extra_connections = {}
@@ -860,10 +891,11 @@ class ElectrumServer:
                     f"ElectrumServer {coin_name}: {len(final_clearnet)} clearnet servers"
                 )
 
-    def _parse_servers(self, servers) -> list:
+    @staticmethod
+    def _parse_servers(servers) -> list:
         parsed = []
         errors = []
-        for srv in servers if servers else []:
+        for srv in _server_entries(servers):
             if isinstance(srv, dict):
                 parsed.append(srv)
                 continue
@@ -871,7 +903,7 @@ class ElectrumServer:
                 errors.append(f"{srv!r} is not a server string")
                 continue
             try:
-                parsed.append(_parse_server_string(srv))
+                parsed.append(parse_server_string(srv))
             except ValueError as e:
                 errors.append(str(e))
         if errors:
@@ -886,7 +918,7 @@ class ElectrumServer:
     def _try_connect_server(self, server) -> bool:
         try:
             start_time = time.time()
-            conn = ElectrumConnection(
+            conn = self._connection_class(
                 server["host"],
                 server["port"],
                 server.get("ssl", True),
@@ -1082,7 +1114,7 @@ class ElectrumServer:
 
     def _open_extra(self, server):
         key = self._get_server_key(server)
-        conn = ElectrumConnection(
+        conn = self._connection_class(
             server["host"],
             server["port"],
             server.get("ssl", True),
@@ -1099,11 +1131,11 @@ class ElectrumServer:
                 lambda h, key=key: self._on_extra_header(key, h)
             )
             result = conn.call("blockchain.headers.subscribe", [], timeout=20)
+            if isinstance(result, dict) and result.get("height", 0) > 0:
+                self._server_tips[key] = result["height"]
         except Exception:
             conn.disconnect()
             raise
-        if isinstance(result, dict) and result.get("height", 0) > 0:
-            self._server_tips[key] = result["height"]
         return conn
 
     def _maintain_extras(self) -> None:
@@ -1165,13 +1197,17 @@ class ElectrumServer:
                 continue
             have.add(key)
 
-    def get_server_tips(self) -> dict:
+    def get_server_tips(self, *, include_unannounced: bool = False) -> dict:
         primary_key = self._primary_key()
         with self._extras_lock:
             live = set(self._extra_connections)
         if primary_key and self._connection is not None:
             live.add(primary_key)
-        return {k: v for k, v in self._server_tips.items() if k in live}
+        tips = {k: v for k, v in self._server_tips.items() if k in live}
+        if include_unannounced:
+            for key in live - tips.keys():
+                tips[key] = None
+        return tips
 
     def primary_key(self) -> str | None:
         return self._primary_key()
@@ -1700,7 +1736,7 @@ class ElectrumServer:
 
     def ping_server(self, host, port, ssl=True, timeout=5):
         try:
-            test_conn = ElectrumConnection(
+            test_conn = self._connection_class(
                 host,
                 port,
                 ssl,

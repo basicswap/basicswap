@@ -47,6 +47,10 @@ def page_settings(self, url_split, post_string):
     swap_client = server.swap_client
     swap_client.checkSystemStatus()
 
+    electrum_supported_coins = {"bitcoin", "litecoin"}
+    if swap_client.chain in ("mainnet", "regtest"):
+        electrum_supported_coins.add("bitcoinblake2b")
+
     messages = []
     err_messages = []
     extra_headers = []
@@ -320,10 +324,6 @@ def page_settings(self, url_split, post_string):
                             f"Network {network_type} disabled, please restart BasicSwap."
                         )
 
-            electrum_supported_coins = (
-                "bitcoin",
-                "litecoin",
-            )
             for name, c in swap_client.settings["chainclients"].items():
                 if have_data_entry(form_data, "apply_" + name):
                     active_tab = "coins"
@@ -504,10 +504,6 @@ def page_settings(self, url_split, post_string):
         except Exception as e:
             err_messages.append(str(e))
     chains_formatted = []
-    electrum_supported_coins = (
-        "bitcoin",
-        "litecoin",
-    )
 
     display_names = {}
     for name in swap_client.settings["chainclients"]:
@@ -520,30 +516,21 @@ def page_settings(self, url_split, post_string):
         DEFAULT_ELECTRUM_SERVERS,
         DEFAULT_MAX_ELECTRUM_SERVERS,
         DEFAULT_ONION_SERVERS,
+        format_server_list,
     )
 
     for name in sorted_names:
         c = swap_client.settings["chainclients"][name]
         display_name = display_names[name]
 
-        clearnet_servers = c.get("electrum_clearnet_servers", None)
-        onion_servers = c.get("electrum_onion_servers", None)
-
-        if not clearnet_servers:
-            default_clearnet = DEFAULT_ELECTRUM_SERVERS.get(name, [])
-            clearnet_servers = [
-                f"{s['host']}:{s['port']}:{str(s.get('ssl', True)).lower()}"
-                for s in default_clearnet
-            ]
-        if not onion_servers:
-            default_onion = DEFAULT_ONION_SERVERS.get(name, [])
-            onion_servers = [
-                f"{s['host']}:{s['port']}:{str(s.get('ssl', False)).lower()}"
-                for s in default_onion
-            ]
-
-        clearnet_text = "\n".join(clearnet_servers) if clearnet_servers else ""
-        onion_text = "\n".join(onion_servers) if onion_servers else ""
+        clearnet_text = format_server_list(c.get("electrum_clearnet_servers"))
+        if not clearnet_text and (
+            name != "bitcoinblake2b" or swap_client.chain == "mainnet"
+        ):
+            clearnet_text = format_server_list(DEFAULT_ELECTRUM_SERVERS.get(name))
+        onion_text = format_server_list(
+            c.get("electrum_onion_servers")
+        ) or format_server_list(DEFAULT_ONION_SERVERS.get(name))
 
         chains_formatted.append(
             {

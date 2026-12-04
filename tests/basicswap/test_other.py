@@ -67,6 +67,7 @@ from basicswap.interface.firo.firo import FIROInterface
 from basicswap.interface.ltc.ltc import LTCInterface
 from basicswap.interface.part.part import PARTInterface
 from basicswap.interface.pivx.pivx import PIVXInterface
+from basicswap.interface.xbt.xbt import XBTInterface
 from basicswap.protocols.atomic_swap_1 import buildContractScript
 from basicswap.protocols.xmr_swap_1 import XmrSwapInterface
 from basicswap.script import OpCodes
@@ -3395,6 +3396,238 @@ class Test(unittest.TestCase):
         finally:
             db_test.closeDB(cursor)
 
+    def test_xbt_fork_identity(self):
+        from unittest import mock
+        from basicswap.interface.xbt.chainparams import FORK_HEIGHT, XBT_FORK_HASH
+
+        client = mock.Mock(settings={})
+        client.getChainClientSettings.return_value = {}
+        ci = XBTInterface(
+            dict(REQUIRED_SETTINGS, rpcport=0, rpcauth="none"), "mainnet", client
+        )
+        active = {"height": FORK_HEIGHT, "active": True}
+        ci.rpc = mock.Mock(return_value={"height": FORK_HEIGHT, "deployments": {}})
+        with self.assertRaisesRegex(ValueError, "deployment"):
+            ci.checkSwapChain(allow_sync=True)
+
+        # getdeploymentinfo describes rules for the next block at height H-1.
+        ci.rpc.return_value = {"height": FORK_HEIGHT - 1, "blake2b": active}
+        ci.checkSwapChain(allow_sync=True)
+        with self.assertRaisesRegex(ValueError, "not active"):
+            ci.checkSwapChain()
+        tip = {"height": FORK_HEIGHT, "blake2b": active}
+        ci.rpc.side_effect = [tip, "00" * 32, tip, XBT_FORK_HASH]
+        with self.assertRaisesRegex(ValueError, "checkpoint"):
+            ci.checkSwapChain()
+        ci.checkSwapChain()
+        ci.rpc.assert_called_with("getblockhash", [FORK_HEIGHT])
+
+        btc = BTCInterface(
+            dict(REQUIRED_SETTINGS, rpcport=0, rpcauth="none"), "regtest", client
+        )
+        btc.rpc_wallet = mock.Mock()
+        client.getChainClientSettings.return_value = {"connection_type": "electrum"}
+        # Core's normal RPC permission set is sufficient with XBT enabled.
+        btc.rpc = mock.Mock(side_effect=[{"localservices": "0000000000000c09"}])
+        btc.testDaemonRPC()
+        btc.rpc.assert_called_once_with("getnetworkinfo")
+        btc.rpc_wallet.assert_called_once_with("getwalletinfo")
+        # Knots can advertise the capability even with no scheduled regtest fork.
+        fork_capable = {"localservices": "0000000010000c09"}
+        btc.rpc.side_effect = [fork_capable, {"deployments": {}}]
+        btc.testDaemonRPC()
+        btc.rpc.side_effect = [fork_capable, {"blake2b": {"active": False}}]
+        with self.assertRaisesRegex(ValueError, "connected to Bitcoin Blake2b"):
+            btc.testDaemonRPC()
+
+    def test_xbt_electrum_ready_before_first_lock(self):
+        from unittest.mock import Mock
+        from basicswap.basicswap_util import BidStates, TxStates
+        from basicswap.util import TemporaryError
+
+        sc = Mock()
+        btc = Mock()
+        btc.getBlockchainInfo.return_value = {"verificationprogress": 1}
+        xbt = XBTInterface.__new__(XBTInterface)
+        xbt._connection_type = "electrum"
+        xbt.checkSwapChain = Mock(side_effect=TemporaryError("XBT headers not synced"))
+        sc.ci.side_effect = {Coins.BTC: btc, Coins.XBT: xbt}.__getitem__
+        sc.coin_clients = {
+            Coins.BTC: {"connection_type": "rpc"},
+            Coins.XBT: {"connection_type": "electrum"},
+        }
+        sc.xmr_based_coins = ()
+        sc._restrict_unknown_seed_wallets = False
+        for pair in ((Coins.BTC, Coins.XBT), (Coins.XBT, Coins.BTC)):
+            with self.subTest(pair=pair), self.assertRaises(TemporaryError):
+                BasicSwap.checkCoinsReady(sc, *pair)
+
+        lock_id = bytes.fromhex("aa" * 32)
+        bid = Mock(
+            bid_id=bytes(28),
+            state=BidStates.XMR_SWAP_MSG_SCRIPT_LOCK_TX_SIGS,
+            protocol_version=1,
+            xmr_a_lock_tx=None,
+        )
+        swap = Mock(a_lock_tx_id=lock_id)
+        offer = Offer(coin_from=Coins.BTC, coin_to=Coins.XBT)
+        sc.getXmrBidFromSession.return_value = bid, swap
+        sc.getXmrOfferFromSession.return_value = offer, Mock()
+        sc.is_reverse_ads_bid.return_value = sc.isBchXmrSwap.return_value = False
+        btc.getTxid.return_value = lock_id
+        btc.publishTx.return_value = lock_id.hex()
+        with self.assertRaises(TemporaryError):
+            BasicSwap.sendXmrBidCoinALockTx(sc, bid.bid_id, None)
+        btc.signTxWithWallet.assert_not_called()
+        btc.publishTx.assert_not_called()
+        sc.saveBidInSession.assert_not_called()
+
+        xbt.checkSwapChain.side_effect = None
+        BasicSwap.checkCoinsReady(sc, Coins.BTC, Coins.XBT)
+        BasicSwap.sendXmrBidCoinALockTx(sc, bid.bid_id, None)
+        self.assertEqual(bid.xmr_a_lock_tx.state, TxStates.TX_SENT)
+        btc.publishTx.assert_called_once_with(btc.signTxWithWallet.return_value)
+
+        # The lock is out already. An indexer outage mustn't stall its spend message.
+        xbt.checkSwapChain.side_effect = TemporaryError("XBT headers not synced")
+        BasicSwap.sendXmrBidCoinALockTx(sc, bid.bid_id, None)
+        self.assertEqual(btc.publishTx.call_count, 1)
+
+    def test_active_swap_blocks_wallet_changes_and_sweeps(self):
+        from unittest.mock import Mock
+        from basicswap.basicswap_util import BidStates
+        from basicswap.db_upgrades import addBidState
+
+        sc = BasicSwap.__new__(BasicSwap)
+        sc.fp = None
+        sc.log = logger
+        sc.sqlite_file = ":memory:"
+        sc.mxDB = threading.RLock()
+        sc._pending_bid_notifications = {}
+        sc._pending_sweeps = {}
+        sc._wallet_manager = Mock()
+        sc._validateXBTElectrumSettings = Mock()
+        sc.getTime = Mock(return_value=400)
+        offer = Offer(offer_id=bytes(28), coin_from=Coins.XBT, coin_to=Coins.BTC)
+        bid = Bid(bid_id=bytes(28), offer_id=offer.offer_id)
+        cursor = sc.openDB()
+        try:
+            create_db_(sc._db_con, logger)
+            for state in BidStates:
+                addBidState(sc, state, 0, cursor)
+            sc.swaps_in_progress = {bid.bid_id: (bid, offer)}
+            self.assertFalse(sc._walletHasActiveSwap(Coins.LTC))
+            for coin in (Coins.XBT, Coins.BTC):
+                self.assertTrue(sc._walletHasActiveSwap(coin))
+                self.assertEqual(sc._checkRPCWalletEmpty(coin)["reason"], "active_swap")
+                self.assertEqual(sc.sweepLiteWalletFunds(coin)["reason"], "active_swap")
+
+            for source, target in (("rpc", "electrum"), ("electrum", "rpc")):
+                cc = {"connection_type": source}
+                sc.settings = {"chainclients": {"bitcoinblake2b": cc}}
+                with self.assertRaisesRegex(ValueError, "swap.*progress"):
+                    sc.editSettings(
+                        "bitcoinblake2b",
+                        {"connection_type": target, "auto_transfer_now": True},
+                    )
+                self.assertEqual(cc["connection_type"], source)
+                self.assertEqual(sc._pending_sweeps, {})
+
+            # Startup and reactivation can schedule a sweep before maps are loaded.
+            sc.swaps_in_progress.clear()
+            sc.add(offer, cursor)
+            bid.in_progress = 1
+            bid.state = BidStates.XMR_SWAP_SCRIPT_COIN_LOCKED
+            sc.add(bid, cursor)
+            sc.getTime.return_value = 0
+            sc._sweepLiteWalletBackground(Coins.XBT, "Bitcoin Blake2b")
+            self.assertEqual(sc._pending_sweeps, {Coins.XBT: 0})
+            sc.getTime.return_value = 400
+            sc._retryPendingSweeps()
+            self.assertEqual(sc._pending_sweeps, {Coins.XBT: 400})
+            self.assertEqual(
+                sc._checkElectrumWalletEmpty(Coins.BTC)["reason"], "active_swap"
+            )
+            self.assertFalse(sc._walletHasActiveSwap(Coins.LTC))
+            sc._wallet_manager.getAllAddresses.assert_not_called()
+            cursor.execute(
+                "UPDATE bids SET in_progress = NULL, state = ?",
+                (BidStates.XMR_SWAP_MSG_SCRIPT_LOCK_TX_SIGS,),
+            )
+            for state in (
+                BidStates.XMR_SWAP_MSG_SCRIPT_LOCK_TX_SIGS,
+                BidStates.XMR_SWAP_MSG_SCRIPT_LOCK_SPEND_TX,
+                BidStates.BID_REQUEST_ACCEPTED,
+                BidStates.BID_RECEIVING_ACC,
+                BidStates.BID_ACCEPTED,
+            ):
+                with self.subTest(state=state):
+                    cursor.execute("UPDATE bids SET state = ?", (state,))
+                    self.assertTrue(sc._walletHasActiveSwap(Coins.XBT))
+                    self.assertTrue(sc._walletHasActiveSwap(Coins.BTC))
+            cursor.execute("UPDATE bids SET state = ?", (BidStates.SWAP_COMPLETED,))
+            self.assertFalse(sc._walletHasActiveSwap(Coins.XBT))
+            sc.getTime.return_value = 800
+            ci = Mock()
+            ci._backend.getDetailedBalance.return_value = {}
+            sc.coin_clients = {Coins.XBT: {"connection_type": "rpc", "interface": ci}}
+            sc._wallet_manager.getAllAddresses.return_value = []
+            sc._retryPendingSweeps()
+            ci._backend.getDetailedBalance.assert_called_once_with([])
+            self.assertEqual(sc._pending_sweeps, {})
+        finally:
+            sc.closeDB(cursor, commit=False)
+
+    def test_xbt_wallet_coin_id(self):
+        for settings in ({}, {"coin_id": 19}):
+            with (
+                self.subTest(settings=settings),
+                tempfile.TemporaryDirectory() as datadir,
+            ):
+                with self.assertRaisesRegex(ValueError, "original BasicSwap version"):
+                    BasicSwap(
+                        datadir,
+                        {"chainclients": {"bitcoinblake2b": settings}},
+                        "regtest",
+                    )
+                self.assertFalse(
+                    os.path.exists(os.path.join(datadir, "db_regtest.sqlite"))
+                )
+
+    def test_descriptor_wallet_seed_ids(self):
+        root = bytes(range(1, 33))
+        settings = dict(
+            REQUIRED_SETTINGS, rpcport=0, rpcauth="none", use_descriptors=True
+        )
+        network = {
+            "network_key": toWIF(PREFIX_SECRET_KEY_REGTEST, root),
+            "network_pubkey": PrivateKey(root).public_key.format().hex(),
+            "chainclients": {},
+        }
+        with tempfile.TemporaryDirectory() as datadir:
+            client = BasicSwap(datadir, network, "regtest")
+            for interface in (BTCInterface, LTCInterface, XBTInterface):
+                with self.subTest(coin=interface.coin_type()):
+                    rpc = interface(settings, "regtest")
+                    light = interface(
+                        dict(settings, connection_type="electrum"), "regtest"
+                    )
+                    coin = light.coin_type()
+                    client.coin_clients[coin] = {"interface": light}
+                    client.storeSeedIDForCoin(root, coin)
+                    # Existing BTC/LTC wallets use the legacy reversed key hash.
+                    expected = (
+                        rpc.getSeedHash(root)
+                        if coin == Coins.XBT
+                        else rpc.getAddressHashFromKey(root)[::-1]
+                    )
+                    self.assertEqual(
+                        client.getStringKV(
+                            "main_wallet_seedid_alt_" + light.coin_name().lower()
+                        ),
+                        expected.hex(),
+                    )
+
     def test_tx_hashes(self):
         tx = CTransaction()
         tx.nVersion = 2
@@ -3836,10 +4069,14 @@ class Test(unittest.TestCase):
         del sc
 
     def test_validateOfferLockValue(self):
+        from unittest import mock
+
+        from basicswap.basicswap import MINPROTO_VERSION_ADAPTOR_SIG
+        from basicswap.basicswap_util import BidStates
+        from basicswap.db import XmrOffer, XmrSwap
+
         logging.info("---------- Test validateOfferLockValue")
-        basicswap_dir = "/tmp/bsx_test_other"
-        if not os.path.exists(basicswap_dir):
-            os.makedirs(basicswap_dir)
+        basicswap_dir = self.enterContext(tempfile.TemporaryDirectory())
 
         k = PrivateKey()
         settings = {
@@ -3854,10 +4091,14 @@ class Test(unittest.TestCase):
             log_name="bsx_test_other",
         )
 
-        # use_csv is the only coin_clients entry validateOfferLockValue reads
-        sc.coin_clients[Coins.BTC] = {"use_csv": True}
+        sc.coin_clients[Coins.BTC] = {"use_csv": True, "interface": self.ci_btc()}
         sc.coin_clients[Coins.XMR] = {"use_csv": True}
         sc.coin_clients[Coins.PIVX] = {"use_csv": False}
+        xbt = XBTInterface(
+            dict(REQUIRED_SETTINGS, blocks_confirmed=3, rpcport=0, rpcauth="none"),
+            "regtest",
+        )
+        sc.coin_clients[Coins.XBT] = {"use_csv": True, "interface": xbt}
 
         seq_time = (
             SwapTypes.XMR_SWAP,
@@ -3890,6 +4131,69 @@ class Test(unittest.TestCase):
 
         for case in time_locks + block_locks:
             sc.validateOfferLockValue(*case)
+
+        xbt_as_b = (SwapTypes.XMR_SWAP, Coins.BTC, Coins.XBT)
+        # A one-second increase crosses a 512-second CSV boundary.
+        with self.assertRaisesRegex(ValueError, "at least 9000s .*8704s"):
+            sc.validateOfferLockValue(*xbt_as_b, TxLockTypes.SEQUENCE_LOCK_TIME, 8704)
+        sc.validateOfferLockValue(*xbt_as_b, TxLockTypes.SEQUENCE_LOCK_TIME, 8705)
+        sc.validateOfferLockValue(*xbt_as_b, TxLockTypes.SEQUENCE_LOCK_BLOCKS, 10)
+
+        # A saved offer can outlive a change in the required confirmation depth.
+        offer = Offer(
+            offer_id=secrets.token_bytes(28),
+            active_ind=1,
+            protocol_version=MINPROTO_VERSION_ADAPTOR_SIG,
+            swap_type=SwapTypes.XMR_SWAP,
+            coin_from=Coins.BTC,
+            coin_to=Coins.XBT,
+            lock_type=TxLockTypes.SEQUENCE_LOCK_TIME,
+            lock_value=8705,
+            expire_at=sc.getTime() + 3600,
+        )
+        bid = Bid(
+            bid_id=secrets.token_bytes(28),
+            offer_id=offer.offer_id,
+            state=BidStates.BID_AACCEPT_DELAY,
+            protocol_version=offer.protocol_version,
+            expire_at=offer.expire_at,
+        )
+        cursor = sc.openDB()
+        try:
+            for obj in (
+                offer,
+                XmrOffer(offer_id=offer.offer_id),
+                bid,
+                XmrSwap(bid_id=bid.bid_id),
+            ):
+                sc.add(obj, cursor)
+        finally:
+            sc.closeDB(cursor)
+        xbt.blocks_confirmed = 6
+        with self.assertRaisesRegex(ValueError, "at least 14400s"):
+            sc.postXmrBid(offer.offer_id, 100000)
+        with self.assertRaisesRegex(ValueError, "at least 14400s"):
+            sc.acceptBid(bid.bid_id)
+        cursor = sc.openDB()
+        try:
+            cursor.execute(
+                "UPDATE xmr_swaps SET accept_prepared_at = ? WHERE bid_id = ?",
+                (sc.getTime(), bid.bid_id),
+            )
+        finally:
+            sc.closeDB(cursor)
+        with mock.patch.object(sc, "sendXmrBidAccept") as resend:
+            sc.acceptBid(bid.bid_id)
+            resend.assert_called_once()
+
+        for coin_from, coin_to in ((Coins.XBT, Coins.BTC), (Coins.XMR, Coins.XBT)):
+            sc.validateOfferLockValue(
+                SwapTypes.XMR_SWAP,
+                coin_from,
+                coin_to,
+                TxLockTypes.SEQUENCE_LOCK_TIME,
+                7200,
+            )
 
         out_of_range = [
             seq_time + (sc.min_sequence_lock_seconds - 1,),

@@ -436,40 +436,7 @@ const formatAddressSMSG = (address, displayLength = 14) => {
 function coinMatches(offerCoin, filterCoin) {
     if (!offerCoin || !filterCoin || filterCoin === 'any') return true;
 
-    offerCoin = offerCoin.toLowerCase();
-    filterCoin = filterCoin.toLowerCase();
-
-    if (offerCoin === filterCoin) return true;
-
-    if (window.CoinUtils && window.CoinUtils.isSameCoin(offerCoin, filterCoin)) {
-        return true;
-    }
-
-    const particlVariants = ['particl', 'particl anon', 'particl blind'];
-    if (filterCoin === 'particl' && particlVariants.includes(offerCoin)) {
-        return true;
-    }
-
-    if (particlVariants.includes(filterCoin)) {
-        return offerCoin === filterCoin;
-    }
-
-    if (filterCoin.includes(' ') || offerCoin.includes(' ')) {
-        const filterFirstWord = filterCoin.split(' ')[0];
-        const offerFirstWord = offerCoin.split(' ')[0];
-
-        if (filterFirstWord === 'bitcoin' && offerFirstWord === 'bitcoin') {
-            const filterHasCash = filterCoin.includes('cash');
-            const offerHasCash = offerCoin.includes('cash');
-            return filterHasCash === offerHasCash;
-        }
-
-        if (filterFirstWord === offerFirstWord && filterFirstWord.length > 4) {
-            return true;
-        }
-    }
-
-    return false;
+    return window.config.coinMatches(offerCoin, filterCoin);
 }
 
 function hasActiveFilters() {

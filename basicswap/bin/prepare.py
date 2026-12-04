@@ -55,6 +55,7 @@ from basicswap.interface.prepare_util import (
     PrepareContext,
 )
 from basicswap.interface.btc.core import prepare_module as btc_prepare
+from basicswap.interface.xbt.core import prepare_module as xbt_prepare
 from basicswap.interface.ltc.core import prepare_module as ltc_prepare
 from basicswap.interface.part.core import (
     PART_RPC_HOST,
@@ -82,6 +83,7 @@ from basicswap.network.simplex.prepare import prepare_module as simplex_prepare
 coin_prepare_modules = {
     "particl": part_prepare,
     "bitcoin": btc_prepare,
+    "bitcoinblake2b": xbt_prepare,
     "litecoin": ltc_prepare,
     "bitcoincash": bch_prepare,
     "dash": dash_prepare,
@@ -94,6 +96,12 @@ coin_prepare_modules = {
     "firo": firo_prepare,
 }
 
+electrum_wallet_modes = {
+    "btc": ("rpc", "electrum", "remote"),
+    "xbt": ("rpc", "electrum"),
+    "ltc": ("rpc", "electrum", "remote"),
+}
+
 known_coins = {
     "particl": (
         part_prepare.version,
@@ -104,6 +112,11 @@ known_coins = {
         btc_prepare.version,
         btc_prepare.version_tag,
         btc_prepare.signers.keys(),
+    ),
+    "bitcoinblake2b": (
+        xbt_prepare.version,
+        xbt_prepare.version_tag,
+        xbt_prepare.signers.keys(),
     ),
     "litecoin": (
         ltc_prepare.version,
@@ -339,9 +352,36 @@ def getWalletName(coin_params: str, default_name: str, prefix_override=None) -> 
     return wallet_name
 
 
+def configureElectrumWallet(coin_name, wallet, servers, chain, use_tor):
+    from basicswap.interface.electrumx import parse_server_string
+
+    wallet["connection_type"] = "electrum"
+    wallet["manage_daemon"] = False
+    if servers:
+        clearnet, onion = [], []
+        for entry in servers:
+            host = parse_server_string(entry)["host"]
+            if coin_name == xbt_prepare.name and host.lower().endswith(".onion"):
+                onion.append(entry)
+            else:
+                clearnet.append(entry)
+        wallet["electrum_clearnet_servers"] = clearnet
+        if coin_name == xbt_prepare.name:
+            wallet["electrum_onion_servers"] = onion
+    if coin_name == xbt_prepare.name:
+        from basicswap.interface.xbt.electrum import electrum_network
+
+        electrum_network(
+            chain,
+            wallet.get("electrum_clearnet_servers"),
+            wallet.get("electrum_onion_servers"),
+            use_tor,
+        )
+
+
 def getDescriptorWalletOption(coin_params):
     ticker: str = coin_params["ticker"]
-    default_option: bool = True if ticker in ("BTC", "NMC") else False
+    default_option: bool = True if ticker in ("BTC", "NMC", "XBT") else False
     return toBool(os.getenv(ticker + "_USE_DESCRIPTORS", default_option))
 
 
@@ -908,10 +948,14 @@ def printHelp():
     print(
         "--light                  Use light wallet mode (Electrum) for all supported coins."
     )
-    print("--btc-mode=MODE          Set BTC connection mode: rpc, electrum, or remote.")
-    print("--ltc-mode=MODE          Set LTC connection mode: rpc, electrum, or remote.")
-    print("--btc-electrum-server=   Custom Electrum server for BTC (host:port:ssl).")
-    print("--ltc-electrum-server=   Custom Electrum server for LTC (host:port:ssl).")
+    for ticker, modes in electrum_wallet_modes.items():
+        print(
+            f"--{ticker}-mode=MODE          Set {ticker.upper()} connection mode ({', '.join(modes)})."
+        )
+    for ticker in electrum_wallet_modes:
+        print(
+            f"--{ticker}-electrum-server=   Custom Electrum server for {ticker.upper()} (host:port[:s|t])."
+        )
 
     active_coins = []
     for coin_name in known_coins.keys():
@@ -1622,24 +1666,18 @@ def main():
         if name.endswith("-mode") and len(s) == 2:
             coin_prefix = name[:-5]
             mode_value = s[1].strip().lower()
-            if mode_value not in ("rpc", "electrum", "remote"):
+            allowed = electrum_wallet_modes.get(
+                coin_prefix, ("rpc", "electrum", "remote")
+            )
+            if mode_value not in allowed:
                 exitWithError(
-                    f"Invalid mode '{mode_value}' for {coin_prefix}. Use: rpc, electrum, or remote"
+                    f"Invalid mode '{mode_value}' for {coin_prefix}. Use: {', '.join(allowed)}"
                 )
             coin_modes[coin_prefix] = mode_value
             continue
         if name.endswith("-electrum-server") and len(s) == 2:
             coin_prefix = name[:-16]
-            server_str = s[1].strip()
-            parts = server_str.split(":")
-            if len(parts) >= 2:
-                if len(parts) >= 3:
-                    server = f"{parts[0]}:{parts[1]}:{parts[2]}"
-                else:
-                    server = f"{parts[0]}:{parts[1]}"
-                if coin_prefix not in electrum_servers:
-                    electrum_servers[coin_prefix] = []
-                electrum_servers[coin_prefix].append(server)
+            electrum_servers.setdefault(coin_prefix, []).append(s[1].strip())
             continue
         if len(s) != 2:
             exitWithError("Unknown argument {}".format(v))
@@ -1790,6 +1828,7 @@ def main():
     chainclients = {
         "particl": part_prepare.getConfigSegment(prepare_ctx),
         "bitcoin": btc_prepare.getConfigSegment(prepare_ctx),
+        "bitcoinblake2b": xbt_prepare.getConfigSegment(prepare_ctx),
         "litecoin": ltc_prepare.getConfigSegment(prepare_ctx),
         "decred": dcr_prepare.getConfigSegment(prepare_ctx),
         "namecoin": nmc_prepare.getConfigSegment(prepare_ctx),
@@ -1803,32 +1842,6 @@ def main():
     }
     for c in evm_contract_coins:
         chainclients[chainparams[c]["name"]] = getEvmConfigSegment(c, chain)
-
-    electrum_supported_coins = {
-        "bitcoin": "btc",
-        "litecoin": "ltc",
-    }
-
-    for coin_name, coin_prefix in electrum_supported_coins.items():
-        if coin_name not in chainclients:
-            continue
-
-        use_electrum = False
-        if light_mode and coin_name != "particl":
-            use_electrum = True
-        if coin_prefix in coin_modes:
-            if coin_modes[coin_prefix] == "electrum":
-                use_electrum = True
-            elif coin_modes[coin_prefix] == "rpc":
-                use_electrum = False
-
-        if use_electrum:
-            chainclients[coin_name]["connection_type"] = "electrum"
-            chainclients[coin_name]["manage_daemon"] = False
-            if coin_prefix in electrum_servers:
-                chainclients[coin_name]["electrum_clearnet_servers"] = electrum_servers[
-                    coin_prefix
-                ]
 
     for coin_name, coin_settings in chainclients.items():
         if coin_name in evm_coins:
@@ -1857,7 +1870,7 @@ def main():
 
         ticker: str = coin_params["ticker"]
         if getDescriptorWalletOption(coin_params):
-            if coin_id not in (Coins.BTC, Coins.NMC):
+            if coin_id not in (Coins.BTC, Coins.NMC, Coins.XBT):
                 raise ValueError(f"Descriptor wallet unavailable for {coin_name}")
 
             coin_settings["use_descriptors"] = True
@@ -1975,6 +1988,9 @@ def main():
             and coin_settings["manage_daemon"] is False
         ):
             exitWithError(f"{disable_coin} is already disabled")
+        if disable_coin == "bitcoinblake2b":
+            coin_settings["connection_type_prev"] = coin_settings["connection_type"]
+            coin_settings["manage_daemon_prev"] = coin_settings["manage_daemon"]
         coin_settings["connection_type"] = "none"
         coin_settings["manage_daemon"] = False
         if "manage_wallet_daemon" in coin_settings:
@@ -1987,28 +2003,61 @@ def main():
     extra_opts["data_dir"] = data_dir
     extra_opts["tor_control_password"] = tor_control_password
 
-    if add_coin != "":
+    saved_wallet = None
+    if add_coin:
         logger.info(f"Adding coin: {add_coin}")
         settings = load_config(config_path)
-
-        if add_coin in settings["chainclients"]:
-            coin_settings = settings["chainclients"][add_coin]
-            if (
-                coin_settings["connection_type"] == "none"
-                and coin_settings["manage_daemon"] is False
-            ):
-                logger.info(f"Enabling coin: {add_coin}")
-                if add_coin in evm_coins:
-                    coin_settings["connection_type"] = "web3"
-                else:
-                    coin_settings["connection_type"] = "rpc"
-                    coin_settings["manage_daemon"] = True
-                    if "manage_wallet_daemon" in coin_settings:
-                        coin_settings["manage_wallet_daemon"] = True
-                save_config(config_path, settings)
-                logger.info("Done.")
-                return 0
+        saved_wallet = settings["chainclients"].get(add_coin)
+        if saved_wallet is not None and (
+            saved_wallet["connection_type"] != "none"
+            or saved_wallet["manage_daemon"] is not False
+        ):
             exitWithError(f"{add_coin} is already in the settings file")
+
+    if saved_wallet is not None and add_coin != xbt_prepare.name:
+        if add_coin in evm_coins:
+            saved_wallet["connection_type"] = "web3"
+        else:
+            saved_wallet["connection_type"] = "rpc"
+            saved_wallet["manage_daemon"] = True
+            if "manage_wallet_daemon" in saved_wallet:
+                saved_wallet["manage_wallet_daemon"] = True
+    elif add_coin or not config_exists:
+        for coin_name in (add_coin,) if add_coin else with_coins:
+            module = coin_prepare_modules.get(coin_name)
+            if module is None or module.ticker.lower() not in electrum_wallet_modes:
+                continue
+            prefix = module.ticker.lower()
+            mode = coin_modes.get(prefix)
+            if light_mode and mode != "rpc":
+                mode = "electrum"
+            wallet = chainclients[coin_name]
+            if saved_wallet is not None:
+                previous = saved_wallet.pop("connection_type_prev", None)
+                if mode and previous and mode != previous:
+                    raise ValueError(
+                        f"Re-enable {module.ticker} in {previous} mode, then switch modes in wallet settings."
+                    )
+                saved_wallet["connection_type"] = previous or "rpc"
+                saved_wallet["manage_daemon"] = saved_wallet.pop(
+                    "manage_daemon_prev", wallet["manage_daemon"]
+                )
+                wallet = saved_wallet
+            if mode == "electrum" or wallet["connection_type"] == "electrum":
+                configureElectrumWallet(
+                    coin_name,
+                    wallet,
+                    electrum_servers.get(prefix),
+                    chain,
+                    settings.get("use_tor", False) if add_coin else use_tor_proxy,
+                )
+
+    if add_coin:
+        if saved_wallet is not None:
+            logger.info(f"Enabling coin: {add_coin}")
+            save_config(config_path, settings)
+            logger.info("Done.")
+            return 0
 
         if tor_control_password is None and settings.get("use_tor", False):
             extra_opts["tor_control_password"] = settings.get(
