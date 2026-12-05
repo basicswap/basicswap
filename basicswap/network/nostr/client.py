@@ -159,7 +159,10 @@ def verifyEvent(event: dict) -> bool:
         )
         if event_id.hex() != event["id"]:
             return False
-        pk = PublicKeyXOnly(bytes.fromhex(event["pubkey"]))
+        pubkey: bytes = bytes.fromhex(event["pubkey"])
+        if len(pubkey) != 32:
+            return False
+        pk = PublicKeyXOnly(pubkey)
         return pk.verify(bytes.fromhex(event["sig"]), event_id)
     except Exception:
         return False

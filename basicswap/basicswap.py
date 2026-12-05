@@ -7614,6 +7614,8 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             xmr_swap.pkbvl = ci_to.getPubkey(kbvl)
             xmr_swap.pkbsl = ci_to.getPubkey(kbsl)
 
+            # Bids received before 0.19.5 stored vkbvf without a length check
+            ensure(ci_to.verifyKey(xmr_swap.vkbvf), "Invalid key, vkbvf")
             xmr_swap.vkbv = ci_to.sumKeys(kbvl, xmr_swap.vkbvf)
             ensure(ci_to.verifyKey(xmr_swap.vkbv), "Invalid key, vkbv")
             xmr_swap.pkbv = ci_to.sumPubkeys(xmr_swap.pkbvl, xmr_swap.pkbvf)
