@@ -239,6 +239,7 @@ MAXPROTO_VERSION = 10
 
 MSG_TIME_LEEWAY = 2 * 60
 MAX_PROOF_ADDRESS_LEN = 128
+WS_SEND_QUEUE_BYTES = 1024 * 1024
 DEFAULT_MAX_DELAYED_BIDS = 100
 DEFAULT_MAX_DELAYED_BIDS_PER_SENDER = 3
 
@@ -1839,6 +1840,8 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             self.ws_server.client_port = self.settings.get(
                 "wsclientport", self.settings["wsport"]
             )
+            self.ws_server.send_queue_bytes = WS_SEND_QUEUE_BYTES
+            self.ws_server.max_clients = self.get_int_setting("ws_max_clients", 64, 0)
             self.ws_server.set_fn_new_client(self.ws_new_client)
             self.ws_server.set_fn_client_left(self.ws_client_left)
             self.ws_server.set_fn_message_received(self.ws_message_received)
