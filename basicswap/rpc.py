@@ -18,6 +18,7 @@ from xmlrpc.client import (
     SafeTransport,
 )
 from .util import jsonDecimal
+from .util.network import rpc_deadline
 
 
 class RPCError(ValueError):
@@ -145,21 +146,23 @@ class Jsonrpc:
 
             request_body = {"method": method, "params": params, "id": self.__request_id}
 
-            connection.putrequest("POST", self.__handler)
-            headers.append(("Content-Type", "application/json"))
-            headers.append(("User-Agent", "jsonrpc"))
+            with rpc_deadline(connection.timeout) as deadline:
+                connection.putrequest("POST", self.__handler)
+                headers.append(("Content-Type", "application/json"))
+                headers.append(("User-Agent", "jsonrpc"))
 
-            if self.__auth:
-                headers.append(("Authorization", self.__auth))
+                if self.__auth:
+                    headers.append(("Authorization", self.__auth))
 
-            self.__transport.send_headers(connection, headers)
-            self.__transport.send_content(
-                connection,
-                json.dumps(request_body, default=jsonDecimal).encode("utf-8"),
-            )
-            self.__request_id += 1
+                self.__transport.send_headers(connection, headers)
+                self.__transport.send_content(
+                    connection,
+                    json.dumps(request_body, default=jsonDecimal).encode("utf-8"),
+                )
+                self.__request_id += 1
+                deadline.track(connection.sock)
 
-            return connection.getresponse().read()
+                return connection.getresponse().read()
 
         except Fault:
             raise
