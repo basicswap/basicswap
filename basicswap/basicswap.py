@@ -238,6 +238,7 @@ MINPROTO_VERSION = min(
 MAXPROTO_VERSION = 10
 
 MSG_TIME_LEEWAY = 2 * 60
+MAX_PROOF_ADDRESS_LEN = 128
 
 
 def validOfferStateToReceiveBid(offer_state):
@@ -12994,6 +12995,10 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         # TODO: Allow higher bids
         # assert (bid_data.rate != offer['data'].rate), 'Bid rate mismatch'
 
+        ensure(
+            len(bid_data.proof_address) <= MAX_PROOF_ADDRESS_LEN,
+            "Bad proof_address length",
+        )
         swap_type = offer.swap_type
         if swap_type == SwapTypes.SELLER_FIRST:
             ensure(len(bid_data.pkhash_buyer) == 20, "Bad pkhash_buyer length")
