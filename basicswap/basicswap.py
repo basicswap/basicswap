@@ -1524,12 +1524,15 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
 
     def start(self):
         import platform
+        import coincurve
 
         self.log.info(
             f"Starting BasicSwap {__version__}, database v{self.db_version}\n\n"
         )
         self.log.info(f"Python version: {platform.python_version()}")
         self.log.info(f"SQLite version: {sqlite3.sqlite_version}")
+        coincurve_version: str = getattr(coincurve, "__version__", "")
+        self.log.info(f"Coincurve version: {coincurve_version}")
         self.log.debug(f"Timezone offset: {time.timezone} ({time.tzname[0]})")
         gil_status: bool = True
         if sys.version_info >= (3, 13):
@@ -1539,7 +1542,23 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         MIN_SQLITE_VERSION = (3, 35, 0)  # Upsert
         if sqlite3.sqlite_version_info < MIN_SQLITE_VERSION:
             raise RuntimeError(
-                "SQLite {} or higher required.".format(".".join(MIN_SQLITE_VERSION))
+                "SQLite {} or higher required.".format(
+                    ".".join(map(str, MIN_SQLITE_VERSION))
+                )
+            )
+
+        # 21.0.6 fixes a remotely triggered abort in secp256k1
+        MIN_COINCURVE_VERSION = (21, 0, 6)
+        try:
+            coincurve_version_info = tuple(
+                int(p) for p in coincurve_version.split(".")[:3]
+            )
+        except ValueError:
+            coincurve_version_info = ()
+        if coincurve_version_info < MIN_COINCURVE_VERSION:
+            raise RuntimeError(
+                f"coincurve 21.0.6 or higher required, found {coincurve_version}. "
+                "Update with: pip3 install -r requirements.txt --require-hashes"
             )
 
         self._ensureOnion()
