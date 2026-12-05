@@ -92,7 +92,11 @@ from .oracles import (
     rate_source_names,
     rate_sources_ordered,
 )
-from .db_util import remove_expired_data
+from .db_util import (
+    remove_expired_data,
+    remove_message_events,
+    remove_unaccepted_bids,
+)
 from .http_server import HttpThread
 from .rpc import RPCError, escape_rpcauth
 from .rpc_xmr import make_xmr_rpc2_func
@@ -662,6 +666,12 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         self._expire_db_records = self.settings.get("expire_db_records", False)
         self._expire_db_records_after = self.get_int_setting(
             "expire_db_records_after", 7 * 86400, 0, 315600000
+        )  # Seconds
+        self._expire_message_events_after = self.get_int_setting(
+            "expire_message_events_after", 7 * 86400, 0, 315600000
+        )  # Seconds
+        self._expire_unaccepted_bids_after = self.get_int_setting(
+            "expire_unaccepted_bids_after", 7 * 86400, 0, 315600000
         )  # Seconds
         self._sc_lock_tx_timeout = self.get_int_setting(
             "sc_lock_tx_timeout", 1200, 1200, 48 * 3600
@@ -11983,6 +11993,8 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         if self._is_locked is True:
             self.log.debug("Not expiring database records while system locked.")
             return
+        remove_message_events(self, self._expire_message_events_after)
+        remove_unaccepted_bids(self, self._expire_unaccepted_bids_after)
         if self._expire_unused_offers:
             remove_expired_data(
                 self, self._expire_unused_offers_after, unused_offers_only=True
