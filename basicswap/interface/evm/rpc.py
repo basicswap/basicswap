@@ -12,7 +12,6 @@ transaction signing with a locally held private key.  Hardware-wallet
 signing (Ledger/Trezor) is out of scope for the initial integration.
 """
 
-import gzip
 import json
 import time
 import urllib.error
@@ -34,6 +33,9 @@ from basicswap.interface.evm.keys import sign_hash
 from basicswap.util import TemporaryError
 
 TX_TYPE_EIP1559 = b"\x02"
+# Over ten times the largest response requested, a block's header with its tx hashes
+MAX_RPC_RESPONSE_BYTES = 8 * 1024 * 1024
+
 TX_FIELDS = (
     "chainId",
     "nonce",
@@ -166,9 +168,16 @@ class HttpEndpoint:
         )
         try:
             with self._opener.open(request, timeout=self._timeout) as response:
-                data: bytes = response.read()
+                data: bytes = response.read(MAX_RPC_RESPONSE_BYTES + 1)
+                if len(data) > MAX_RPC_RESPONSE_BYTES:
+                    raise urllib.error.URLError("RPC response too large")
                 if response.headers.get("Content-Encoding") == "gzip":
-                    data = gzip.decompress(data)
+                    inflater = zlib.decompressobj(16 + zlib.MAX_WBITS)
+                    data = inflater.decompress(data, MAX_RPC_RESPONSE_BYTES + 1)
+                    if len(data) > MAX_RPC_RESPONSE_BYTES or inflater.unconsumed_tail:
+                        raise urllib.error.URLError("RPC response too large")
+                    if not inflater.eof:
+                        raise urllib.error.URLError("Truncated gzip RPC response")
         except (urllib.error.URLError, ConnectionError, TimeoutError):
             raise
         except (OSError, EOFError, zlib.error) as e:
