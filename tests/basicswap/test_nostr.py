@@ -388,16 +388,23 @@ class TestNostrInboundGates(unittest.TestCase):
             del offered[:n]
             return chunk
 
-        fb = BoundedFrameBuffer(recv, True, MAX_WS_FRAME_LEN)
+        dropped = []
+        fb = BoundedFrameBuffer(
+            recv, True, MAX_WS_FRAME_LEN, lambda: dropped.append(True)
+        )
         with self.assertRaisesRegex(WebSocketPayloadException, "Frame too large"):
             fb.recv_frame()
         assert sum(requested) <= len(header)
+        assert dropped == [True]
 
         payload = b"a" * 200
         offered = bytearray(bytes([0x81, 126]) + struct.pack(">H", 200) + payload)
-        fb = BoundedFrameBuffer(recv, True, MAX_WS_FRAME_LEN)
+        fb = BoundedFrameBuffer(
+            recv, True, MAX_WS_FRAME_LEN, lambda: dropped.append(True)
+        )
         frame = fb.recv_frame()
         assert frame.data == payload
+        assert dropped == [True]
 
         cf = BoundedContinuousFrame(False, True, 1000)
         first = ABNF(0, 0, 0, 0, ABNF.OPCODE_TEXT, 0, b"x" * 600)

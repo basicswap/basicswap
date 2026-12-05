@@ -8,6 +8,7 @@
 import hashlib
 import json
 import logging
+import socket
 import socks
 import ssl
 import threading
@@ -24,6 +25,7 @@ from websocket import WebSocketPayloadException
 from websocket._abnf import continuous_frame, frame_buffer
 
 from basicswap.util import TemporaryError
+from basicswap.util.network import shutdown_socket
 
 logging.getLogger("websocket").setLevel(logging.CRITICAL)
 
@@ -43,7 +45,9 @@ PUBLISH_LOOP_SECONDS: float = 1.0
 PUBLISH_RETRY_SECONDS: float = 10.0
 PUBLISH_RETRY_MAX_SECONDS: float = 300.0
 MAX_OK_MESSAGE_LEN: int = 240
-SOCKS_CONNECT_TIMEOUT: int = 30
+CONNECT_TIMEOUT: int = 30
+# Same as the UI websocket server's handshake limit
+MAX_HANDSHAKE_BYTES: int = 64 * 1024
 PING_INTERVAL_SECONDS: int = 30
 PING_TIMEOUT_SECONDS: int = 10
 RESUBSCRIBE_BASE_SECONDS: float = 5.0
@@ -53,13 +57,18 @@ PERMANENT_CLOSED_PREFIXES = ("auth-required", "restricted", "invalid")
 
 class BoundedFrameBuffer(frame_buffer):
 
-    def __init__(self, recv_fn, skip_utf8_validation: bool, max_frame_len: int):
+    def __init__(
+        self, recv_fn, skip_utf8_validation: bool, max_frame_len: int, on_oversize
+    ):
         super().__init__(recv_fn, skip_utf8_validation)
         self.max_frame_len: int = max_frame_len
+        self.on_oversize = on_oversize
 
     def recv_length(self) -> None:
         super().recv_length()
         if self.length is not None and self.length > self.max_frame_len:
+            # The close handshake would otherwise read the oversized payload
+            self.on_oversize()
             raise WebSocketPayloadException(
                 f"Frame too large: {self.length} > {self.max_frame_len}"
             )
@@ -84,9 +93,43 @@ class BoundedContinuousFrame(continuous_frame):
         super().add(frame)
 
 
+class HandshakeLimitedSocket:
+    # websocket-client reads the upgrade response headers with no size limit
+    def __init__(self, sock, max_bytes: int):
+        self._sock = sock
+        self._left = max_bytes
+
+    def recv(self, bufsize: int, *args) -> bytes:
+        data = self._sock.recv(bufsize, *args)
+        if self._left is not None:
+            self._left -= len(data)
+            if self._left < 0:
+                raise WebSocketPayloadException(
+                    f"Handshake over {MAX_HANDSHAKE_BYTES} bytes"
+                )
+        return data
+
+    def inHandshake(self) -> bool:
+        return self._left is not None
+
+    def endHandshake(self) -> None:
+        self._left = None
+
+    def __getattr__(self, name):
+        return getattr(self._sock, name)
+
+
+def dropSocket(ws_sock) -> None:
+    if ws_sock is not None and ws_sock.sock is not None:
+        shutdown_socket(ws_sock.sock)
+
+
 def installFrameLimits(ws_sock, max_len: int = MAX_WS_FRAME_LEN) -> None:
     ws_sock.frame_buffer = BoundedFrameBuffer(
-        ws_sock._recv, ws_sock.frame_buffer.skip_utf8_validation, max_len
+        ws_sock._recv,
+        ws_sock.frame_buffer.skip_utf8_validation,
+        max_len,
+        lambda: dropSocket(ws_sock),
     )
     ws_sock.cont_frame = BoundedContinuousFrame(
         ws_sock.cont_frame.fire_cont_frame,
@@ -262,6 +305,8 @@ class RelayThread(threading.Thread):
         self._resub_lock = threading.Lock()
         self._resub_timer = None
         self._resub_attempts: int = 0
+        self._send_queue: Queue = Queue(maxsize=MAX_PENDING_PUBLISHES)
+        self._writer = threading.Thread(target=self.runWriter, daemon=True)
 
     def subscriptionIds(self) -> list:
         return [
@@ -359,6 +404,9 @@ class RelayThread(threading.Thread):
         self.client.log.info(f"Nostr relay connected: {self.url}")
         try:
             if getattr(ws, "sock", None) is not None:
+                if isinstance(ws.sock.sock, HandshakeLimitedSocket):
+                    ws.sock.sock.endHandshake()
+                    ws.sock.sock.settimeout(None)
                 installFrameLimits(ws.sock)
         except Exception as e:
             self.client.log.warning(
@@ -421,37 +469,55 @@ class RelayThread(threading.Thread):
         if not self.connected or self.ws is None:
             return False
         try:
-            self.ws.send(data)
+            self._send_queue.put_nowait(data)
             return True
-        except Exception as e:
-            self.client.log.debug(f"Nostr relay {self.url} send error: {e}")
+        except Full:
+            self.client.log.warning(
+                f"Nostr relay {self.url} is not reading, reconnecting."
+            )
+            dropSocket(getattr(self.ws, "sock", None))
             return False
 
-    def openProxiedSocket(self):
+    def runWriter(self) -> None:
+        while not self.delay_event.is_set():
+            try:
+                data = self._send_queue.get(timeout=1.0)
+            except Empty:
+                continue
+            ws = self.ws
+            if not self.connected or ws is None:
+                continue
+            try:
+                ws.send(data)
+            except Exception as e:
+                self.client.log.debug(f"Nostr relay {self.url} send error: {e}")
+
+    def openSocket(self) -> HandshakeLimitedSocket:
         url = urlsplit(self.url)
         is_secure: bool = url.scheme == "wss"
         port: int = url.port or (443 if is_secure else 80)
-        sock = socks.socksocket()
-        sock.set_proxy(
-            socks.SOCKS5,
-            self.client.socks_proxy_host,
-            self.client.socks_proxy_port,
-            rdns=True,
-        )
-        sock.settimeout(SOCKS_CONNECT_TIMEOUT)
-        sock.connect((url.hostname, port))
+        if self.client.socks_proxy_host:
+            sock = socks.socksocket()
+            sock.set_proxy(
+                socks.SOCKS5,
+                self.client.socks_proxy_host,
+                self.client.socks_proxy_port,
+                rdns=True,
+            )
+            sock.settimeout(CONNECT_TIMEOUT)
+            sock.connect((url.hostname, port))
+        else:
+            sock = socket.create_connection((url.hostname, port), CONNECT_TIMEOUT)
         if is_secure:
             ctx = ssl.create_default_context()
             sock = ctx.wrap_socket(sock, server_hostname=url.hostname)
-        sock.settimeout(None)
-        return sock
+        return HandshakeLimitedSocket(sock, MAX_HANDSHAKE_BYTES)
 
     def run(self) -> None:
+        self._writer.start()
         while not self.delay_event.is_set():
             try:
-                sock = None
-                if self.client.socks_proxy_host:
-                    sock = self.openProxiedSocket()
+                sock = self.openSocket()
                 self.ws = websocket.WebSocketApp(
                     self.url,
                     on_open=self.on_open,
@@ -461,14 +527,21 @@ class RelayThread(threading.Thread):
                     socket=sock,
                 )
                 if self.delay_event.is_set():
-                    if sock is not None:
-                        sock.close()
+                    sock.close()
                     break
-                self.ws.run_forever(
-                    sslopt={"cert_reqs": ssl.CERT_REQUIRED},
-                    ping_interval=PING_INTERVAL_SECONDS,
-                    ping_timeout=PING_TIMEOUT_SECONDS,
+                handshake_deadline = threading.Timer(
+                    CONNECT_TIMEOUT,
+                    lambda s=sock: s.inHandshake() and shutdown_socket(s),
                 )
+                handshake_deadline.daemon = True
+                handshake_deadline.start()
+                try:
+                    self.ws.run_forever(
+                        ping_interval=PING_INTERVAL_SECONDS,
+                        ping_timeout=PING_TIMEOUT_SECONDS,
+                    )
+                finally:
+                    handshake_deadline.cancel()
             except Exception as e:
                 self.last_error = sanitizeRelayError(e)
                 self.client.log.debug(
