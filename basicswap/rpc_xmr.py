@@ -13,6 +13,7 @@ from xmlrpc.client import (
 )
 from sockshandler import SocksiPyConnection
 from .util import jsonDecimal
+from .util.network import rpc_deadline
 
 
 class SocksTransport(Transport):
@@ -103,24 +104,26 @@ class JsonrpcDigest:
             connection = self.__transport.make_connection(self.__host)
             if timeout:
                 connection.timeout = timeout
-            headers = self.__transport._extra_headers[:]
+            with rpc_deadline(connection.timeout) as deadline:
+                headers = self.__transport._extra_headers[:]
 
-            connection.putrequest("POST", self.__handler)
-            headers.append(("Content-Type", "application/json"))
-            headers.append(("User-Agent", "jsonrpc"))
-            self.__transport.send_headers(connection, headers)
-            self.__transport.send_content(
-                connection,
-                (
-                    ""
-                    if params is None
-                    else json.dumps(params, default=jsonDecimal).encode("utf-8")
-                ),
-            )
-            self.__request_id += 1
+                connection.putrequest("POST", self.__handler)
+                headers.append(("Content-Type", "application/json"))
+                headers.append(("User-Agent", "jsonrpc"))
+                self.__transport.send_headers(connection, headers)
+                self.__transport.send_content(
+                    connection,
+                    (
+                        ""
+                        if params is None
+                        else json.dumps(params, default=jsonDecimal).encode("utf-8")
+                    ),
+                )
+                self.__request_id += 1
 
-            resp = connection.getresponse()
-            return resp.read()
+                deadline.track(connection.sock)
+                resp = connection.getresponse()
+                return resp.read()
 
         except Fault:
             raise
@@ -134,71 +137,8 @@ class JsonrpcDigest:
             if timeout:
                 connection.timeout = timeout
 
-            headers = self.__transport._extra_headers[:]
-
-            connection.putrequest("POST", self.__handler)
-            headers.append(("Content-Type", "application/json"))
-            headers.append(("Connection", "keep-alive"))
-            self.__transport.send_headers(connection, headers)
-            self.__transport.send_content(
-                connection,
-                (
-                    json.dumps(request_body, default=jsonDecimal).encode("utf-8")
-                    if request_body
-                    else ""
-                ),
-            )
-            resp = connection.getresponse()
-
-            if resp.status == 401:
-                resp_headers = resp.getheaders()
-                _ = resp.read()
-
-                realm = ""
-                nonce = ""
-                for h in resp_headers:
-                    if h[0] != "WWW-authenticate":
-                        continue
-                    fields = h[1].split(",")
-                    for f in fields:
-                        key, value = f.split("=", 1)
-                        if key == "algorithm" and value != "MD5":
-                            break
-                        if key == "realm":
-                            realm = value.strip('"')
-                        if key == "nonce":
-                            nonce = value.strip('"')
-                    if realm != "" and nonce != "":
-                        break
-
-                if realm == "" or nonce == "":
-                    raise ValueError("Authenticate header not found.")
-
-                path = self.__handler
-                HA1 = hashlib.md5(
-                    f"{username}:{realm}:{password}".encode("utf-8")
-                ).hexdigest()
-
-                http_method = "POST"
-                HA2 = hashlib.md5(f"{http_method}:{path}".encode("utf-8")).hexdigest()
-
-                ncvalue = "{:08x}".format(1)
-                s = ncvalue.encode("utf-8")
-                s += nonce.encode("utf-8")
-                s += time.ctime().encode("utf-8")
-                s += os.urandom(8)
-                cnonce = hashlib.sha1(s).hexdigest()[:16]
-
-                # MD5-SESS
-                HA1 = hashlib.md5(f"{HA1}:{nonce}:{cnonce}".encode("utf-8")).hexdigest()
-
-                respdig = hashlib.md5(
-                    f"{HA1}:{nonce}:{ncvalue}:{cnonce}:auth:{HA2}".encode("utf-8")
-                ).hexdigest()
-
-                header_value = f'Digest username="{username}", realm="{realm}", nonce="{nonce}", uri="{path}", response="{respdig}", algorithm="MD5-sess", qop="auth", nc={ncvalue}, cnonce="{cnonce}"'
+            with rpc_deadline(connection.timeout) as deadline:
                 headers = self.__transport._extra_headers[:]
-                headers.append(("Authorization", header_value))
 
                 connection.putrequest("POST", self.__handler)
                 headers.append(("Content-Type", "application/json"))
@@ -212,10 +152,82 @@ class JsonrpcDigest:
                         else ""
                     ),
                 )
+                deadline.track(connection.sock)
                 resp = connection.getresponse()
 
-            self.__request_id += 1
-            return resp.read()
+                if resp.status == 401:
+                    resp_headers = resp.getheaders()
+                    _ = resp.read()
+
+                    realm = ""
+                    nonce = ""
+                    for h in resp_headers:
+                        if h[0] != "WWW-authenticate":
+                            continue
+                        fields = h[1].split(",")
+                        for f in fields:
+                            key, value = f.split("=", 1)
+                            if key == "algorithm" and value != "MD5":
+                                break
+                            if key == "realm":
+                                realm = value.strip('"')
+                            if key == "nonce":
+                                nonce = value.strip('"')
+                        if realm != "" and nonce != "":
+                            break
+
+                    if realm == "" or nonce == "":
+                        raise ValueError("Authenticate header not found.")
+
+                    path = self.__handler
+                    HA1 = hashlib.md5(
+                        f"{username}:{realm}:{password}".encode("utf-8")
+                    ).hexdigest()
+
+                    http_method = "POST"
+                    HA2 = hashlib.md5(
+                        f"{http_method}:{path}".encode("utf-8")
+                    ).hexdigest()
+
+                    ncvalue = "{:08x}".format(1)
+                    s = ncvalue.encode("utf-8")
+                    s += nonce.encode("utf-8")
+                    s += time.ctime().encode("utf-8")
+                    s += os.urandom(8)
+                    cnonce = hashlib.sha1(s).hexdigest()[:16]
+
+                    # MD5-SESS
+                    HA1 = hashlib.md5(
+                        f"{HA1}:{nonce}:{cnonce}".encode("utf-8")
+                    ).hexdigest()
+
+                    respdig = hashlib.md5(
+                        f"{HA1}:{nonce}:{ncvalue}:{cnonce}:auth:{HA2}".encode("utf-8")
+                    ).hexdigest()
+
+                    header_value = f'Digest username="{username}", realm="{realm}", nonce="{nonce}", uri="{path}", response="{respdig}", algorithm="MD5-sess", qop="auth", nc={ncvalue}, cnonce="{cnonce}"'
+                    headers = self.__transport._extra_headers[:]
+                    headers.append(("Authorization", header_value))
+
+                    connection.putrequest("POST", self.__handler)
+                    headers.append(("Content-Type", "application/json"))
+                    headers.append(("Connection", "keep-alive"))
+                    self.__transport.send_headers(connection, headers)
+                    self.__transport.send_content(
+                        connection,
+                        (
+                            json.dumps(request_body, default=jsonDecimal).encode(
+                                "utf-8"
+                            )
+                            if request_body
+                            else ""
+                        ),
+                    )
+                    deadline.track(connection.sock)
+                    resp = connection.getresponse()
+
+                self.__request_id += 1
+                return resp.read()
 
         except Fault:
             raise
