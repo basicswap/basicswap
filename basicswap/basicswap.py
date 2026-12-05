@@ -239,6 +239,8 @@ MAXPROTO_VERSION = 10
 
 MSG_TIME_LEEWAY = 2 * 60
 MAX_PROOF_ADDRESS_LEN = 128
+DEFAULT_MAX_DELAYED_BIDS = 100
+DEFAULT_MAX_DELAYED_BIDS_PER_SENDER = 3
 
 
 def validOfferStateToReceiveBid(offer_state):
@@ -12910,7 +12912,13 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 )
 
             if isinstance(e, AutomationConstraintTemporary):
-                bid.setState(BidStates.BID_AACCEPT_DELAY)
+                if self.delayedAutoAcceptFull(offer, bid, opts, use_cursor):
+                    self.log.info(
+                        f"Not delaying bid {self.log.id(bid.bid_id)}, too many delayed bids."
+                    )
+                    bid.setState(BidStates.BID_AACCEPT_FAIL)
+                else:
+                    bid.setState(BidStates.BID_AACCEPT_DELAY)
             else:
                 bid.setState(BidStates.BID_AACCEPT_FAIL)
             self.updateDB(
@@ -12928,6 +12936,26 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         finally:
             if cursor is None:
                 self.closeDB(use_cursor)
+
+    def delayedAutoAcceptFull(self, offer, bid, opts, cursor) -> bool:
+        query: str = (
+            "SELECT COUNT(*) FROM bids WHERE offer_id = :offer_id AND state = :state"
+            " AND bid_id != :bid_id"
+        )
+        query_data: dict = {
+            "offer_id": offer.offer_id,
+            "state": int(BidStates.BID_AACCEPT_DELAY),
+            "bid_id": bid.bid_id,
+        }
+        num_delayed: int = cursor.execute(query, query_data).fetchone()[0]
+        if num_delayed >= opts.get("max_delayed_bids", DEFAULT_MAX_DELAYED_BIDS):
+            return True
+        query += " AND bid_addr = :bid_addr"
+        query_data["bid_addr"] = bid.bid_addr
+        num_delayed = cursor.execute(query, query_data).fetchone()[0]
+        return num_delayed >= opts.get(
+            "max_delayed_bids_per_sender", DEFAULT_MAX_DELAYED_BIDS_PER_SENDER
+        )
 
     def addRecvBidNetworkLink(self, msg, bid_id, cursor=None):
         if "chat_type" not in msg or msg["chat_type"] != "direct":
@@ -18230,7 +18258,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             query_data: dict = {"state_ind": int(BidStates.BID_ACCEPTED)}
             if offer_id:
                 query += " AND offer_id = :offer_id"
-                query_data["offer_id":offer_id]
+                query_data["offer_id"] = offer_id
 
             q = cursor.execute(query, query_data).fetchone()
             return q[0]
