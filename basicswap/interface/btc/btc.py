@@ -1425,7 +1425,15 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
         def try_get_fee_rate(self, conf_target):
 
             if self.useBackend():
-                return self._backend.estimateFee(conf_target), "electrum"
+                fee_rate = self._backend.estimateFee(conf_target)
+                if (
+                    self._high_feerate > 0
+                    and self.make_int(fee_rate, r=1) > self._high_feerate
+                ):
+                    raise TemporaryError(
+                        f"{self.coin_name()} electrum fee estimate {fee_rate} is above high_feerate {self._high_feerate}"
+                    )
+                return max(fee_rate, self.getHardMinFee()[0]), "electrum"
 
             now: float = time.time()
             cached = self._rpc_fee_rate_cache.get(conf_target)
@@ -1454,7 +1462,7 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
         # An explicit operator override is exempt.
         if fee_src == "override_feerate":
             return
-        if self._high_feerate > 0 and self.make_int(fee_rate) > self._high_feerate:
+        if self._high_feerate > 0 and self.make_int(fee_rate, r=1) > self._high_feerate:
             raise ValueError(
                 f"{self.coin_name()} fee rate {fee_rate} ({fee_src}) exceeds "
                 f"maximum {self._high_feerate}; refusing to build transaction. "
