@@ -49,7 +49,7 @@ const BidPage = {
     'Bid Failed, nothing to recover': 'Swap failed, nothing was locked to recover',
     'Bid Delaying': 'Brief delay between swap steps to ensure network propagation',
     'Bid Timed-out': 'Swap timed out waiting for the other party',
-    'Bid Abandoned': 'Swap was manually abandoned. Locked coins will be refunded after timelock',
+    'Bid Abandoned': 'Swap was manually abandoned. The node no longer processes it, and nothing is refunded automatically',
     'Bid Error': 'An error occurred. Check events for details',
     'Bid Rejected': 'Bid was rejected by the offer owner',
     'Bid Stalled (debug)': 'Debug mode: swap intentionally stalled for testing',

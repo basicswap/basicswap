@@ -172,6 +172,7 @@ from .db import (
     CURRENT_DB_VERSION,
     DirectMessageRouteLink,
     EventLog,
+    EvmSignedTx,
     EvmXmrSwap,
     getOrderByStr,
     KnownIdentity,
@@ -8144,7 +8145,37 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             if cursor is None:
                 self.closeDB(use_cursor)
 
+    def bidHasLockTx(self, bid, cursor) -> bool:
+        for tx in (
+            bid.initiate_tx,
+            bid.participate_tx,
+            bid.xmr_a_lock_tx,
+            bid.xmr_b_lock_tx,
+        ):
+            # TX_NONE is a lock tx still awaited
+            if tx is not None and tx.state != TxStates.TX_NONE:
+                return True
+        evm_swap = self.queryOne(EvmXmrSwap, cursor, {"bid_id": bid.bid_id})
+        if evm_swap is not None and (evm_swap.evm_lock_tx_id or evm_swap.b_lock_tx_id):
+            return True
+        evm_lock = self.queryOne(
+            EvmSignedTx, cursor, {"bid_id": bid.bid_id, "kind": "lock"}
+        )
+        return evm_lock is not None
+
     def abandonBid(self, bid_id: bytes) -> None:
+        if not self.debug:
+            cursor = self.openDB()
+            try:
+                bid = self.getBid(bid_id, cursor)
+                ensure(bid is not None, "Bid not found")
+                has_lock_tx: bool = self.bidHasLockTx(bid, cursor)
+            finally:
+                self.closeDB(cursor, commit=False)
+            if has_lock_tx:
+                raise ValueError(
+                    "the bid has a lock tx, and abandoning it stops the refund; that needs debug mode"
+                )
         self.log.info(f"Abandoning Bid {self.log.id(bid_id)}")
         self.deactivateBidForReason(bid_id, BidStates.BID_ABANDONED)
 
