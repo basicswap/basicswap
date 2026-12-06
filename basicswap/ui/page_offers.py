@@ -312,8 +312,6 @@ def parseOfferFormData(swap_client, form_data, page_data, options={}):
 
     try:
         if len(errors) == 0 and page_data["swap_style"] == "xmr":
-            reverse_bid: bool = swap_client.is_reverse_ads_bid(coin_from, coin_to)
-
             if have_data_entry(form_data, "fee_rate_from"):
                 page_data["from_fee_override"] = get_data_entry(
                     form_data, "fee_rate_from"
@@ -335,7 +333,7 @@ def parseOfferFormData(swap_client, form_data, page_data, options={}):
                 from_fee_rate: int = ci_from.make_int(from_fee_override, r=1)
                 if parsed_data["coin_from"] in swap_client.evm_contract_coins:
                     lock_spend_tx_fee: int = ci_from.estSwapFee()
-                elif reverse_bid:
+                elif swap_client.is_coin_from_b_lock(coin_from, coin_to):
                     lock_spend_tx_fee = ci_from.feeForVSize(
                         from_fee_rate, ci_from.xmr_swap_b_lock_spend_tx_vsize()
                     )
@@ -701,6 +699,7 @@ def page_newoffer(self, url_split, post_string, get_string=""):
         "validhrs": 1,
         "lockhrs": 24,
         "lockmins": 30,  # used in debug mode
+        "min_lockhrs": -(-swap_client.min_sequence_lock_seconds // 3600),
         "debug_ui": swap_client.debug_ui,
         "automation_strat_id": -1,
         "amt_bid_min": format_amount(1, 3),
