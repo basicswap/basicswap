@@ -9249,6 +9249,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     f"Updating {ci_to.coin_name()} lock txid: {self.log.id(found_txid)}"
                 )
                 bid.xmr_b_lock_tx.txid = found_txid
+                bid.xmr_b_lock_tx.vout = found_vout
 
             bid.xmr_b_lock_tx.chain_height = found_tx["height"]
             bid_changed = True
