@@ -4594,6 +4594,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         self.validateOfferLockValue(
             swap_type, coin_from_t, coin_to_t, lock_type, lock_value
         )
+        self.validateRedeemMargin(swap_type, coin_to_t, lock_type, lock_value)
 
         valid_for_seconds: int = extra_options.get("valid_for_seconds", 60 * 60)
         self.validateOfferValidTime(
@@ -6632,6 +6633,10 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 canAcceptBidState(bid.state),
                 "Wrong bid state: {}".format(BidStates(bid.state).name),
             )
+            if not funds_committed:
+                self.validateRedeemMargin(
+                    offer.swap_type, offer.coin_to, offer.lock_type, offer.lock_value
+                )
 
             if offer.swap_type == SwapTypes.XMR_SWAP:
                 ensure(
@@ -8404,6 +8409,48 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             )
         return None
 
+    def validateRedeemMargin(
+        self, swap_type, coin_to, lock_type, lock_value: int
+    ) -> None:
+        if swap_type in (
+            SwapTypes.XMR_SWAP,
+            SwapTypes.XMR_BCH_SWAP,
+            SwapTypes.EVM_XMR_SWAP,
+        ) or lock_type not in (
+            TxLockTypes.SEQUENCE_LOCK_TIME,
+            TxLockTypes.ABS_LOCK_TIME,
+        ):
+            return
+        # The seller redeems the participate txn, locked for half the offer's lock, only while its refund is further off than the confirm allowance
+        ci_to = self.ci(coin_to)
+        confirm_time: int = (
+            ci_to.blocks_confirmed * ci_to.chainparams()["blocks_target"]
+        )
+        min_ptx_lock: int = self.getConfirmAllowance(ci_to) + confirm_time
+        ensure(
+            lock_value // 2 > min_ptx_lock,
+            f"lock_value too short for blocks_confirmed {ci_to.blocks_confirmed} on {ci_to.coin_name()}, minimum {2 * (min_ptx_lock + 1)}s",
+        )
+
+    def getPTxRefundRemaining(self, bid, offer) -> int | None:
+        """Seconds until the participate txn refund unlocks, or None for the block
+        lock types."""
+        ptx = bid.participate_tx
+        if offer.lock_type == TxLockTypes.SEQUENCE_LOCK_TIME:
+            ci_to = self.ci(offer.coin_to)
+            remaining = ci_to.csvLockRemaining(
+                offer.lock_type,
+                ci_to.getExpectedSequence(offer.lock_type, offer.lock_value // 2),
+                ptx.block_height,
+                ptx.block_time,
+            )
+            if remaining is None:
+                raise TemporaryError("Participate txn refund lock remaining unknown")
+            return remaining
+        if offer.lock_type == TxLockTypes.ABS_LOCK_TIME:
+            return atomic_swap_1.extractScriptLockValue(ptx.script) - self.getTime()
+        return None
+
     def ensurePTxLockMargin(self, bid, offer, participate_script: bytearray) -> None:
         """Refuse a participate txn the seller could still redeem after refunding
         the initiate txn."""
@@ -8989,12 +9036,27 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             self.log.debug(f"Not confirming PTX for debugging {self.log.id(bid_id)}")
             return
 
+        if bid.was_received:
+            # Before the state changes, so an unknown lock time is retried
+            ptx_refund_remaining = self.getPTxRefundRemaining(bid, offer)
+
         bid.setState(BidStates.SWAP_PARTICIPATING)
         bid.setPTxState(TxStates.TX_CONFIRMED)
 
         # Seller redeems from participate txn
         if bid.was_received:
             ci_to = self.ci(offer.coin_to)
+            if (
+                ptx_refund_remaining is not None
+                and ptx_refund_remaining <= self.getConfirmAllowance(ci_to)
+            ):
+                # The secret would be revealed while the buyer can already refund
+                msg: str = (
+                    f"Not redeeming the participate txn, its refund unlocks in {ptx_refund_remaining}s"
+                )
+                self.log.warning(f"Bid {self.log.id(bid_id)}: {msg}")
+                self.logBidEvent(bid.bid_id, EventLogTypes.SYSTEM_WARNING, msg, None)
+                return
             txn = self.createRedeemTxn(ci_to.coin_type(), bid)
             redeem_tx = self.publishRedeemTxn(
                 ci_to, bid, TxTypes.PTX_REDEEM, bytes.fromhex(txn)
