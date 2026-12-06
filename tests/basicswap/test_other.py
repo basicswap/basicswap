@@ -1793,6 +1793,35 @@ class Test(unittest.TestCase):
             ):
                 self.assertRaises(ValueError, verify, unsigned)
 
+    def test_a_signer_key_without_a_listed_subkey_is_imported_again(self):
+        from types import SimpleNamespace
+        from basicswap.interface.prepare_util import ensurePubkey, havePubkey
+
+        primary, old_subkey, new_subkey = "A" * 40, "B" * 40, "C" * 40
+        signers = {"signer": (primary, old_subkey, new_subkey)}
+        # python-gnupg's list_keys: subkeys as [keyid, type, fingerprint, grip]
+        keyring = [
+            {
+                "fingerprint": primary,
+                "subkeys": [[old_subkey[-16:], "s", old_subkey, None]],
+            }
+        ]
+        gpg = SimpleNamespace(list_keys=lambda: keyring)
+        imported = []
+        ctx = SimpleNamespace(
+            import_pubkey=lambda gpg, filename, urls: imported.append(filename)
+        )
+
+        self.assertTrue(havePubkey(gpg, primary))
+        self.assertTrue(havePubkey(gpg, old_subkey))
+        self.assertFalse(havePubkey(gpg, new_subkey))
+        ensurePubkey(gpg, ctx, "signer", signers, "coin_signer.pgp", [])
+        self.assertEqual(imported, ["coin_signer.pgp"])
+
+        keyring[0]["subkeys"].append([new_subkey[-16:], "s", new_subkey, None])
+        ensurePubkey(gpg, ctx, "signer", signers, "coin_signer.pgp", [])
+        self.assertEqual(imported, ["coin_signer.pgp"])
+
     def test_is_public_url(self):
         # Non-http(s) schemes and internal hosts must be rejected; a public IP
         # literal (resolves to itself, no DNS needed) must be accepted.

@@ -80,15 +80,17 @@ def isValidSignature(result) -> bool:
 
 def havePubkey(gpg, key_id: str) -> bool:
     for key in gpg.list_keys():
-        if key["fingerprint"] == key_id:
+        if key["fingerprint"] == key_id or any(
+            subkey[2] == key_id for subkey in key["subkeys"]
+        ):
             return True
     return False
 
 
 def ensurePubkey(gpg, ctx, signing_key_name, signers, pubkey_filename, pubkeyurls):
-    for fingerprint in signers[signing_key_name]:
-        if havePubkey(gpg, fingerprint):
-            return
+    # A keyring holding an older copy of the key lacks the subkeys added since
+    if all(havePubkey(gpg, fp) for fp in signers[signing_key_name]):
+        return
     ctx.import_pubkey(gpg, pubkey_filename, pubkeyurls)
 
 
