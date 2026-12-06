@@ -4089,25 +4089,64 @@ class Test(unittest.TestCase):
         )
         bid = Bid()
         bid.initiate_tx = SwapTx(script=script)
-        sig = "30" + "44" * 70
-        pubkey = "02" + "11" * 32
+        sig = bytes.fromhex("30" + "44" * 70 + "01")
+        pubkey = bytes.fromhex("02" + "11" * 32)
+        signature_shaped = [sig]
 
         def script_sig(*items) -> dict:
-            return {"scriptSig": {"asm": " ".join(items)}}
+            # As the daemon prints a push passing the signature encoding check
+            def asm(item) -> str:
+                if isinstance(item, int):
+                    return str(item)
+                if item in signature_shaped:
+                    return item[:-1].hex() + "[ALL]"
+                return item.hex()
 
-        redeem = script_sig(sig + "[ALL]", pubkey, secret.hex(), "1", script.hex())
+            return {
+                "scriptSig": {
+                    "asm": " ".join(asm(item) for item in items),
+                    "hex": CScript(list(items)).hex(),
+                }
+            }
+
+        redeem = script_sig(sig, pubkey, secret, 1, script)
         self.assertEqual(sc.extractSecret(Coins.PIVX, bid, redeem), secret)
+        self.assertEqual(sc.extractSecret(Coins.DCR, bid, redeem), secret)
         # Valid in a block on chains where CLEANSTACK is only relay policy
         extra_push = script_sig(
-            "deadbeef", sig + "[ALL]", pubkey, secret.hex(), "1", script.hex()
+            bytes.fromhex("deadbeef"), sig, pubkey, secret, 1, script
         )
         self.assertEqual(sc.extractSecret(Coins.PIVX, bid, extra_push), secret)
-        refund = script_sig(sig + "[ALL]", pubkey, "0", script.hex())
+        refund = script_sig(sig, pubkey, 0, script)
         self.assertIsNone(sc.extractSecret(Coins.PIVX, bid, refund))
         witness = {
-            "txinwitness": [sig + "01", pubkey, secret.hex(), "01", script.hex()]
+            "txinwitness": [
+                sig.hex(),
+                pubkey.hex(),
+                secret.hex(),
+                "01",
+                script.hex(),
+            ]
         }
         self.assertEqual(sc.extractSecret(Coins.LTC, bid, witness), secret)
+
+        # The seller picks the secret, and 32 bytes can be a valid DER signature
+        der_secret = (
+            bytes.fromhex("301d020c")
+            + bytes([0x11] * 12)
+            + bytes.fromhex("020d")
+            + bytes([0x22] * 13)
+            + bytes.fromhex("01")
+        )
+        self.assertEqual(len(der_secret), 32)
+        signature_shaped.append(der_secret)
+        der_script = buildContractScript(
+            100, sha256(der_secret), secrets.token_bytes(20), secrets.token_bytes(20)
+        )
+        bid.initiate_tx = SwapTx(script=der_script)
+        der_redeem = script_sig(sig, pubkey, der_secret, 1, der_script)
+        self.assertIn("[ALL]", der_redeem["scriptSig"]["asm"].split(" ")[2])
+        self.assertEqual(sc.extractSecret(Coins.PIVX, bid, der_redeem), der_secret)
 
     def test_lock_tx_lookup_picks_the_output_with_the_amount(self):
         ci = self.ci_btc()

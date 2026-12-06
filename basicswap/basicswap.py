@@ -146,6 +146,7 @@ from .interface.evm.base import (
 )
 from .interface.part.part import PARTInterface, PARTInterfaceAnon, PARTInterfaceBlind
 from .script import OpCodes
+from .contrib.test_framework.script import CScript
 from .messages_npb import (
     ADSBidIntentAcceptMessage,
     ADSBidIntentMessage,
@@ -10739,14 +10740,14 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
     def extractSecret(self, coin_type, bid, spend_in):
         secret_hash = atomic_swap_1.extractScriptSecretHash(bid.initiate_tx.script)
         try:
-            if coin_type in (Coins.DCR,):
-                pushes = spend_in["scriptSig"]["asm"].split(" ")
-            elif (
+            if coin_type not in (Coins.DCR,) and (
                 coin_type in (Coins.PART,) or self.coin_clients[coin_type]["use_segwit"]
             ):
                 pushes = spend_in["txinwitness"]
             else:
-                pushes = spend_in["scriptSig"]["asm"].split(" ")
+                # asm prints a push shaped like a signature as "<hex>[ALL]", so read the bytes
+                script = CScript(bytes.fromhex(spend_in["scriptSig"]["hex"]))
+                pushes = [op.hex() for op in script if isinstance(op, bytes)]
         except Exception:
             return None
         # Block validity doesn't fix the item count, so find the secret by its hash
