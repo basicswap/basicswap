@@ -220,6 +220,8 @@ def updateThreadDCR(cls):
 
 
 def signal_handler(self, sig, frame):
+    if self.delay_event.is_set():
+        return
     os.write(sys.stdout.fileno(), f"Signal {sig} detected.\n".encode("utf-8"))
     self.delay_event.set()
 
@@ -636,6 +638,11 @@ class BaseTestWithPrepare(unittest.TestCase):
     bch_addr = None
     doge_addr = None
     test_coins_list = TEST_COINS_LIST.split(",")
+
+    def setUp(self):
+        if self.delay_event.is_set():
+            self.skipTest("Test stopped")
+        super().setUp()
 
     @classmethod
     def modifyConfig(cls, test_path, i):
