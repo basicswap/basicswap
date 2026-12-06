@@ -28,7 +28,7 @@ repos:
 
   # ESLint - Lint Javascript and fix issues where possible
   - repo: https://github.com/pre-commit/mirrors-eslint
-    rev: v10.13.0
+    rev: v10.16.0
     hooks:
     - id: eslint
       #args: ["--fix"]
