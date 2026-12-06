@@ -62,6 +62,7 @@ from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 import basicswap.config as cfg
 from basicswap.basicswap_util import (
@@ -540,15 +541,16 @@ class TestFunctions(BaseTestWithPrepare):
         )
         assert "bid_state" in rv
         for node_port in (port_leader, port_follower):
-            rv = post_json_api(
-                port_follower,
-                f"bids/{bid_id}",
-                {
-                    "debugind": DebugTypes.BID_DONT_SPEND_COIN_B_LOCK,
-                    "maindebugind": False,
-                },
-            )
-            assert "bid_state" in rv
+            for flag in (
+                DebugTypes.WAIT_FOR_COIN_B_LOCK_BEFORE_PREREFUND,
+                DebugTypes.WAIT_FOR_COIN_B_LOCK_BEFORE_REFUND,
+            ):
+                rv = post_json_api(
+                    node_port,
+                    f"bids/{bid_id}",
+                    {"debugind": flag, "maindebugind": False},
+                )
+                assert "bid_state" in rv
 
         wait_for_bid_state(
             self.delay_event, port_node_from, bid_id, BidStates.BID_RECEIVED
@@ -1237,7 +1239,7 @@ class StubLog:
 
 
 class SingleServerStub:
-    def get_server_tips(self):
+    def get_server_tips(self, *, include_unannounced=False):
         return {}
 
     def primary_key(self):
@@ -1579,6 +1581,209 @@ class TestElectrumFindConfirmedTxn(unittest.TestCase):
         self.assertIsNone(ci._findConfirmedTxnByHashElectrum(GENESIS_COINBASE_TXID))
 
 
+class TestBitcoinBlake2bServers(unittest.TestCase):
+    @patch("time.time")
+    def test_height_when_header_notifications_stop(self, clock):
+        from basicswap.interface.electrum_blockchain import deserialize_header
+        from basicswap.util import TemporaryError
+        from basicswap.wallet_backend import ElectrumBackend
+
+        clock.return_value = 10000
+        backend = ElectrumBackend(Coins.XBT, StubLog())
+        server = backend.getServer()
+        server.primary_key = Mock(return_value="primary")
+        server._subscribed_height = 900
+        backend._call = Mock(
+            side_effect=[
+                {"height": 906, "hex": GENESIS_HEADER_HEX},
+                TimeoutError(),
+                {},
+                {"height": 906, "hex": "invalid"},
+                {"height": 904, "hex": GENESIS_HEADER_HEX},
+            ]
+        )
+        self.assertEqual(backend.getBlockHeight(), 906)
+        clock.return_value = 10004
+        self.assertEqual(backend.getBlockHeight(), 906)
+        backend._call.assert_called_once_with("blockchain.headers.subscribe", [])
+        self.assertFalse(backend.getSyncStatus()["synced"])
+        backend.setVerifiedHeaderTip(
+            "primary", deserialize_header(bytes.fromhex(GENESIS_HEADER_HEX), 906)
+        )
+        self.assertTrue(backend.getSyncStatus()["synced"])
+
+        clock.return_value = server._last_activity = 10006
+        for _ in range(3):
+            with self.assertRaisesRegex(
+                TemporaryError, "Could not verify XBT Electrum tip"
+            ):
+                backend.getBlockHeight()
+            self.assertEqual(
+                backend.getSyncStatus(),
+                {"height": 906, "synced": False, "last_update": 10000},
+            )
+        self.assertEqual(backend.getBlockHeight(), 904)
+        self.assertFalse(backend.getSyncStatus()["synced"])
+        backend.setVerifiedHeaderTip(
+            "primary", deserialize_header(bytes.fromhex(GENESIS_HEADER_HEX), 904)
+        )
+        self.assertEqual(
+            backend.getSyncStatus(),
+            {"height": 904, "synced": True, "last_update": 10006},
+        )
+        clock.return_value = server._last_activity = 10307
+        self.assertFalse(backend.getSyncStatus()["synced"])
+        self.assertEqual(backend._call.call_count, 5)
+
+    def test_btc_ltc_keep_subscription_height(self):
+        from basicswap.wallet_backend import ElectrumBackend
+
+        for coin in (Coins.BTC, Coins.LTC):
+            with self.subTest(coin=coin):
+                backend = ElectrumBackend(coin, StubLog())
+                server = backend.getServer()
+                server._subscribed_height = 900
+                backend._call = Mock()
+                with patch("time.time", return_value=10000):
+                    self.assertEqual(backend.getBlockHeight(), 900)
+                with patch("time.time", return_value=10400):
+                    server._last_activity = 10400
+                    self.assertEqual(
+                        backend.getSyncStatus(),
+                        {"height": 900, "synced": True, "last_update": 10000},
+                    )
+                backend._call.assert_not_called()
+
+    def test_polled_tip_cache_follows_the_primary(self):
+        from basicswap.wallet_backend import ElectrumBackend
+
+        backend = ElectrumBackend(Coins.XBT, StubLog())
+        peer = backend.getServer().primary_key = Mock(return_value="first")
+        backend._call = Mock(
+            side_effect=[
+                {"height": 7, "hex": GENESIS_HEADER_HEX},
+                {"height": 8},
+                GENESIS_HEADER_HEX,
+            ]
+        )
+        self.assertEqual(backend.getHeaderTip()[:2], ("first", 7))
+        peer.return_value = "second"
+        self.assertEqual(
+            backend.getHeaderTip(), ("second", 8, bytes.fromhex(GENESIS_HEADER_HEX))
+        )
+        backend._call.assert_called_with("blockchain.block.header", [8])
+        self.assertFalse(backend.getSyncStatus()["synced"])
+
+    def test_wallet_network_selection(self):
+        from basicswap.wallet_backend import ElectrumBackend
+
+        for chain in ("testnet", "testnet4", "regtest"):
+            with self.subTest(chain=chain), self.assertRaises(ValueError):
+                ElectrumBackend(Coins.XBT, StubLog(), chain=chain)
+        backend = ElectrumBackend(
+            Coins.XBT, StubLog(), "127.0.0.1:51001:t", chain="regtest"
+        )
+        self.assertEqual(
+            backend.getServer().get_sorted_servers(),
+            [{"host": "127.0.0.1", "port": 51001, "ssl": False}],
+        )
+
+    def test_server_settings_forms(self):
+        from basicswap.interface.electrumx import format_server_list
+        from basicswap.wallet_backend import ElectrumBackend
+
+        first = {"host": "one.example", "port": 50002, "ssl": True}
+        second = {"host": "::1", "port": 50001, "ssl": False}
+        for coin in (Coins.BTC, Coins.LTC, Coins.XBT):
+            default = ElectrumBackend(coin, StubLog()).getServer().get_sorted_servers()
+            for entries, expected in (
+                ("one.example:50002:s", [first]),
+                ("  one.example:50002:s \r\n\n [::1]:50001:t ", [first, second]),
+                (first, [first]),
+                (["one.example:50002:s", second], [first, second]),
+                (" \r\n ", default),
+                ([], default),
+                ({}, default),
+            ):
+                with self.subTest(coin=coin, entries=entries):
+                    for settings in (entries, format_server_list(entries).splitlines()):
+                        server = ElectrumBackend(coin, StubLog(), settings).getServer()
+                        self.assertEqual(server.get_sorted_servers(), expected)
+
+    def test_settings_textareas(self):
+        from basicswap.ui.page_settings import page_settings
+        from basicswap.wallet_backend import ElectrumBackend
+
+        handler = Mock()
+        handler.checkForm.return_value = None
+        client = handler.server.swap_client
+        client.chain = "regtest"
+        client.evm_contract_coins = set()
+        client.tor_control_password = None
+        client.getNetworksInfo.return_value = []
+        client.getCoinIdFromName.return_value = Coins.XBT
+        settings = {
+            "connection_type": "electrum",
+            "electrum_clearnet_servers": {"host": "::1", "port": 50001, "ssl": False},
+            "electrum_onion_servers": "one.onion:50001\r\n two.onion:50002:s",
+        }
+        client.settings = {"chainclients": {"bitcoinblake2b": settings}}
+        page_settings(handler, [], None)
+        fields = handler.render_template.call_args.args[1]["chains"][0]
+        self.assertEqual(fields["clearnet_servers_text"], "[::1]:50001:false")
+        self.assertEqual(
+            fields["onion_servers_text"], "one.onion:50001\ntwo.onion:50002:s"
+        )
+        backend = ElectrumBackend(
+            Coins.XBT,
+            StubLog(),
+            onion_servers=fields["onion_servers_text"].splitlines(),
+            chain="regtest",
+            proxy_host="127.0.0.1",
+            proxy_port=9050,
+        )
+        self.assertEqual(
+            backend.getServer().get_sorted_servers(),
+            [
+                {"host": "one.onion", "port": 50001, "ssl": False},
+                {"host": "two.onion", "port": 50002, "ssl": True},
+            ],
+        )
+        settings["electrum_clearnet_servers"] = "  "
+        page_settings(handler, [], None)
+        self.assertEqual(
+            handler.render_template.call_args.args[1]["chains"][0][
+                "clearnet_servers_text"
+            ],
+            "",
+        )
+
+    def test_bitcoin_server_with_shared_genesis_is_rejected(self):
+        from basicswap.interface.electrum_blockchain import InvalidHeader
+        from basicswap.interface.xbt.chainparams import FORK_HEIGHT
+        from basicswap.util import TemporaryError
+        from basicswap.wallet_backend import ElectrumBackend
+
+        server = ElectrumBackend(
+            Coins.XBT, StubLog(), ["localhost:50002:s"]
+        ).getServer()
+        # A BTC server supplies the same genesis and an 80-byte block at the split.
+        responses = [["server", "1.4"], GENESIS_HEADER_HEX, "00" * 80]
+        with (
+            patch.object(ElectrumConnection, "connect"),
+            patch.object(ElectrumConnection, "call", side_effect=responses * 2) as call,
+            patch.object(ElectrumConnection, "disconnect") as disconnect,
+        ):
+            with self.assertRaises(TemporaryError):
+                server.connect()
+            with self.assertRaises(InvalidHeader):
+                server._open_extra(server.get_sorted_servers()[0])
+        call.assert_called_with("blockchain.block.header", [FORK_HEIGHT])
+        self.assertEqual(disconnect.call_count, 2)
+        self.assertEqual(server.get_server_tips(), {})
+        self.assertFalse(server.getConnectionStatus()["connected"])
+
+
 class TxStubServer:
     def __init__(self, txs):
         self._txs = txs
@@ -1640,6 +1845,339 @@ class TestElectrumBackendTxid(unittest.TestCase):
         self.assertEqual(
             self.backend.getTransaction(self.tx2.hash)["hex"], self.tx2_hex
         )
+
+    def make_xbt_interface(self, network="regtest", swap_client=None):
+        from basicswap.interface.xbt.xbt import XBTInterface
+        from tests.basicswap.util.common import REQUIRED_SETTINGS
+
+        return XBTInterface(
+            dict(
+                REQUIRED_SETTINGS, rpcport=0, rpcauth="none", connection_type="electrum"
+            ),
+            network,
+            swap_client,
+        )
+
+    def test_sweep_requires_xbt_destination_rpc(self):
+        from unittest.mock import call
+
+        from basicswap.basicswap import BasicSwap
+        from basicswap.db import create_db_, Offer
+        from basicswap.interface.xbt.chainparams import FORK_HEIGHT, XBT_FORK_HASH
+
+        client = Mock(settings={})
+        client.getChainClientSettings.return_value = {}
+        ci = self.make_xbt_interface("mainnet", client)
+        backend = Mock()
+        ci.setBackend(backend)
+        sc = BasicSwap.__new__(BasicSwap)
+        sc.fp = None
+        sc.log = Mock()
+        sc.mxDB = threading.RLock()
+        sc.sqlite_file = os.path.join(
+            self.enterContext(tempfile.TemporaryDirectory()), "wallet.sqlite"
+        )
+        sc._pending_bid_notifications = set()
+        sc.swaps_in_progress = {}
+        cursor = sc.openDB()
+        try:
+            create_db_(sc._db_con, sc.log)
+        finally:
+            sc.closeDB(cursor)
+        sc._pending_sweeps = {}
+        sc.coin_clients = {Coins.XBT: {"interface": ci, "rpcport": 29332}}
+        sc._wallet_manager = Mock()
+        key = bytes.fromhex("01" * 32)
+        address = ci.pubkey_to_segwit_address(ci.getPubkey(key))
+        dest = ci.pubkey_to_segwit_address(ci.getPubkey(bytes.fromhex("02" * 32)))
+        sc._wallet_manager.getAllAddresses.return_value = [address]
+        sc._wallet_manager.getPrivateKey.return_value = key
+        sc._clearCachedAddresses = Mock()
+        sc.notify = Mock()
+        backend.getDetailedBalance.return_value = {address: {"confirmed": 5000}}
+        backend.getUnspentOutputs.return_value = [
+            {"txid": self.tx1.hash, "vout": 0, "address": address, "value": 5000}
+        ]
+
+        def broadcast(tx_hex):
+            self.assertTrue(sc._db_lock_held())
+            return self.tx2.hash
+
+        backend.broadcastTransaction.side_effect = broadcast
+
+        tip = {
+            "height": FORK_HEIGHT,
+            "blake2b": {"height": FORK_HEIGHT, "active": True},
+        }
+        with patch("basicswap.rpc.make_rpc_func") as make_rpc:
+            rpc = make_rpc.return_value
+            for replies, error in (
+                ([{"height": FORK_HEIGHT, "deployments": {}}], "deployment"),
+                ([tip, "00" * 32], "checkpoint"),
+            ):
+                with self.subTest(error=error):
+                    rpc.side_effect = replies
+                    result = sc.sweepLiteWalletFunds(Coins.XBT)
+                    self.assertFalse(result["success"])
+                    self.assertIn(error, result["error"])
+                    self.assertNotIn(call("getnewaddress", []), rpc.call_args_list)
+                    sc._wallet_manager.getPrivateKey.assert_not_called()
+                    backend.broadcastTransaction.assert_not_called()
+                    rpc.reset_mock()
+
+            # A swap may activate while a verified sweep is being signed.
+            def sign_during_activation(*args):
+                self.assertFalse(sc._db_lock_held())
+                offer = Offer(coin_from=Coins.XBT, coin_to=Coins.BTC)
+                sc.swaps_in_progress[bytes(28)] = (None, offer)
+                return key
+
+            rpc.side_effect = [tip, XBT_FORK_HASH, dest]
+            sc._wallet_manager.getPrivateKey.side_effect = sign_during_activation
+            self.assertEqual(
+                sc.sweepLiteWalletFunds(Coins.XBT)["reason"], "active_swap"
+            )
+            backend.broadcastTransaction.assert_not_called()
+            self.assertEqual(sc._pending_sweeps, {})
+            sc.swaps_in_progress.clear()
+            sc._wallet_manager.getPrivateKey.side_effect = None
+            rpc.reset_mock()
+            rpc.side_effect = [tip, XBT_FORK_HASH, dest]
+            result = sc.sweepLiteWalletFunds(Coins.XBT)
+            self.assertTrue(result["success"], result)
+            self.assertEqual(result["address"], dest)
+            self.assertEqual(
+                rpc.call_args_list,
+                [
+                    call("getdeploymentinfo"),
+                    call("getblockhash", [FORK_HEIGHT]),
+                    call("getnewaddress", []),
+                ],
+            )
+        backend.broadcastTransaction.assert_called_once()
+        tx = ci.loadTx(bytes.fromhex(backend.broadcastTransaction.call_args.args[0]))
+        self.assertEqual(tx.vout[0].scriptPubKey, ci.getDestForAddress(dest))
+        self.assertEqual(tx.wit.vtxinwit[0].scriptWitness.stack[0][-1], 0x21)
+
+    def test_xbt_raw_only_server_confirmation(self):
+        ci = self.make_xbt_interface()
+        backend = self.backend
+        ci.setBackend(backend)
+        txid = self.tx2.hash
+        backend._call = Mock(
+            side_effect=[ValueError("No verbose transactions"), self.tx2_hex] * 4
+        )
+        backend.getScriptHistory = Mock(return_value=[{"txid": txid, "height": 4}])
+        ci._verifyTxMerkleElectrum = Mock(return_value=False)
+        self.assertIsNone(backend.getTransaction(self.tx1.hash))
+        details = backend.getTransaction(txid)
+        self.assertEqual(details["txid"], txid)
+        self.assertEqual(details["confirmations"], 0)
+        self.assertNotIn("blockhash", details)
+
+        # A proof can be for a block that has since been replaced.
+        raw = make_header(123456)
+        chain = Mock()
+        chain.height.return_value = 6
+        chain.read_header.return_value = deserialize_header(raw, 4)
+        ci._headerChainElectrum = Mock()
+        ci._headerChainElectrum.return_value.bc_mgr.get_best_chain.return_value = chain
+        ci._verifyTxMerkleElectrum.return_value = True
+        ci._merkle_block_hashes = {txid: "ff" * 32}
+        self.assertEqual(backend.getTransaction(txid)["confirmations"], 0)
+        ci._merkle_block_hashes[txid] = hash_raw_header(raw)
+        self.assertEqual(backend.getTransaction(txid)["confirmations"], 3)
+
+    def test_xbt_refund_broadcast_with_stale_primary(self):
+        ci = self.make_xbt_interface()
+        ci.setBackend(self.backend)
+        sync = Mock(tip=6)
+        sync.blockchain = sync.bc_mgr.get_best_chain.return_value
+        sync.blockchain.net.activation = 1
+        sync.blockchain.height.return_value = 6
+        ci._headerChainElectrum = Mock(return_value=sync)
+        self.backend.getHeaderTip = Mock(return_value=("primary", 3, None))
+        server = self.backend._server = Mock()
+        server.primary_key.return_value = "primary"
+        server.get_server_tips.return_value = {"older": 4, "secondary": 6, "primary": 3}
+        signed = self.tx2.serialize()
+        txid = self.tx2.hash
+
+        with self.assertRaisesRegex(ValueError, "not synchronized"):
+            ci.publishTx(signed)
+        server.call.assert_not_called()
+        server.call_on.assert_not_called()
+        server.call_on.side_effect = [
+            ValueError("non-BIP68-final"),
+            txid,
+            txid,
+            ValueError("transaction already in block chain"),
+        ]
+        for _ in range(3):
+            self.assertEqual(ci.publishRefundTx(signed), txid)
+        routes = [call.args[0] for call in server.call_on.call_args_list]
+        self.assertEqual(routes, ["primary", "secondary", "primary", "primary"])
+        for call in server.call_on.call_args_list:
+            self.assertEqual(
+                call.args[1:], ("blockchain.transaction.broadcast", [signed.hex()])
+            )
+            self.assertLessEqual(call.kwargs["timeout"], 10)
+
+        server.call_on.side_effect = None
+        server.call_on.return_value = self.tx1.hash
+        with self.assertRaisesRegex(ValueError, "Unexpected broadcast transaction ID"):
+            ci.publishRefundTx(signed)
+        server.call_on.reset_mock()
+        server.call_on.side_effect = TimeoutError("primary timed out")
+        with patch("basicswap.wallet_backend.time.monotonic", side_effect=[0, 0, 31]):
+            with self.assertRaisesRegex(TimeoutError, "primary timed out"):
+                ci.publishRefundTx(signed)
+        server.call_on.assert_called_once()
+
+    def test_xbt_second_stage_refund_relay(self):
+        from basicswap.basicswap_util import TxStates, TxTypes
+        from tests.basicswap.test_ads_recovery_refund_depth import (
+            StubTx,
+            make_check_state_client,
+            make_offer,
+            make_refund_bid,
+        )
+
+        ci = self.make_xbt_interface()
+        ci.setBackend(self.backend)
+        ci.blocks_confirmed = 3
+        ci.altruistic = Mock(return_value=False)
+        ci.getChainHeight = Mock(return_value=18)
+        ci.getLockTxHeight = Mock()
+        server = self.backend._server = Mock()
+        server.primary_key.return_value = "primary"
+        server.get_server_tips.return_value = {"primary": 12, "secondary": 20}
+        peer_header = make_header(123456)
+        poll_tip = self.backend.getHeaderTip = Mock()
+        ci._headerChainElectrum = Mock()
+        chain = ci._headerChainElectrum.return_value.bc_mgr.get_best_chain.return_value
+        chain.read_header.return_value = deserialize_header(peer_header, 12)
+        offer = make_offer()
+        offer.coin_from = Coins.XBT
+        offer.lock_type = TxLockTypes.SEQUENCE_LOCK_BLOCKS
+        swap = SimpleNamespace(
+            a_lock_refund_tx_script=b"script",
+            a_swap_refund_value=1000,
+            a_lock_refund_spend_tx=self.tx1.serialize(),
+            a_lock_refund_swipe_tx=self.tx2.serialize(),
+        )
+
+        for swipe, tx_type, tx in (
+            (False, TxTypes.XMR_SWAP_A_LOCK_REFUND_SPEND, self.tx1),
+            (True, TxTypes.XMR_SWAP_A_LOCK_REFUND_SWIPE, self.tx2),
+        ):
+            with self.subTest(tx_type=tx_type):
+                parent = StubTx(state=TxStates.TX_CONFIRMED, block_height=10)
+                parent.block_time = 1
+                bid = make_refund_bid(BidStates.BID_STALLED_FOR_TEST, parent)
+                bid.was_sent, bid.was_received = swipe, not swipe
+                sc = make_check_state_client(ci, bid, swap)
+                ci.getChainHeight.return_value = 18
+                for chain_info in (None, {"height": 10, "depth": 1}):
+                    ci.getLockTxHeight.return_value = chain_info
+                    sc.checkXmrBidState(bid.bid_id, bid, offer)
+                    self.assertNotIn(tx_type, bid.txns)
+                    server.call_on.assert_not_called()
+
+                ci.getLockTxHeight.return_value = {"height": 10, "depth": 11}
+                ci.getChainHeight.return_value = 20
+                if not swipe:
+                    parent_hash = "ab" * 32
+                    ci._merkle_block_hashes[parent.txid.hex()] = parent_hash
+                    # A fresh primary poll can see a competing header before sync.
+                    poll_tip.return_value = ("primary", 12, make_header(123457))
+                    sc.checkXmrBidState(bid.bid_id, bid, offer)
+                    poll_tip.assert_called_with(fresh=True)
+                    server.call_on.assert_not_called()
+                    poll_tip.return_value = ("primary", 12, peer_header)
+                    chain.check_hash.return_value = False
+                    sc.checkXmrBidState(bid.bid_id, bid, offer)
+                    chain.check_hash.assert_called_with(10, parent_hash)
+                    server.call_on.assert_not_called()
+                    chain.check_hash.return_value = True
+                    poll_tip.return_value = ("primary", 11, peer_header)
+                    sc.checkXmrBidState(bid.bid_id, bid, offer)
+                    server.call_on.assert_not_called()
+                    poll_tip.return_value = ("primary", 12, peer_header)
+
+                def relay(peer, method, params, timeout):
+                    if peer == "primary":
+                        raise TimeoutError()
+                    if swipe:
+                        # A lost connection after relay must not lose the recorded swipe.
+                        ci.getChainHeight.side_effect = TimeoutError()
+                    return tx.hash
+
+                server.call_on.side_effect = relay
+                sc.checkXmrBidState(bid.bid_id, bid, offer)
+                self.assertEqual(bid.txns[tx_type].txid.hex(), tx.hash)
+                if swipe:
+                    self.assertEqual(bid.txns[tx_type].chain_height, 20)
+                else:
+                    # A refund spend dropped before confirmation is relayed again.
+                    ci.findConfirmedTxnByHash = Mock(return_value=None)
+                    sc._redeem_published_at = {}
+                    sc._redeem_rebroadcast_seconds = 30
+                    sc.mock_time_offset = 0
+                    bid.state = BidStates.XMR_SWAP_FAILED_REFUNDED
+                    sc.checkXmrBidState(bid.bid_id, bid, offer)
+                expected_peers = ["primary", "secondary"] * (1 if swipe else 2)
+                self.assertEqual(
+                    [call.args[0] for call in server.call_on.call_args_list],
+                    expected_peers,
+                )
+                for call in server.call_on.call_args_list:
+                    self.assertEqual(
+                        call.args[1:],
+                        ("blockchain.transaction.broadcast", [tx.serialize().hex()]),
+                    )
+                server.call_on.reset_mock()
+
+    def test_xbt_wallet_signing_uses_every_prevout(self):
+        from basicswap.contrib.test_framework.messages import COutPoint, CTxIn
+
+        ci = self.make_xbt_interface()
+        key = bytes.fromhex("01" * 32)
+        address = ci.pubkey_to_segwit_address(ci.getPubkey(key))
+        wallet = Mock()
+        wallet.getPrivateKey.return_value = key
+        ci.getWalletManager = Mock(return_value=wallet)
+        ci.checkSwapChain = Mock()
+        backend = Mock()
+        ci.setBackend(backend)
+
+        tx = self.tx1
+        tx.vin.append(CTxIn(COutPoint(2, 0)))
+        txids = [f"{n:064x}" for n in (1, 2, 3)]
+        inputs = [
+            {"txid": txid, "vout": 0, "address": address, "value": sats}
+            for txid, sats in zip(txids, (5000, 29, 31))
+        ]
+        # Same first outpoint and input count; a different second output pays 29 sats.
+        tx.vin[1].prevout.hash = 3
+        ci._pending_utxos_map[ci._getTxInputsKey(tx)] = [inputs[0], inputs[2]]
+        tx.vin[1].prevout.hash = 2
+        outputs = {
+            txids[0]: {
+                "vout": [{"value": 0.00005, "scriptPubKey": {"address": address}}]
+            },
+            txids[1]: {"vout": []},
+        }
+        backend.getTransactionBatch.return_value = outputs
+        with self.assertRaisesRegex(ValueError, "Missing wallet input"):
+            ci.signTxWithWallet(tx.serialize())
+        outputs[txids[1]]["vout"].append(
+            {"value": 0.00000029, "scriptPubKey": {"address": address}}
+        )
+        signed = ci.signTxWithWallet(tx.serialize())
+        self.assertEqual(len(ci.loadTx(signed).wit.vtxinwit), 2)
+        ci._pending_utxos_map[ci._getTxInputsKey(tx)] = inputs[:2]
+        self.assertEqual(signed, ci.signTxWithWallet(tx.serialize()))
 
     def test_batches_drop_mismatched_txs(self):
         txids = [self.tx1.hash, self.tx2.hash]

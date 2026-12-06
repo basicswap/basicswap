@@ -96,13 +96,27 @@ const ConfigManager = (function() {
         },
         coinMatches: function(offerCoin, filterCoin) {
             if (!offerCoin || !filterCoin) return false;
-            if (window.CoinManager) {
-                return window.CoinManager.coinMatches(offerCoin, filterCoin);
+            const offer = String(offerCoin).trim().toLowerCase();
+            const filter = String(filterCoin).trim().toLowerCase();
+            if (offer === filter) return true;
+
+            const offerSymbol = window.CoinManager?.getSymbol(offer);
+            const filterSymbol = window.CoinManager?.getSymbol(filter);
+            if (offerSymbol && filterSymbol) return offerSymbol === filterSymbol;
+
+            // Preserve old display names missing from the coin registry.
+            const offerWord = offer.split(' ')[0];
+            const filterWord = filter.split(' ')[0];
+            if (offerWord === 'bitcoin' && filterWord === 'bitcoin') {
+                return !!window.CoinManager && offer.includes('cash') === filter.includes('cash');
             }
-            if (window.CoinUtils) {
-                return window.CoinUtils.isSameCoin(offerCoin, filterCoin);
+            if (window.CoinUtils?.isSameCoin(offer, filter)) return true;
+
+            const particlVariants = ['particl', 'particl anon', 'particl blind'];
+            if (particlVariants.includes(filter)) {
+                return filter === 'particl' && particlVariants.includes(offer);
             }
-            return offerCoin.toLowerCase() === filterCoin.toLowerCase();
+            return offerWord === filterWord && offerWord.length > 4;
         },
         update: function(path, value) {
             const parts = path.split('.');

@@ -22,6 +22,7 @@ import secrets
 import time
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from coincurve import PublicKey
 
@@ -472,6 +473,17 @@ class EvmXmrDriverTest(unittest.TestCase):
         self.assertEqual(xmr.step(), BidStates.XMR_SWAP_FAILED_REFUNDED)
         self.assertEqual(list(ledger.spends.values()), ["xmr_xmr_wallet"])
         self.assertEqual(xmr._store[EvmXmrSwap].evm_kbs, evm._store[EvmXmrSwap].evm_kbs)
+
+    def test_escrow_waits_for_follower_chain(self):
+        evm, _, _ = self._pair()
+        bid_id = evm._store[Bid].bid_id
+        with patch.object(
+            evm._xmr, "ensureFundingReady", side_effect=TemporaryError("syncing")
+        ):
+            with self.assertRaisesRegex(TemporaryError, "syncing"):
+                ethdrv.sendEvmLock(evm, bid_id, None)
+        self.assertIsNone(evm._eth.signedHandle(bid_id, "lock"))
+        self.assertEqual(evm.step(), BidStates.XMR_SWAP_SCRIPT_COIN_LOCKED)
 
     def test_10_no_xmr_lock_after_the_lock_wait(self):
         evm, xmr, ledger = self._pair()

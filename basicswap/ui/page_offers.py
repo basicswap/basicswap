@@ -40,7 +40,9 @@ from basicswap.basicswap_util import (
 )
 from basicswap.chainparams import (
     Coins,
+    getCoinIdFromTicker,
 )
+from basicswap.oracles import getExchangeName
 from basicswap.protocols import evm_xmr_swap_1
 from basicswap.offer_tracking import (
     OfferTrackingModes,
@@ -1347,5 +1349,10 @@ def page_offers(self, url_split, post_string, sent=False):
             "tla_from": tla_from,
             "tla_to": tla_to,
             "enabled_chart_coins": enabled_chart_coins,
+            "historical_chart_coins": [
+                ticker
+                for ticker in enabled_chart_coins
+                if getExchangeName(getCoinIdFromTicker(ticker), "coingecko.com")
+            ],
         },
     )

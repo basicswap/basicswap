@@ -360,47 +360,7 @@ function coinMatches(offerCoin, filterCoins) {
 
     if (filterCoins.includes('any') || filterCoins.length === 0) return true;
 
-    const normalizedOfferCoin = offerCoin.toLowerCase().trim();
-
-    return filterCoins.some(filterCoin => {
-        if (!filterCoin) return false;
-
-        const normalizedFilterCoin = filterCoin.toLowerCase().trim();
-
-        if (normalizedOfferCoin === normalizedFilterCoin) {
-            return true;
-        }
-
-        if (window.CoinUtils && window.CoinUtils.isSameCoin(normalizedOfferCoin, normalizedFilterCoin)) {
-            return true;
-        }
-
-        const particlVariants = ['particl', 'particl anon', 'particl blind'];
-        if (normalizedFilterCoin === 'particl' && particlVariants.includes(normalizedOfferCoin)) {
-            return true;
-        }
-
-        if (particlVariants.includes(normalizedFilterCoin)) {
-            return normalizedOfferCoin === normalizedFilterCoin;
-        }
-
-        if (normalizedFilterCoin.includes(' ') || normalizedOfferCoin.includes(' ')) {
-            const filterFirstWord = normalizedFilterCoin.split(' ')[0];
-            const offerFirstWord = normalizedOfferCoin.split(' ')[0];
-
-            if (filterFirstWord === 'bitcoin' && offerFirstWord === 'bitcoin') {
-                const filterHasCash = normalizedFilterCoin.includes('cash');
-                const offerHasCash = normalizedOfferCoin.includes('cash');
-                return filterHasCash === offerHasCash;
-            }
-
-            if (filterFirstWord === offerFirstWord && filterFirstWord.length > 4) {
-                return true;
-            }
-        }
-
-        return false;
-    });
+    return filterCoins.some(filterCoin => window.config.coinMatches(offerCoin, filterCoin));
 }
 
 function toggleDropdown(filterType) {
