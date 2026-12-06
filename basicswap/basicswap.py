@@ -89,6 +89,7 @@ from .oracles import (
     filterValidRates,
     getExchangeName,
     oracle_fetchers,
+    priceCoin,
     rate_source_names,
     rate_sources_ordered,
 )
@@ -19504,18 +19505,8 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
 
         if any(enabled for _, _, enabled in self.getRateSources()):
             try:
-                price_coin_from = int(coin_from)
-                price_coin_to = int(coin_to)
-
-                if price_coin_from in (Coins.PART_BLIND, Coins.PART_ANON):
-                    price_coin_from = Coins.PART
-                elif price_coin_from == Coins.LTC_MWEB:
-                    price_coin_from = Coins.LTC
-
-                if price_coin_to in (Coins.PART_BLIND, Coins.PART_ANON):
-                    price_coin_to = Coins.PART
-                elif price_coin_to == Coins.LTC_MWEB:
-                    price_coin_to = Coins.LTC
+                price_coin_from = priceCoin(coin_from)
+                price_coin_to = priceCoin(coin_to)
 
                 if price_coin_from == price_coin_to:
                     rate = 1.0

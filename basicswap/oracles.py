@@ -56,15 +56,18 @@ def filterValidRates(rates: dict) -> dict:
     return valid
 
 
-def getExchangeName(coin_id: int, exchange_name: str):
-    # Handle coin variants that use base coin chainparams
-    use_coinid = coin_id
-    if coin_id == Coins.PART_ANON or coin_id == Coins.PART_BLIND:
-        use_coinid = Coins.PART
-    elif coin_id == Coins.LTC_MWEB:
-        use_coinid = Coins.LTC
+def priceCoin(coin_id) -> int:
+    # Coin variants are priced as their base coin
+    coin_id = int(coin_id)
+    if coin_id in (Coins.PART_ANON, Coins.PART_BLIND):
+        return int(Coins.PART)
+    if coin_id == Coins.LTC_MWEB:
+        return int(Coins.LTC)
+    return coin_id
 
-    return chainparams[use_coinid]["rate_ids"].get(exchange_name)
+
+def getExchangeName(coin_id: int, exchange_name: str):
+    return chainparams[priceCoin(coin_id)]["rate_ids"].get(exchange_name)
 
 
 def fetchCoinGeckoRates(
