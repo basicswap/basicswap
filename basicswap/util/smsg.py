@@ -20,10 +20,7 @@ from Crypto.Cipher import AES
 from basicswap.util import ensure
 from basicswap.util.crypto import hash160, sha256, ripemd160
 from basicswap.util.ecc import getSecretInt
-from basicswap.contrib.test_framework.messages import (
-    uint256_from_compact,
-    uint256_from_str,
-)
+from basicswap.contrib.test_framework.messages import uint256_from_str
 
 AES_BLOCK_SIZE = 16
 
@@ -83,6 +80,15 @@ def boundHash(smsg_timestamp: int, pubkey_to: bytes, payload: bytes) -> bytes:
             + payload
         )
     )
+
+
+def smsgTargetFromCompact(compact: int) -> int:
+    # As Particl's arith_uint256::SetCompact: 23 bit mantissa, the sign bit dropped, 256 bits kept
+    size: int = compact >> 24
+    word: int = compact & 0x007FFFFF
+    if size <= 3:
+        return word >> (8 * (3 - size))
+    return (word << (8 * (size - 3))) & ((1 << 256) - 1)
 
 
 def smsgGetPOWHash(smsg_message: bytes) -> bytes:
@@ -207,8 +213,8 @@ def smsgEncrypt(
         + ciphertext
     )
 
-    target: int = uint256_from_compact(difficulty_target)
-    for i in range(1000000):
+    target: int = smsgTargetFromCompact(difficulty_target)
+    for i in range(10000000):
         pow_hash = smsgGetPOWHash(smsg_message)
         if uint256_from_str(pow_hash) > target:
             smsg_nonce = (int.from_bytes(smsg_nonce, byteorder="little") + 1).to_bytes(
