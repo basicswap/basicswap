@@ -3363,8 +3363,36 @@ class Test(unittest.TestCase):
             assert offer_portal("portal_2", 0x1E0FFFFF) == 1
             assert offer_portal("portal_3", 0x1E3FFFFF) == 2
             assert offer_portal("portal_4", 0) == 2
+            assert offer_portal("portal_5", 0x1E800000) == 2
         finally:
             sc.closeDB(cursor)
+
+    def test_smsg_target_from_compact(self):
+        from coincurve import PrivateKey
+        from basicswap.util.smsg import (
+            smsgEncrypt,
+            smsgGetPOWHash,
+            smsgTargetFromCompact,
+        )
+
+        assert smsgTargetFromCompact(0x1EFFFFFF) == 0x7FFFFF << 216
+        assert smsgTargetFromCompact(0x1EFF0000) == 0x7F0000 << 216
+        assert smsgTargetFromCompact(0x1E800000) == 0
+        assert smsgTargetFromCompact(0x1F0FFFFF) == 0x0FFFFF << 224
+        assert smsgTargetFromCompact(0x2100FFFF) == 0xFFFF << 240
+        assert smsgTargetFromCompact(0x22FFFFFF) == 0xFF << 248
+        assert smsgTargetFromCompact(0x02012345) == 0x0123
+
+        # A 24 bit mantissa decode stops at a hash above Particl's target for these inputs
+        smsg = smsgEncrypt(
+            bytes.fromhex("01" * 32),
+            PrivateKey(bytes.fromhex("02" * 32)).public_key.format(),
+            b"smsg pow 0",
+            smsg_timestamp=1800000000,
+            deterministic=True,
+            difficulty_target=0x1EFF0000,
+        )
+        assert uint256_from_str(smsgGetPOWHash(smsg)) <= 0x7F0000 << 216
 
     def test_db_savepoint(self):
         db_test = DBMethods()
