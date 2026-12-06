@@ -883,6 +883,8 @@ class BSXNetwork:
             options["savemsg"] = False
         if return_msg:
             options["returnmsg"] = True
+            # Particl only hashes inline when not submitting, the returned copy goes to other networks
+            options["submitmsg"] = False
 
         ro = None
         try:
@@ -890,9 +892,11 @@ class BSXNetwork:
                 "smsgsend",
                 [addr_from, send_to, payload_hex, False, msg_valid, False, options],
             )
-            self.num_smsg_messages_sent += 1
             if return_msg:
-                return bytes.fromhex(ro["msgid"]), bytes.fromhex(ro["msg"])
+                smsg_msg = bytes.fromhex(ro["msg"])
+                self.forwardSmsg(smsg_msg)
+                return bytes.fromhex(ro["msgid"]), smsg_msg
+            self.num_smsg_messages_sent += 1
             return bytes.fromhex(ro["msgid"])
         except Exception as e:
             if self.debug_logs:
