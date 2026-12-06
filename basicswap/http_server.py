@@ -6,6 +6,7 @@
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
 
 import os
+import copy
 import gzip
 import hmac
 import json
@@ -590,6 +591,13 @@ class HttpHandler(BaseHTTPRequestHandler):
         else:
             args_dict["current_status"] = "unknown"
             args_dict["amm_active_count"] = 0
+            if "summary" in args_dict:
+                # The pages exempt from login (404, error, info) render the header too
+                summary = copy.copy(args_dict["summary"])
+                for key in summary:
+                    if key.startswith("num_"):
+                        summary[key] = 0
+                args_dict["summary"] = summary
 
         if "messages" in args_dict:
             messages_with_ids = []
