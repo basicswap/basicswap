@@ -4891,8 +4891,11 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             self.log.debug(
                 f"Revoked offer {self.log.id(offer_id)} in msg {self.log.id(msg_id)}"
             )
+
+            offer.active_ind = 2
+            self.updateDB(offer, cursor, ["offer_id"])
         finally:
-            self.closeDB(cursor, commit=False)
+            self.closeDB(cursor)
 
         if self.ws_server:
             self.ws_server.send_message_to_all(
