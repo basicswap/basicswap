@@ -92,7 +92,11 @@ from .oracles import (
     rate_source_names,
     rate_sources_ordered,
 )
-from .db_util import remove_expired_data
+from .db_util import (
+    remove_expired_data,
+    remove_message_events,
+    remove_unaccepted_bids,
+)
 from .http_server import HttpThread
 from .rpc import RPCError, escape_rpcauth
 from .rpc_xmr import make_xmr_rpc2_func
@@ -238,6 +242,10 @@ MINPROTO_VERSION = min(
 MAXPROTO_VERSION = 10
 
 MSG_TIME_LEEWAY = 2 * 60
+MAX_PROOF_ADDRESS_LEN = 128
+WS_SEND_QUEUE_BYTES = 1024 * 1024
+DEFAULT_MAX_DELAYED_BIDS = 100
+DEFAULT_MAX_DELAYED_BIDS_PER_SENDER = 3
 
 
 def validOfferStateToReceiveBid(offer_state):
@@ -658,6 +666,12 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         self._expire_db_records = self.settings.get("expire_db_records", False)
         self._expire_db_records_after = self.get_int_setting(
             "expire_db_records_after", 7 * 86400, 0, 315600000
+        )  # Seconds
+        self._expire_message_events_after = self.get_int_setting(
+            "expire_message_events_after", 7 * 86400, 0, 315600000
+        )  # Seconds
+        self._expire_unaccepted_bids_after = self.get_int_setting(
+            "expire_unaccepted_bids_after", 7 * 86400, 0, 315600000
         )  # Seconds
         self._sc_lock_tx_timeout = self.get_int_setting(
             "sc_lock_tx_timeout", 1200, 1200, 48 * 3600
@@ -1523,12 +1537,15 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
 
     def start(self):
         import platform
+        import coincurve
 
         self.log.info(
             f"Starting BasicSwap {__version__}, database v{self.db_version}\n\n"
         )
         self.log.info(f"Python version: {platform.python_version()}")
         self.log.info(f"SQLite version: {sqlite3.sqlite_version}")
+        coincurve_version: str = getattr(coincurve, "__version__", "")
+        self.log.info(f"coincurve version: {coincurve_version}")
         self.log.debug(f"Timezone offset: {time.timezone} ({time.tzname[0]})")
         gil_status: bool = True
         if sys.version_info >= (3, 13):
@@ -1538,7 +1555,23 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         MIN_SQLITE_VERSION = (3, 35, 0)  # Upsert
         if sqlite3.sqlite_version_info < MIN_SQLITE_VERSION:
             raise RuntimeError(
-                "SQLite {} or higher required.".format(".".join(MIN_SQLITE_VERSION))
+                "SQLite {} or higher required.".format(
+                    ".".join(map(str, MIN_SQLITE_VERSION))
+                )
+            )
+
+        # 21.0.6 fixes a remotely triggered abort in secp256k1
+        MIN_COINCURVE_VERSION = (21, 0, 6)
+        try:
+            coincurve_version_info = tuple(
+                int(p) for p in coincurve_version.split(".")[:3]
+            )
+        except ValueError:
+            coincurve_version_info = ()
+        if coincurve_version_info < MIN_COINCURVE_VERSION:
+            raise RuntimeError(
+                f"coincurve 21.0.6 or higher required, found {coincurve_version}. "
+                "Update with: pip3 install -r requirements.txt --require-hashes"
             )
 
         self._ensureOnion()
@@ -1817,6 +1850,8 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             self.ws_server.client_port = self.settings.get(
                 "wsclientport", self.settings["wsport"]
             )
+            self.ws_server.send_queue_bytes = WS_SEND_QUEUE_BYTES
+            self.ws_server.max_clients = self.get_int_setting("ws_max_clients", 64, 0)
             self.ws_server.set_fn_new_client(self.ws_new_client)
             self.ws_server.set_fn_client_left(self.ws_client_left)
             self.ws_server.set_fn_message_received(self.ws_message_received)
@@ -7589,6 +7624,8 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             xmr_swap.pkbvl = ci_to.getPubkey(kbvl)
             xmr_swap.pkbsl = ci_to.getPubkey(kbsl)
 
+            # Bids received before 0.19.5 stored vkbvf without a length check
+            ensure(ci_to.verifyKey(xmr_swap.vkbvf), "Invalid key, vkbvf")
             xmr_swap.vkbv = ci_to.sumKeys(kbvl, xmr_swap.vkbvf)
             ensure(ci_to.verifyKey(xmr_swap.vkbv), "Invalid key, vkbv")
             xmr_swap.pkbv = ci_to.sumPubkeys(xmr_swap.pkbvl, xmr_swap.pkbvf)
@@ -11956,6 +11993,8 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         if self._is_locked is True:
             self.log.debug("Not expiring database records while system locked.")
             return
+        remove_message_events(self, self._expire_message_events_after)
+        remove_unaccepted_bids(self, self._expire_unaccepted_bids_after)
         if self._expire_unused_offers:
             remove_expired_data(
                 self, self._expire_unused_offers_after, unused_offers_only=True
@@ -12890,7 +12929,13 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 )
 
             if isinstance(e, AutomationConstraintTemporary):
-                bid.setState(BidStates.BID_AACCEPT_DELAY)
+                if self.delayedAutoAcceptFull(offer, bid, opts, use_cursor):
+                    self.log.info(
+                        f"Not delaying bid {self.log.id(bid.bid_id)}, too many delayed bids."
+                    )
+                    bid.setState(BidStates.BID_AACCEPT_FAIL)
+                else:
+                    bid.setState(BidStates.BID_AACCEPT_DELAY)
             else:
                 bid.setState(BidStates.BID_AACCEPT_FAIL)
             self.updateDB(
@@ -12908,6 +12953,26 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         finally:
             if cursor is None:
                 self.closeDB(use_cursor)
+
+    def delayedAutoAcceptFull(self, offer, bid, opts, cursor) -> bool:
+        query: str = (
+            "SELECT COUNT(*) FROM bids WHERE offer_id = :offer_id AND state = :state"
+            " AND bid_id != :bid_id"
+        )
+        query_data: dict = {
+            "offer_id": offer.offer_id,
+            "state": int(BidStates.BID_AACCEPT_DELAY),
+            "bid_id": bid.bid_id,
+        }
+        num_delayed: int = cursor.execute(query, query_data).fetchone()[0]
+        if num_delayed >= opts.get("max_delayed_bids", DEFAULT_MAX_DELAYED_BIDS):
+            return True
+        query += " AND bid_addr = :bid_addr"
+        query_data["bid_addr"] = bid.bid_addr
+        num_delayed = cursor.execute(query, query_data).fetchone()[0]
+        return num_delayed >= opts.get(
+            "max_delayed_bids_per_sender", DEFAULT_MAX_DELAYED_BIDS_PER_SENDER
+        )
 
     def addRecvBidNetworkLink(self, msg, bid_id, cursor=None):
         if "chat_type" not in msg or msg["chat_type"] != "direct":
@@ -12994,6 +13059,10 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         # TODO: Allow higher bids
         # assert (bid_data.rate != offer['data'].rate), 'Bid rate mismatch'
 
+        ensure(
+            len(bid_data.proof_address) <= MAX_PROOF_ADDRESS_LEN,
+            "Bad proof_address length",
+        )
         swap_type = offer.swap_type
         if swap_type == SwapTypes.SELLER_FIRST:
             ensure(len(bid_data.pkhash_buyer) == 20, "Bad pkhash_buyer length")
@@ -18206,7 +18275,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             query_data: dict = {"state_ind": int(BidStates.BID_ACCEPTED)}
             if offer_id:
                 query += " AND offer_id = :offer_id"
-                query_data["offer_id":offer_id]
+                query_data["offer_id"] = offer_id
 
             q = cursor.execute(query, query_data).fetchone()
             return q[0]

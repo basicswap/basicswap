@@ -36,6 +36,7 @@ from .util import (
     TemporaryError,
 )
 from .util.network import (
+    RequestDeadline,
     is_public_ip_address,
     is_public_url,
     is_url_scheme_allowed,
@@ -92,44 +93,6 @@ class PublicHTTPSConnection(http.client.HTTPSConnection):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self._create_connection = create_public_connection
-
-
-class RequestDeadline:
-    # Shuts the request's sockets down when time is up, so a server trickling
-    # the headers or body can't hold the read open past the deadline.
-    def __init__(self, seconds: float):
-        self.lock = threading.Lock()
-        self.socks = []
-        self.expired = False
-        self.timer = threading.Timer(seconds, self.expire)
-
-    def __enter__(self):
-        self.timer.start()
-        return self
-
-    def __exit__(self, exc_type, exc, tb):
-        self.timer.cancel()
-        if self.expired:
-            raise TimeoutError("URL read timed out.") from exc
-
-    def track(self, sock) -> None:
-        with self.lock:
-            self.socks.append(sock)
-            if self.expired:
-                shutdown_socket(sock)
-
-    def expire(self) -> None:
-        with self.lock:
-            self.expired = True
-            for sock in self.socks:
-                shutdown_socket(sock)
-
-
-def shutdown_socket(sock) -> None:
-    try:
-        sock.shutdown(socket.SHUT_RDWR)
-    except OSError:
-        pass
 
 
 class DeadlineHandlerMixin:

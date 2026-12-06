@@ -8,12 +8,66 @@ import contextlib
 import ipaddress
 import os
 import socket
+import threading
 import time
 import urllib.parse
 
 from urllib.error import ContentTooShortError
 from urllib.parse import _splittype
 from urllib.request import Request, urlopen
+
+RPC_DEADLINE_ERROR = "RPC call timed out at its deadline"
+
+
+class RequestDeadline:
+    # Shuts the request's sockets down when time is up, so a server trickling
+    # the headers or body can't hold the read open past the deadline.
+    def __init__(self, seconds: float | None, message: str = "URL read timed out."):
+        self.lock = threading.Lock()
+        self.socks = []
+        self.expired = False
+        self.message = message
+        self.timer = None if seconds is None else threading.Timer(seconds, self.expire)
+
+    def __enter__(self):
+        if self.timer is not None:
+            self.timer.start()
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        if self.timer is not None:
+            self.timer.cancel()
+        if self.expired:
+            raise TimeoutError(self.message) from exc
+
+    def track(self, sock) -> None:
+        if sock is None:
+            return
+        with self.lock:
+            self.socks.append(sock)
+            if self.expired:
+                shutdown_socket(sock)
+
+    def expire(self) -> None:
+        with self.lock:
+            self.expired = True
+            for sock in self.socks:
+                shutdown_socket(sock)
+
+
+def shutdown_socket(sock) -> None:
+    try:
+        sock.shutdown(socket.SHUT_RDWR)
+    except OSError:
+        pass
+
+
+def rpc_deadline(per_op_timeout) -> RequestDeadline:
+    # Twice the per-operation timeout leaves room for a slow honest transfer
+    seconds = None
+    if isinstance(per_op_timeout, (int, float)) and per_op_timeout > 0:
+        seconds = 2 * per_op_timeout
+    return RequestDeadline(seconds, RPC_DEADLINE_ERROR)
 
 
 def is_private_ip_address(addr: str):

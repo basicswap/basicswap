@@ -1071,10 +1071,13 @@ class DBMethods:
             return self._db_con.cursor()
 
         self.mxDB.acquire()
+        try:
+            self._db_con = sqlite3.connect(self.sqlite_file)
+            self._db_con.execute("PRAGMA busy_timeout = 30000")
+        except BaseException:
+            self.mxDB.release()
+            raise
         self._db_lock_depth = 1
-        self._db_con = sqlite3.connect(self.sqlite_file)
-
-        self._db_con.execute("PRAGMA busy_timeout = 30000")
         return self._db_con.cursor()
 
     def getNewDBCursor(self):

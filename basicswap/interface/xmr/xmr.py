@@ -36,7 +36,7 @@ from basicswap.util import (
     ChainNotSyncedError,
     TemporaryError,
 )
-from basicswap.util.network import is_private_ip_address
+from basicswap.util.network import RPC_DEADLINE_ERROR, is_private_ip_address
 from basicswap.rpc_xmr import make_xmr_rpc_func, make_xmr_rpc2_func
 from basicswap.chainparams import Coins
 from basicswap.interface.xmr.chainparams import XMR_COIN
@@ -389,7 +389,11 @@ class XMRInterface(CoinInterface):
                 get_height = self.rpc2("get_height", timeout=self._rpctimeout)
                 return get_height if full_output else get_height["height"]
             except Exception as e:
-                if i < self._num_chaininfo_retries - 1 and self.is_transient_error(e):
+                if (
+                    i < self._num_chaininfo_retries - 1
+                    and self.is_transient_error(e)
+                    and RPC_DEADLINE_ERROR not in str(e)
+                ):
                     time.sleep(self._chaininfo_retry_delay)
                     continue
                 raise

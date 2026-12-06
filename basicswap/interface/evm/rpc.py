@@ -12,7 +12,6 @@ transaction signing with a locally held private key.  Hardware-wallet
 signing (Ledger/Trezor) is out of scope for the initial integration.
 """
 
-import gzip
 import json
 import time
 import urllib.error
@@ -21,7 +20,6 @@ import zlib
 
 import socks
 
-from sockshandler import SocksiPyHandler
 
 from basicswap.interface.evm.codec import (
     keccak,
@@ -30,10 +28,19 @@ from basicswap.interface.evm.codec import (
     to_canonical_address,
     to_checksum_address,
 )
+from basicswap.base import (
+    DeadlineHTTPHandler,
+    DeadlineHTTPSHandler,
+    DeadlineSocksiPyHandler,
+)
 from basicswap.interface.evm.keys import sign_hash
 from basicswap.util import TemporaryError
+from basicswap.util.network import rpc_deadline
 
 TX_TYPE_EIP1559 = b"\x02"
+# Over ten times the largest response requested, a block's header with its tx hashes
+MAX_RPC_RESPONSE_BYTES = 8 * 1024 * 1024
+
 TX_FIELDS = (
     "chainId",
     "nonce",
@@ -143,11 +150,17 @@ class HttpEndpoint:
         """proxy: (host, port) of a SOCKS5 proxy that resolves the host itself."""
         self.endpoint_uri = url
         self._timeout = timeout
-        handlers = []
-        if proxy is not None:
-            handlers.append(SocksiPyHandler(socks.PROXY_TYPE_SOCKS5, *proxy))
-        self._opener = urllib.request.build_opener(*handlers)
+        self._proxy = proxy
         self._request_id = 0
+
+    def _opener(self, deadline):
+        if self._proxy is not None:
+            return urllib.request.build_opener(
+                DeadlineSocksiPyHandler(deadline, socks.PROXY_TYPE_SOCKS5, *self._proxy)
+            )
+        return urllib.request.build_opener(
+            DeadlineHTTPHandler(deadline), DeadlineHTTPSHandler(deadline)
+        )
 
     def make_request(self, method: str, params) -> dict:
         self._request_id += 1
@@ -165,10 +178,23 @@ class HttpEndpoint:
             {"Content-Type": "application/json", "User-Agent": "jsonrpc"},
         )
         try:
-            with self._opener.open(request, timeout=self._timeout) as response:
-                data: bytes = response.read()
-                if response.headers.get("Content-Encoding") == "gzip":
-                    data = gzip.decompress(data)
+            with rpc_deadline(self._timeout) as deadline:
+                with self._opener(deadline).open(
+                    request, timeout=self._timeout
+                ) as response:
+                    data: bytes = response.read(MAX_RPC_RESPONSE_BYTES + 1)
+                    if len(data) > MAX_RPC_RESPONSE_BYTES:
+                        raise urllib.error.URLError("RPC response too large")
+                    if response.headers.get("Content-Encoding") == "gzip":
+                        inflater = zlib.decompressobj(16 + zlib.MAX_WBITS)
+                        data = inflater.decompress(data, MAX_RPC_RESPONSE_BYTES + 1)
+                        if (
+                            len(data) > MAX_RPC_RESPONSE_BYTES
+                            or inflater.unconsumed_tail
+                        ):
+                            raise urllib.error.URLError("RPC response too large")
+                        if not inflater.eof:
+                            raise urllib.error.URLError("Truncated gzip RPC response")
         except (urllib.error.URLError, ConnectionError, TimeoutError):
             raise
         except (OSError, EOFError, zlib.error) as e:

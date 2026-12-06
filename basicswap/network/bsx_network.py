@@ -53,8 +53,7 @@ from basicswap.util.address import (
     b58decode,
 )
 from basicswap.util.logging import LogCategories as LC
-from basicswap.util.smsg import smsgGetID
-from basicswap.contrib.test_framework.messages import uint256_from_compact
+from basicswap.util.smsg import smsgGetID, smsgTargetFromCompact
 
 MAX_PORTAL_SMSG_DIFFICULTY: int = 0x1E3FFFFF  # Compact target
 
@@ -884,6 +883,8 @@ class BSXNetwork:
             options["savemsg"] = False
         if return_msg:
             options["returnmsg"] = True
+            # Particl only hashes inline when not submitting, the returned copy goes to other networks
+            options["submitmsg"] = False
 
         ro = None
         try:
@@ -891,9 +892,11 @@ class BSXNetwork:
                 "smsgsend",
                 [addr_from, send_to, payload_hex, False, msg_valid, False, options],
             )
-            self.num_smsg_messages_sent += 1
             if return_msg:
-                return bytes.fromhex(ro["msgid"]), bytes.fromhex(ro["msg"])
+                smsg_msg = bytes.fromhex(ro["msg"])
+                self.forwardSmsg(smsg_msg)
+                return bytes.fromhex(ro["msgid"]), smsg_msg
+            self.num_smsg_messages_sent += 1
             return bytes.fromhex(ro["msgid"])
         except Exception as e:
             if self.debug_logs:
@@ -1339,18 +1342,14 @@ class BSXNetwork:
         if portal_data.network_type_from != network_received_on:
             raise RuntimeError("Network from must match network received on.")
         smsg_difficulty: int = portal_data.smsg_difficulty
-        min_target: int = uint256_from_compact(MAX_PORTAL_SMSG_DIFFICULTY)
+        min_target: int = smsgTargetFromCompact(MAX_PORTAL_SMSG_DIFFICULTY)
         if self._have_smsg_rpc:
             # Stakers can raise the smsg difficulty past the fixed cap
             min_target = min(
                 min_target,
-                uint256_from_compact(self.callrpc("smsggetdifficulty", [-1, True])),
+                smsgTargetFromCompact(self.callrpc("smsggetdifficulty", [-1, True])),
             )
-        # uint256_from_compact can't decode exponents below 3, all far too hard
-        if (
-            smsg_difficulty >> 24 < 3
-            or uint256_from_compact(smsg_difficulty) < min_target
-        ):
+        if smsgTargetFromCompact(smsg_difficulty) < min_target:
             self.log.debug(
                 f"Ignoring portal, smsg difficulty {smsg_difficulty:x} is too high."
             )
