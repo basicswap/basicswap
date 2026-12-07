@@ -534,6 +534,7 @@ def postEvmXmrBid(
         we_are_evm: bool = weAreEvmSide(self, offer, bid)
         ci_evm = self.ci(evm_coin)
         ci_xmr = _xmrInterface(self, offer)
+        ci_evm.rpc.base_and_tip()
         if we_are_evm:
             ensureEvmFunds(self, evm_coin, amount_to)
         else:
@@ -755,6 +756,7 @@ def acceptEvmXmrBid(self, bid_id: bytes, cursor=None) -> None:
 
         we_are_evm: bool = weAreEvmSide(self, offer, bid)
         ci_xmr = _xmrInterface(self, offer)
+        self.ci(evm_swap.evm_coin).rpc.base_and_tip()
         # Adaptor-sig funds its lock tx here; the escrow and the follower's lock
         # are sent after the accept
         if we_are_evm:
