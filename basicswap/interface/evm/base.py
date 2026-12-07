@@ -542,7 +542,7 @@ class EVMInterface(CoinInterface):
             gas_price = self.rpc.gas_price()
         price: int = max(
             gas_price * self.REFUND_RESERVE_PRICE_MULTIPLE,
-            self.MAX_FEE_PER_GAS or 0,
+            self._max_fee_per_gas or 0,
         )
         return self.fromWei(self.SWAP_CONTRACT.REFUND_GAS * price, round_up=True)
 
