@@ -205,6 +205,7 @@ class BSXNetwork:
 
         if have_smsg:
             self._have_smsg_rpc = True
+            self.callrpc("smsgoptions", ["set", "newAddressAnon", False])
             if self._can_use_smsg_payload2:
                 self.callrpc("smsgoptions", ["set", "addReceivedPubkeys", False])
             if self._zmq_queue_enabled:
