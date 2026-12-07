@@ -511,7 +511,7 @@ def postEvmXmrBid(
         )
 
         bid = Bid(
-            protocol_version=PROTOCOL_VERSION_EVM_XMR,
+            protocol_version=self.bidProtocolVersion(PROTOCOL_VERSION_EVM_XMR),
             active_ind=1,
             offer_id=offer_id,
             amount=amount,
@@ -557,7 +557,7 @@ def postEvmXmrBid(
 
         split_size_init, _ = evm_swap.getMsgSplitInfo()
         msg_buf = EvmXmrBidMessage()
-        msg_buf.protocol_version = PROTOCOL_VERSION_EVM_XMR
+        msg_buf.protocol_version = bid.protocol_version
         msg_buf.offer_msg_id = offer_id
         msg_buf.time_valid = valid_for_seconds
         msg_buf.amount = amount
