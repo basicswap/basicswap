@@ -670,7 +670,7 @@ def processEvmXmrBid(self, msg) -> None:
         self.saveBidInSession(bid.bid_id, bid, cursor, evm_swap)
         self.addMessageNetworkLink(
             Concepts.BID,
-            offer_id,
+            bid_id,
             MessageNetworkLinkTypes.RECEIVED_ON,
             networkTypeToID(msg.get("type", "smsg")),
             cursor,

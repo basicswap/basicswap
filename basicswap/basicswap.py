@@ -13228,7 +13228,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             received_on_net: str = networkTypeToID(msg.get("type", "smsg"))
             self.addMessageNetworkLink(
                 Concepts.BID,
-                offer_id,
+                bid_id,
                 MessageNetworkLinkTypes.RECEIVED_ON,
                 received_on_net,
                 cursor,
@@ -13681,7 +13681,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             received_on_net: str = networkTypeToID(msg.get("type", "smsg"))
             self.addMessageNetworkLink(
                 Concepts.BID,
-                offer_id,
+                bid_id,
                 MessageNetworkLinkTypes.RECEIVED_ON,
                 received_on_net,
                 cursor,
