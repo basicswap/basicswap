@@ -1809,9 +1809,9 @@ def refundEvmLock(self, bid_id: bytes, cursor) -> None:
         return
     deadline: int = evm_swap.timeout1 if early else evm_swap.timeout3
     margin: int = self._sc_lock_release_min_margin
-    # The late window closes a margin before timeout3, so in its last margin a
-    # price above the cap must not keep the refund unsigned
-    capped: bool = not early and now < deadline - 2 * margin
+    # Each refund window closes a margin before its deadline, so in its last
+    # margin a price above the cap must not keep the refund unsigned
+    capped: bool = now < deadline - 2 * margin
     try:
         # Unsent by timeout1, the XMR side can claim without having locked
         receipt = ci_evm.sendTx(
