@@ -9040,9 +9040,6 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             # Before the state changes, so an unknown lock time is retried
             ptx_refund_remaining = self.getPTxRefundRemaining(bid, offer)
 
-        bid.setState(BidStates.SWAP_PARTICIPATING)
-        bid.setPTxState(TxStates.TX_CONFIRMED)
-
         # Seller redeems from participate txn
         if bid.was_received:
             ci_to = self.ci(offer.coin_to)
@@ -9056,6 +9053,8 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 )
                 self.log.warning(f"Bid {self.log.id(bid_id)}: {msg}")
                 self.logBidEvent(bid.bid_id, EventLogTypes.SYSTEM_WARNING, msg, None)
+                bid.setState(BidStates.SWAP_PARTICIPATING)
+                bid.setPTxState(TxStates.TX_CONFIRMED)
                 return
             txn = self.createRedeemTxn(ci_to.coin_type(), bid)
             redeem_tx = self.publishRedeemTxn(
@@ -9069,6 +9068,9 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             )
             # TX_REDEEMED will be set when spend is detected
 
+        # After the redeem, so a failure building it is retried from the current state
+        bid.setState(BidStates.SWAP_PARTICIPATING)
+        bid.setPTxState(TxStates.TX_CONFIRMED)
         # bid saved in checkBidState
 
     def publishRedeemTxn(self, ci, bid, tx_type, txn: bytes) -> SwapTx:
