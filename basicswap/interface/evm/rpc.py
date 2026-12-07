@@ -47,6 +47,11 @@ TX_FIELDS = (
 )
 
 
+def gas_limit_for(estimate: int) -> int:
+    # estimate_gas can underestimate calls that transfer value (e.g. claim)
+    return (estimate * 5) // 4
+
+
 class EthRpcError(Exception):
     pass
 
@@ -412,8 +417,7 @@ class EthRpcClient:
                 )
             except Exception as e:
                 raise EthRpcError(self._describe_error(e, error_decoder))
-            # estimate_gas can underestimate calls that transfer value (e.g. claim)
-            gas_limit = (estimated * 5) // 4
+            gas_limit = gas_limit_for(estimated)
 
         txn = {
             "chainId": self.chain_id,

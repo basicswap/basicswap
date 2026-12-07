@@ -1536,6 +1536,13 @@ def sendGasDrip(self, bid_id: bytes, cursor) -> None:
         return
     ci_evm = self.ci(evm_swap.evm_coin)
     rpc = ci_evm.rpc
+    shortfall: int = ci_evm.dripGasCost() - rpc.get_balance(evm_swap.xmr_side_addr)
+    # A drip already signed may be what covers it
+    if shortfall <= 0 and ci_evm.signedHandle(bid_id, "gas_drip") is None:
+        evm_swap.gas_request = 0
+        self.saveBidInSession(bid.bid_id, bid, cursor, evm_swap)
+        self.log.info(f"XMR side holds its claim gas for bid {self.log.id(bid_id)}")
+        return
     try:
         # Signed once, so a retry can't pay twice
         receipt = ci_evm.sendTx(
@@ -1543,7 +1550,7 @@ def sendGasDrip(self, bid_id: bytes, cursor) -> None:
                 ci_evm.account.address,
                 ci_evm.account.key,
                 evm_swap.xmr_side_addr,
-                min(evm_swap.gas_request, ci_evm.dripGasCost()),
+                max(0, shortfall),
                 tx_nonce,
             ),
             "gas_drip",
