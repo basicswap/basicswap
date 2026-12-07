@@ -248,6 +248,8 @@ MAX_PROOF_ADDRESS_LEN = 128
 WS_SEND_QUEUE_BYTES = 1024 * 1024
 DEFAULT_MAX_DELAYED_BIDS = 100
 DEFAULT_MAX_DELAYED_BIDS_PER_SENDER = 3
+DEFAULT_MAX_RECEIVING_BIDS = 100
+DEFAULT_MAX_RECEIVING_BIDS_PER_SENDER = 3
 
 
 def validOfferStateToReceiveBid(offer_state):
@@ -758,6 +760,12 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
 
         # TODO: Adjust ranges
         self.min_delay_event = self.get_int_setting("min_delay_event", 10, 0, 20 * 60)
+        self.max_receiving_bids = self.get_int_setting(
+            "max_receiving_bids", DEFAULT_MAX_RECEIVING_BIDS, 1
+        )
+        self.max_receiving_bids_per_sender = self.get_int_setting(
+            "max_receiving_bids_per_sender", DEFAULT_MAX_RECEIVING_BIDS_PER_SENDER, 1
+        )
         self.max_delay_event = self.get_int_setting(
             "max_delay_event", 60, self.min_delay_event, 20 * 60
         )
@@ -13071,6 +13079,28 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             "max_delayed_bids_per_sender", DEFAULT_MAX_DELAYED_BIDS_PER_SENDER
         )
 
+    def receivingBidsFull(self, offer_id: bytes, bid_addr: str) -> bool:
+        cursor = self.openDB()
+        try:
+            query: str = (
+                "SELECT COUNT(*) FROM bids WHERE offer_id = :offer_id AND state = :state"
+            )
+            query_data: dict = {
+                "offer_id": offer_id,
+                "state": int(BidStates.BID_RECEIVING),
+            }
+            if (
+                cursor.execute(query, query_data).fetchone()[0]
+                >= self.max_receiving_bids
+            ):
+                return True
+            query += " AND bid_addr = :bid_addr"
+            query_data["bid_addr"] = bid_addr
+            num_receiving: int = cursor.execute(query, query_data).fetchone()[0]
+            return num_receiving >= self.max_receiving_bids_per_sender
+        finally:
+            self.closeDB(cursor, commit=False)
+
     def addRecvBidNetworkLink(self, msg, bid_id, cursor=None):
         if "chat_type" not in msg or msg["chat_type"] != "direct":
             return
@@ -13631,6 +13661,11 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         bid, xmr_swap = self.getXmrBid(bid_id)
         pk_from: bytes = getMsgPubkey(self, msg)
         if bid is None:
+            if self.receivingBidsFull(offer_id, msg["from"]):
+                self.log.info(
+                    f"Ignoring adaptor-sig bid {self.log.id(bid_id)}, offer {self.log.id(offer_id)} has too many bids still being received."
+                )
+                return
             bid = Bid(
                 active_ind=1,
                 bid_id=bid_id,

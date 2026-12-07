@@ -633,6 +633,11 @@ def processEvmXmrBid(self, msg) -> None:
         self.getBid(bid_id, with_txns=False) is None,
         f"Duplicate bid: {self.log.id(bid_id)}",
     )
+    if self.receivingBidsFull(offer_id, msg["from"]):
+        self.log.info(
+            f"Ignoring EVM<->XMR bid {self.log.id(bid_id)}, offer {self.log.id(offer_id)} has too many bids still being received."
+        )
+        return
     bid = Bid(
         active_ind=1,
         bid_id=bid_id,
