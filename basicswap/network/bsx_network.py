@@ -53,7 +53,12 @@ from basicswap.util.address import (
     b58decode,
 )
 from basicswap.util.logging import LogCategories as LC
-from basicswap.util.smsg import smsgGetID, smsgTargetFromCompact
+from basicswap.util.smsg import (
+    SMSG_VERSION_HEADER_SIGNED,
+    SMSG_VERSION_LEGACY,
+    smsgGetID,
+    smsgTargetFromCompact,
+)
 
 MAX_PORTAL_SMSG_DIFFICULTY: int = 0x1E3FFFFF  # Compact target
 
@@ -658,6 +663,7 @@ class BSXNetwork:
         message_nets=None,  # None|empty -> all
         payload_version=None,
         sign_privkey: bytes = None,  # Nostr only, overrides the node key
+        header_signed: bool = False,  # Both peers read smsg 2.3
     ) -> bytes:
         message_id: bytes = None
         active_networks_list, bridged_networks_list = self.expandMessageNets(
@@ -666,6 +672,9 @@ class BSXNetwork:
         # Empty list means send to all networks
         networks_list = active_networks_list + bridged_networks_list
         networks_sent_to = set()
+        smsg_version: bytes = (
+            SMSG_VERSION_HEADER_SIGNED if header_signed else SMSG_VERSION_LEGACY
+        )
 
         message_route = self.getMessageRoute(
             int(MessageNetworks.NOSTR), addr_from, addr_to, cursor=cursor
@@ -696,6 +705,7 @@ class BSXNetwork:
                     timestamp,
                     deterministic,
                     sign_privkey=sign_privkey,
+                    smsg_version=smsg_version,
                 )
                 return message_id
             # Route not established or network inactive, fall through to broadcast
@@ -717,6 +727,7 @@ class BSXNetwork:
                 cursor,
                 timestamp,
                 deterministic,
+                smsg_version=smsg_version,
             )
 
         smsg_difficulty: int = 0x1EFFFFFF
@@ -756,6 +767,7 @@ class BSXNetwork:
                             return_msg=False,
                             cursor=cursor,
                             payload_version=payload_version,
+                            smsg_version=smsg_version,
                         )
                     else:
                         net_message_id, smsg_msg = self.sendSmsg(
@@ -766,6 +778,7 @@ class BSXNetwork:
                             return_msg=True,
                             cursor=cursor,
                             payload_version=payload_version,
+                            smsg_version=smsg_version,
                         )
             elif network_type == MessageNetworks.SIMPLEX:
                 if smsg_msg:
@@ -783,6 +796,7 @@ class BSXNetwork:
                         deterministic,
                         return_msg=True,
                         difficulty_target=smsg_difficulty,
+                        smsg_version=smsg_version,
                     )
             elif network_type == MessageNetworks.NOSTR:
                 if smsg_msg:
@@ -801,6 +815,7 @@ class BSXNetwork:
                         return_msg=True,
                         difficulty_target=smsg_difficulty,
                         sign_privkey=sign_privkey,
+                        smsg_version=smsg_version,
                     )
             else:
                 raise ValueError("Unknown network: {}".format(network["type"]))
@@ -849,6 +864,7 @@ class BSXNetwork:
                             timestamp,
                             deterministic,
                             use_portal.smsg_difficulty,
+                            smsg_version=smsg_version,
                         )
                         if not message_id:
                             message_id = smsgGetID(smsg_msg)
@@ -868,8 +884,11 @@ class BSXNetwork:
         return_msg: bool = False,
         cursor=None,
         payload_version: int = None,
+        smsg_version: bytes = SMSG_VERSION_LEGACY,
     ) -> bytes:
         options = {"decodehex": True, "ttl_is_seconds": True}
+        if smsg_version == SMSG_VERSION_HEADER_SIGNED:
+            options["smsg_version"] = "2.3"
         use_payload_version = (
             self._smsg_payload_version if payload_version is None else payload_version
         )

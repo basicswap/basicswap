@@ -16,6 +16,7 @@ import websocket
 from queue import Queue, Empty, Full
 
 from basicswap.util.smsg import (
+    SMSG_VERSION_LEGACY,
     smsgEncrypt,
     smsgDecrypt,
     smsgGetID,
@@ -255,6 +256,7 @@ def encryptMsg(
     deterministic=False,
     difficulty_target=0x1EFFFFFF,
     pubkey_to: bytes = None,
+    smsg_version: bytes = SMSG_VERSION_LEGACY,
 ) -> bytes:
     self.log.debug("encryptMsg")
 
@@ -272,6 +274,7 @@ def encryptMsg(
         payload_format,
         msg_valid,
         difficulty_target=difficulty_target,
+        smsg_version=smsg_version,
     )
 
     return smsg_msg
@@ -290,6 +293,7 @@ def sendSimplexMsg(
     to_contact_id: int = None,
     return_msg: bool = False,
     difficulty_target=0x1EFFFFFF,
+    smsg_version: bytes = SMSG_VERSION_LEGACY,
 ) -> bytes:
     self.log.debug("sendSimplexMsg")
 
@@ -303,6 +307,7 @@ def sendSimplexMsg(
         timestamp,
         deterministic,
         difficulty_target,
+        smsg_version=smsg_version,
     )
     smsg_id = smsgGetID(smsg_msg)
 

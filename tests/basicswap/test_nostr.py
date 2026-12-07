@@ -1618,6 +1618,91 @@ class TestNetworkSettings(BasicSwapFixture):
         assert mock_send.call_count == 1
         assert mock_send.call_args.kwargs["sign_privkey"] == route_privkey.secret
 
+    def test_send_header_signed_smsg_version(self):
+        from unittest import mock
+        from basicswap.util.smsg import (
+            SMSG_VERSION_HEADER_SIGNED,
+            SMSG_VERSION_LEGACY,
+            smsgDecrypt,
+            smsgEncrypt,
+        )
+
+        self.sc.active_networks = [{"type": "nostr", "client": None}]
+        for message_nets, header_signed, expect in (
+            ("nostr", True, SMSG_VERSION_HEADER_SIGNED),
+            ("nostr", False, SMSG_VERSION_LEGACY),
+            ("smsg,nostr", True, SMSG_VERSION_HEADER_SIGNED),
+            ("nostr,b.smsg", True, SMSG_VERSION_HEADER_SIGNED),
+            (None, True, SMSG_VERSION_HEADER_SIGNED),
+        ):
+            with (
+                mock.patch.object(self.sc, "getMessageRoute", return_value=None),
+                mock.patch(
+                    "basicswap.network.bsx_network.sendNostrMsg",
+                    return_value=(os.urandom(28), b""),
+                ) as mock_send,
+            ):
+                self.sc.sendMessage(
+                    "addr_a",
+                    "addr_b",
+                    "00",
+                    3600,
+                    None,
+                    message_nets=message_nets,
+                    header_signed=header_signed,
+                )
+            assert mock_send.call_args.kwargs["smsg_version"] == expect, (
+                message_nets,
+                header_signed,
+            )
+
+        smsgsend_options = []
+
+        def fake_callrpc(method, params=None, *args, **kwargs):
+            if method == "smsgsend":
+                smsgsend_options.append(params[6])
+                return {"msgid": "00" * 28, "msg": "00" * 200}
+            if method == "smsggetdifficulty":
+                return 0x1EFFFFFF
+            return {}
+
+        self.sc.active_networks = [{"type": "smsg"}]
+        for header_signed in (True, False):
+            with (
+                mock.patch.object(self.sc, "getMessageRoute", return_value=None),
+                mock.patch.object(self.sc, "callrpc", side_effect=fake_callrpc),
+                mock.patch.object(
+                    self.sc, "getPubkeyForAddress", return_value=bytes(33)
+                ),
+                mock.patch.object(self.sc, "_have_smsg_rpc", True, create=True),
+                mock.patch.object(self.sc, "_smsg_payload_version", 2, create=True),
+                mock.patch.object(self.sc, "_can_use_smsg_payload2", True, create=True),
+                mock.patch.object(self.sc, "_smsg_add_to_outbox", True, create=True),
+            ):
+                self.sc.sendMessage(
+                    "addr_a",
+                    "addr_b",
+                    "00",
+                    3600,
+                    None,
+                    message_nets="smsg",
+                    header_signed=header_signed,
+                )
+            assert smsgsend_options[-1].get("smsg_version") == (
+                "2.3" if header_signed else None
+            )
+
+        privkey_from, privkey_to = PrivateKey(), PrivateKey()
+        smsg_msg = smsgEncrypt(
+            privkey_from.secret,
+            privkey_to.public_key.format(),
+            b"payload",
+            smsg_version=SMSG_VERSION_HEADER_SIGNED,
+        )
+        decrypted = smsgDecrypt(privkey_to.secret, smsg_msg, output_dict=True)
+        assert decrypted["smsg_version"] == SMSG_VERSION_HEADER_SIGNED
+        assert bytes.fromhex(decrypted["hex"]) == b"payload"
+
     def test_bridge_networks_setting(self):
         import basicswap.config as cfg
 

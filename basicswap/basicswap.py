@@ -136,7 +136,11 @@ from .util.network import (
     is_origin_allowed,
     normalize_allowed_hosts,
 )
-from .util.smsg import smsgGetID
+from .util.smsg import (
+    SMSG_VERSION_HEADER_SIGNED,
+    SMSG_VERSION_LEGACY,
+    smsgGetID,
+)
 from .interface.base import Curves
 from .interface.evm.base import (
     EvmTxStates,
@@ -226,15 +230,18 @@ import basicswap.protocols.atomic_swap_1 as atomic_swap_1
 import basicswap.protocols.xmr_swap_1 as xmr_swap_1
 import basicswap.protocols.evm_xmr_swap_1 as evm_xmr_swap_1
 
-PROTOCOL_VERSION_SECRET_HASH = 5
+PROTOCOL_VERSION_SECRET_HASH = 6
 MINPROTO_VERSION_SECRET_HASH = 4
 
-PROTOCOL_VERSION_ADAPTOR_SIG = 8
+PROTOCOL_VERSION_ADAPTOR_SIG = 9
 MINPROTO_VERSION_ADAPTOR_SIG = 8
 # Split messages to a peer at this version or later carry parent_msg_id
 PROTOCOL_VERSION_SPLIT_PARENT = 7
 # secp256k1 coin B key share proofs and kal_sig at this version or later sign a hash that includes the key
 PROTOCOL_VERSION_KEY_PROOFS = 8
+# Peers at these versions or later read smsg 2.3
+PROTOCOL_VERSION_SECRET_HASH_HEADER_SIGNED = 6
+PROTOCOL_VERSION_ADAPTOR_SIG_HEADER_SIGNED = 9
 
 MINPROTO_VERSION = min(
     MINPROTO_VERSION_SECRET_HASH,
@@ -4785,7 +4792,12 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             msg_valid: int = max(self.SMSG_SECONDS_IN_HOUR, valid_for_seconds)
             # Send offers to active and bridged networks
             offer_id: bytes = self.sendMessage(
-                offer_addr, offer_addr_to, payload_hex, msg_valid, cursor
+                offer_addr,
+                offer_addr_to,
+                payload_hex,
+                msg_valid,
+                cursor,
+                header_signed=self.headerSignedForAll(swap_type),
             )
 
             security_token = extra_options.get("security_token", None)
@@ -4928,6 +4940,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 msg_valid,
                 cursor,
                 payload_version=offer.smsg_payload_version,
+                header_signed=self.headerSignedForAll(offer.swap_type),
             )
             self.log.debug(
                 f"Revoked offer {self.log.id(offer_id)} in msg {self.log.id(msg_id)}"
@@ -6291,6 +6304,11 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     cursor,
                     timestamp=bid.created_at,
                     deterministic=True,
+                    smsg_version=(
+                        SMSG_VERSION_HEADER_SIGNED
+                        if self.headerSignedForPeers(offer, bid)
+                        else SMSG_VERSION_LEGACY
+                    ),
                 )
                 bid_id = smsgGetID(encrypted_msg)
                 bid.setState(BidStates.CONNECT_REQ_SENT)
@@ -6841,6 +6859,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     use_cursor,
                     message_nets=bid.message_nets,
                     payload_version=offer.smsg_payload_version,
+                    header_signed=self.headerSignedForPeers(offer, bid),
                 )
 
                 self.addMessageLink(
@@ -6874,6 +6893,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         message_nets,
         payload_version,
         parent_msg_id: bytes = b"",
+        header_signed: bool = False,
     ) -> None:
 
         dleag_split_size_init, dleag_split_size = xmr_swap.getMsgSplitInfo()
@@ -6901,6 +6921,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 cursor,
                 message_nets=message_nets,
                 payload_version=payload_version,
+                header_signed=header_signed,
             )
             num_sent += 1
             sent_bytes += size_to_send
@@ -6943,6 +6964,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             deterministic=(False if bid.bid_id is None else True),
             message_nets=bid.message_nets,
             payload_version=offer.smsg_payload_version,
+            header_signed=self.headerSignedForPeers(offer, bid),
         )
 
     def getXmrBidMessage(self, bid, xmr_swap, offer) -> XmrBidMessage:
@@ -6997,6 +7019,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             deterministic=(False if bid.bid_id is None else True),
             message_nets=bid.message_nets,
             payload_version=offer.smsg_payload_version,
+            header_signed=self.headerSignedForPeers(offer, bid),
         )
         bid_id = bid_msg_id
         if bid.bid_id and bid_msg_id != bid.bid_id:
@@ -7024,6 +7047,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     if offer.protocol_version >= PROTOCOL_VERSION_SPLIT_PARENT
                     else b""
                 ),
+                header_signed=self.headerSignedForPeers(offer, bid),
             )
         for k, msg_id in bid_msg_ids.items():
             self.addMessageLink(
@@ -7085,6 +7109,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             deterministic=(False if bid.bid_id is None else True),
             message_nets=bid.message_nets,
             payload_version=offer.smsg_payload_version,
+            header_signed=self.headerSignedForPeers(offer, bid),
         )
         if bid.bid_id and bid_msg_id != bid.bid_id:
             self.log.warning(
@@ -7320,6 +7345,11 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                         cursor,
                         timestamp=bid.created_at,
                         deterministic=True,
+                        smsg_version=(
+                            SMSG_VERSION_HEADER_SIGNED
+                            if self.headerSignedForPeers(offer, bid)
+                            else SMSG_VERSION_LEGACY
+                        ),
                     )
                     bid_id = smsgGetID(encrypted_msg)
                     bid.setState(BidStates.CONNECT_REQ_SENT)
@@ -7488,6 +7518,11 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     cursor,
                     timestamp=bid.created_at,
                     deterministic=True,
+                    smsg_version=(
+                        SMSG_VERSION_HEADER_SIGNED
+                        if self.headerSignedForPeers(offer, bid)
+                        else SMSG_VERSION_LEGACY
+                    ),
                 )
                 bid_id = smsgGetID(encrypted_msg)
                 bid.setState(BidStates.CONNECT_REQ_SENT)
@@ -7904,6 +7939,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             cursor,
             message_nets=bid.message_nets,
             payload_version=offer.smsg_payload_version,
+            header_signed=self.headerSignedForPeers(offer, bid),
         )
 
         if ci_to.curve_type() == Curves.ed25519:
@@ -7924,6 +7960,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     >= PROTOCOL_VERSION_SPLIT_PARENT
                     else b""
                 ),
+                header_signed=self.headerSignedForPeers(offer, bid),
             )
 
         with self.dbSavepoint(cursor, "accept_xmr_bid"):
@@ -8102,6 +8139,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             cursor,
             message_nets=bid.message_nets,
             payload_version=offer.smsg_payload_version,
+            header_signed=self.headerSignedForPeers(offer, bid),
         )
 
         if ci_to.curve_type() == Curves.ed25519:
@@ -8121,6 +8159,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     if bid.protocol_version >= PROTOCOL_VERSION_SPLIT_PARENT
                     else b""
                 ),
+                header_signed=self.headerSignedForPeers(offer, bid),
             )
 
         bid.setState(BidStates.BID_REQUEST_ACCEPTED)
@@ -13079,6 +13118,29 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             "max_delayed_bids_per_sender", DEFAULT_MAX_DELAYED_BIDS_PER_SENDER
         )
 
+    def headerSignedVersions(self, swap_type: int) -> tuple[int, int]:
+        if swap_type == SwapTypes.XMR_SWAP:
+            return (
+                PROTOCOL_VERSION_ADAPTOR_SIG_HEADER_SIGNED,
+                MINPROTO_VERSION_ADAPTOR_SIG,
+            )
+        if swap_type == SwapTypes.EVM_XMR_SWAP:
+            return (
+                evm_xmr_swap_1.PROTOCOL_VERSION_EVM_XMR_HEADER_SIGNED,
+                evm_xmr_swap_1.MINPROTO_VERSION_EVM_XMR,
+            )
+        return PROTOCOL_VERSION_SECRET_HASH_HEADER_SIGNED, MINPROTO_VERSION_SECRET_HASH
+
+    def headerSignedForPeers(self, offer, bid) -> bool:
+        signed_version, _ = self.headerSignedVersions(offer.swap_type)
+        versions = (offer.protocol_version or 0, bid.protocol_version or 0)
+        return min(versions) >= signed_version
+
+    def headerSignedForAll(self, swap_type: int) -> bool:
+        # Offers and revokes reach every node, older ones too
+        signed_version, min_version = self.headerSignedVersions(swap_type)
+        return min_version >= signed_version
+
     def receivingBidsFull(self, offer_id: bytes, bid_addr: str) -> bool:
         cursor = self.openDB()
         try:
@@ -14110,6 +14172,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 cursor,
                 message_nets=bid.message_nets,
                 payload_version=offer.smsg_payload_version,
+                header_signed=self.headerSignedForPeers(offer, bid),
             )
             self.addMessageLink(
                 Concepts.BID,
@@ -14874,6 +14937,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             cursor,
             message_nets=bid.message_nets,
             payload_version=offer.smsg_payload_version,
+            header_signed=self.headerSignedForPeers(offer, bid),
         )
         self.addMessageLink(
             Concepts.BID,
@@ -15588,6 +15652,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             cursor,
             message_nets=bid.message_nets,
             payload_version=offer.smsg_payload_version,
+            header_signed=self.headerSignedForPeers(offer, bid),
         )
 
         bid.setState(BidStates.XMR_SWAP_MSG_SCRIPT_LOCK_SPEND_TX)

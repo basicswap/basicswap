@@ -64,7 +64,9 @@ from basicswap.network.bsx_network import networkTypeToID
 from basicswap.network.util import getMsgPubkey
 from . import ProtocolInterface
 
-PROTOCOL_VERSION_EVM_XMR = 1
+PROTOCOL_VERSION_EVM_XMR = 2
+# Peers at this version or later read smsg 2.3
+PROTOCOL_VERSION_EVM_XMR_HEADER_SIGNED = 2
 MINPROTO_VERSION_EVM_XMR = 1
 MIN_LOCK_SECONDS = 4 * 60 * 60
 
@@ -580,6 +582,7 @@ def postEvmXmrBid(
             timestamp=bid_created_at,
             message_nets=bid.message_nets,
             payload_version=offer.smsg_payload_version,
+            header_signed=self.headerSignedForPeers(offer, bid),
         )
         bid.bid_id = bid_id
         evm_swap.bid_id = bid_id
@@ -595,6 +598,7 @@ def postEvmXmrBid(
             message_nets=bid.message_nets,
             payload_version=offer.smsg_payload_version,
             parent_msg_id=bid_id,
+            header_signed=self.headerSignedForPeers(offer, bid),
         )
         bid.setState(BidStates.BID_SENT)
         self.saveBidInSession(bid.bid_id, bid, cursor, evm_swap)
@@ -805,6 +809,7 @@ def acceptEvmXmrBid(self, bid_id: bytes, cursor=None) -> None:
             use_cursor,
             message_nets=bid.message_nets,
             payload_version=offer.smsg_payload_version,
+            header_signed=self.headerSignedForPeers(offer, bid),
         )
         self.addMessageLink(
             Concepts.BID,
@@ -825,6 +830,7 @@ def acceptEvmXmrBid(self, bid_id: bytes, cursor=None) -> None:
             message_nets=bid.message_nets,
             payload_version=offer.smsg_payload_version,
             parent_msg_id=accept_msg_id,
+            header_signed=self.headerSignedForPeers(offer, bid),
         )
 
         bid.setState(BidStates.BID_ACCEPTED)
@@ -1134,6 +1140,7 @@ def sendEvmLock(self, bid_id: bytes, cursor) -> None:
         cursor,
         message_nets=bid.message_nets,
         payload_version=offer.smsg_payload_version,
+        header_signed=self.headerSignedForPeers(offer, bid),
     )
 
     bid.setState(BidStates.XMR_SWAP_SCRIPT_COIN_LOCKED)

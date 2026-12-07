@@ -19,6 +19,7 @@ from basicswap.network.simplex.simplex import (
     encryptMsg,
 )
 from basicswap.util.smsg import (
+    SMSG_VERSION_LEGACY,
     smsgGetID,
     smsgGetTimestamp,
     smsgGetTTL,
@@ -147,6 +148,7 @@ def sendNostrMsg(
     difficulty_target=0x1EFFFFFF,
     pubkey_to: bytes = None,
     sign_privkey: bytes = None,
+    smsg_version: bytes = SMSG_VERSION_LEGACY,
 ) -> bytes:
     self.log.debug("sendNostrMsg")
 
@@ -161,6 +163,7 @@ def sendNostrMsg(
         deterministic,
         difficulty_target,
         pubkey_to=pubkey_to,
+        smsg_version=smsg_version,
     )
     smsg_id = smsgGetID(smsg_msg)
 
