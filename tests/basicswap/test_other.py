@@ -3367,6 +3367,35 @@ class Test(unittest.TestCase):
         finally:
             sc.closeDB(cursor)
 
+    def test_smsg_send_refusal(self):
+        from basicswap.util import TemporaryError
+
+        sc = BasicSwap.__new__(BasicSwap)
+        sc._smsg_payload_version = 2
+        sc._can_use_smsg_payload2 = False
+        sc._smsg_add_to_outbox = True
+        sc.debug_logs = False
+        sc.num_smsg_messages_sent = 0
+
+        def refused(error):
+            sc.callrpc = lambda method, params: {
+                "result": "Send failed.",
+                "error": error,
+            }
+            with self.assertRaises(ValueError) as cm:
+                sc.sendSmsg("addr_from", "addr_to", "00", 3600)
+            assert error in str(cm.exception)
+            return cm.exception
+
+        for error in ("Difficulty above maxSendWork", "Difficulty target is zero"):
+            e = refused(error)
+            assert isinstance(e, TemporaryError)
+            assert sc.is_transient_error(e)
+        e = refused("Public key not in database")
+        assert not isinstance(e, TemporaryError)
+        assert not sc.is_transient_error(e)
+        assert sc.num_smsg_messages_sent == 0
+
     def test_smsg_target_from_compact(self):
         from coincurve import PrivateKey
         from basicswap.util.smsg import (

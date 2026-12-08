@@ -48,7 +48,7 @@ from basicswap.network.simplex.simplex import (
     readSimplexMsgs,
     sendSimplexMsg,
 )
-from basicswap.util import ensure
+from basicswap.util import TemporaryError, ensure
 from basicswap.util.address import (
     b58decode,
 )
@@ -61,6 +61,11 @@ from basicswap.util.smsg import (
 )
 
 MAX_PORTAL_SMSG_DIFFICULTY: int = 0x1E3FFFFF  # Compact target
+# particld's smsgsend refusals that a later send can get past, once the difficulty changes
+SMSG_SEND_TEMPORARY_ERRORS = (
+    "Difficulty above maxSendWork",
+    "Difficulty target is zero",
+)
 
 
 def networkTypeToID(type: str) -> int:
@@ -213,6 +218,16 @@ class BSXNetwork:
             self.callrpc("smsgoptions", ["set", "newAddressAnon", False])
             if self._can_use_smsg_payload2:
                 self.callrpc("smsgoptions", ["set", "addReceivedPubkeys", False])
+            smsg_options = self.callrpc("smsgoptions", ["list"])["options"]
+            if any(o["name"] == "maxSendWork" for o in smsg_options):
+                self.callrpc(
+                    "smsgoptions",
+                    [
+                        "set",
+                        "maxSendWork",
+                        self.settings.get("smsg_max_send_work", 127),
+                    ],
+                )
             if self._zmq_queue_enabled:
                 self.zmqContext = zmq.Context()
                 self.zmqSubscriber = self.zmqContext.socket(zmq.SUB)
@@ -912,6 +927,11 @@ class BSXNetwork:
                 "smsgsend",
                 [addr_from, send_to, payload_hex, False, msg_valid, False, options],
             )
+            if "msgid" not in ro:
+                error = ro.get("error", ro.get("result"))
+                if error in SMSG_SEND_TEMPORARY_ERRORS:
+                    raise TemporaryError(f"smsgsend refused: {error}")
+                raise ValueError(f"smsgsend refused: {error}")
             if return_msg:
                 smsg_msg = bytes.fromhex(ro["msg"])
                 self.forwardSmsg(smsg_msg)
