@@ -6,6 +6,7 @@
 
 import base64
 import json
+import threading
 import traceback
 import zmq
 
@@ -14,18 +15,21 @@ from collections import OrderedDict
 from basicswap.basicswap_util import (
     AddressTypes,
     BidStates,
+    EventLogTypes,
     MessageNetworkLinkTypes,
     MessageNetworks,
     MessageTypes,
 )
 from basicswap.chainparams import (
     Coins,
+    chainparams,
 )
 from basicswap.db import (
     Concepts,
     DirectMessageRoute,
     NetworkPortal,
     SmsgAddress,
+    SmsgSendQueue,
 )
 from basicswap.messages_npb import (
     MessagePortalOffer,
@@ -57,6 +61,10 @@ from basicswap.util.smsg import (
     SMSG_VERSION_HEADER_SIGNED,
     SMSG_VERSION_LEGACY,
     smsgGetID,
+    smsgGetTimestamp,
+    smsgGetTTL,
+    smsgSendWorkAboveLimit,
+    smsgSetPOW,
     smsgTargetFromCompact,
 )
 
@@ -101,6 +109,7 @@ class BSXNetwork:
         self._smsg_payload_version = 0  # Set in startNetworks (if 0)
         self._smsg_add_to_outbox = self.settings.get("smsg_add_to_outbox", False)
         self._have_smsg_rpc = False  # Set in startNetworks
+        self._smsg_send_event = threading.Event()
         self._privkey_cache = OrderedDict()
         self._privkey_cache_size: int = 256
 
@@ -225,7 +234,7 @@ class BSXNetwork:
                     [
                         "set",
                         "maxSendWork",
-                        self.settings.get("smsg_max_send_work", 127),
+                        self._smsg_max_send_work,
                     ],
                 )
             if self._zmq_queue_enabled:
@@ -263,6 +272,9 @@ class BSXNetwork:
                 ro = self.callrpc("smsglocalkeys", ["anon", "-", self.network_addr])
                 ensure(ro["result"] == "Success.", "smsglocalkeys failed")
             self.reconcileSMSGAddresses(local_keys)
+            t = threading.Thread(target=self.threadSmsgSendQueue)
+            self.threads.append(t)
+            t.start()
         else:
             now = self.getTime()
             try:
@@ -686,7 +698,6 @@ class BSXNetwork:
         )
         # Empty list means send to all networks
         networks_list = active_networks_list + bridged_networks_list
-        networks_sent_to = set()
         smsg_version: bytes = (
             SMSG_VERSION_HEADER_SIGNED if header_signed else SMSG_VERSION_LEGACY
         )
@@ -746,13 +757,78 @@ class BSXNetwork:
             )
 
         smsg_difficulty: int = 0x1EFFFFFF
-        if self._have_smsg_rpc and self._smsg_payload_version >= 2:
+        if self._have_smsg_rpc:
             smsg_difficulty = self.callrpc("smsggetdifficulty", [-1, True])
         else:
             self.log.debug("TODO, get difficulty from a portal")
 
+        use_payload_version: int = (
+            self._smsg_payload_version if payload_version is None else payload_version
+        )
+        if (
+            self.sendsOnActiveNetwork(networks_list, MessageNetworks.SMSG)
+            and use_payload_version >= 2
+        ):
+            return self.queueSmsg(
+                addr_from,
+                addr_to,
+                payload_hex,
+                msg_valid,
+                cursor,
+                linked_type,
+                linked_id,
+                timestamp,
+                deterministic,
+                message_nets,
+                smsg_version,
+                smsg_difficulty,
+            )
+
+        return self.sendToNetworks(
+            addr_from,
+            addr_to,
+            payload_hex,
+            msg_valid,
+            cursor,
+            timestamp,
+            deterministic,
+            networks_list,
+            payload_version,
+            sign_privkey,
+            smsg_version,
+            smsg_difficulty,
+        )
+
+    def sendsOnActiveNetwork(self, networks_list: list, network_type: int) -> bool:
+        # An empty list means all networks
+        if len(networks_list) > 0 and network_type not in networks_list:
+            return False
+        return any(
+            networkTypeToID(network.get("type", "smsg")) == network_type
+            for network in self.active_networks
+        )
+
+    def sendToNetworks(
+        self,
+        addr_from: str,
+        addr_to: str,
+        payload_hex: str,
+        msg_valid: int,
+        cursor,
+        timestamp,
+        deterministic: bool,
+        networks_list: list,
+        payload_version,
+        sign_privkey: bytes,
+        smsg_version: bytes,
+        smsg_difficulty: int,
+        smsg_msg: bytes = None,
+        networks_sent_to: set = None,
+    ) -> bytes:
         # First network in list will set message_id
-        smsg_msg: bytes = None
+        message_id: bytes = None if smsg_msg is None else smsgGetID(smsg_msg)
+        if networks_sent_to is None:
+            networks_sent_to = set()
         for network in self.active_networks:
             net_message_id = None
             network_type: int = networkTypeToID(network.get("type", "smsg"))
@@ -772,29 +848,16 @@ class BSXNetwork:
                 if smsg_msg:
                     self.forwardSmsg(smsg_msg)
                 else:
-                    if self._smsg_payload_version < 2:
-                        # TODO: Remove when Particl 23.2.8 is min version
-                        net_message_id = self.sendSmsg(
-                            addr_from,
-                            addr_to,
-                            payload_hex,
-                            msg_valid,
-                            return_msg=False,
-                            cursor=cursor,
-                            payload_version=payload_version,
-                            smsg_version=smsg_version,
-                        )
-                    else:
-                        net_message_id, smsg_msg = self.sendSmsg(
-                            addr_from,
-                            addr_to,
-                            payload_hex,
-                            msg_valid,
-                            return_msg=True,
-                            cursor=cursor,
-                            payload_version=payload_version,
-                            smsg_version=smsg_version,
-                        )
+                    # TODO: Remove when Particl 23.2.8 is min version
+                    net_message_id = self.sendSmsg(
+                        addr_from,
+                        addr_to,
+                        payload_hex,
+                        msg_valid,
+                        cursor=cursor,
+                        payload_version=payload_version,
+                        smsg_version=smsg_version,
+                    )
             elif network_type == MessageNetworks.SIMPLEX:
                 if smsg_msg:
                     forwardSimplexMsg(self, network, smsg_msg)
@@ -896,7 +959,6 @@ class BSXNetwork:
         addr_to: str,
         payload_hex: bytes,
         msg_valid: int,
-        return_msg: bool = False,
         cursor=None,
         payload_version: int = None,
         smsg_version: bytes = SMSG_VERSION_LEGACY,
@@ -916,10 +978,6 @@ class BSXNetwork:
             send_to = addr_to
         if self._smsg_add_to_outbox is False:
             options["savemsg"] = False
-        if return_msg:
-            options["returnmsg"] = True
-            # Particl only hashes inline when not submitting, the returned copy goes to other networks
-            options["submitmsg"] = False
 
         ro = None
         try:
@@ -932,10 +990,6 @@ class BSXNetwork:
                 if error in SMSG_SEND_TEMPORARY_ERRORS:
                     raise TemporaryError(f"smsgsend refused: {error}")
                 raise ValueError(f"smsgsend refused: {error}")
-            if return_msg:
-                smsg_msg = bytes.fromhex(ro["msg"])
-                self.forwardSmsg(smsg_msg)
-                return bytes.fromhex(ro["msgid"]), smsg_msg
             self.num_smsg_messages_sent += 1
             return bytes.fromhex(ro["msgid"])
         except Exception as e:
@@ -952,6 +1006,207 @@ class BSXNetwork:
         options = {"submitmsg": True, "rehashmsg": False}
         self.callrpc("smsgimport", [smsg_msg.hex(), options])
         self.num_smsg_messages_sent += 1
+
+    def smsgWorkAboveLimit(self, difficulty_target: int) -> bool:
+        return smsgSendWorkAboveLimit(
+            self._smsg_max_send_work,
+            difficulty_target,
+            chainparams[Coins.PART][self.chain]["smsg_min_difficulty"],
+        )
+
+    def queueSmsg(
+        self,
+        addr_from: str,
+        addr_to: str,
+        payload_hex: str,
+        msg_valid: int,
+        cursor,
+        linked_type,
+        linked_id,
+        timestamp,
+        deterministic: bool,
+        message_nets,
+        smsg_version: bytes,
+        smsg_difficulty: int,
+    ) -> bytes:
+        # Verifiers judge a message by the block at its own time, which for a given timestamp can be an earlier one than the tip
+        if timestamp is not None:
+            smsg_difficulty = self.getSmsgDifficultyAt(timestamp)
+        if smsgTargetFromCompact(smsg_difficulty) == 0:
+            raise TemporaryError("SMSG difficulty target is zero")
+        if self.smsgWorkAboveLimit(smsg_difficulty):
+            raise TemporaryError(
+                f"SMSG difficulty above smsg_max_send_work {self._smsg_max_send_work}"
+            )
+        smsg: bytes = encryptMsg(
+            self,
+            addr_from,
+            addr_to,
+            bytes.fromhex(payload_hex),
+            msg_valid,
+            cursor,
+            timestamp,
+            deterministic,
+            difficulty_target=None,
+            smsg_version=smsg_version,
+        )
+        message_id: bytes = smsgGetID(smsg)
+        use_cursor = self.openDB(cursor)
+        try:
+            self.add(
+                SmsgSendQueue(
+                    created_at=self.getTime(),
+                    linked_type=linked_type,
+                    # An offer's or bid's id is its own message's id
+                    linked_id=message_id if linked_id is None else linked_id,
+                    addr_from=addr_from,
+                    message_nets=message_nets,
+                    smsg=smsg,
+                ),
+                use_cursor,
+            )
+        finally:
+            if cursor is None:
+                self.closeDB(use_cursor)
+        self._smsg_send_event.set()
+        return message_id
+
+    def threadSmsgSendQueue(self) -> None:
+        while not self.delay_event.is_set():
+            self._smsg_send_event.clear()
+            try:
+                self.processSmsgSendQueue()
+            except Exception as e:
+                self.log.error(f"processSmsgSendQueue: {e}")
+                if self.debug:
+                    self.log.error(traceback.format_exc())
+            self._smsg_send_event.wait(self.check_smsg_send_queue_seconds)
+
+    def processSmsgSendQueue(self) -> None:
+        cursor = self.openDB()
+        try:
+            rows = list(
+                self.query(SmsgSendQueue, cursor, order_by={"record_id": "asc"})
+            )
+        finally:
+            self.closeDB(cursor, commit=False)
+        # A failed message holds back the later ones linked to the same offer or bid
+        held = set()
+        for row in rows:
+            if self.delay_event.is_set():
+                return
+            if (row.linked_type, row.linked_id) in held:
+                continue
+            if not self.sendQueuedSmsg(row):
+                held.add((row.linked_type, row.linked_id))
+
+    def getSmsgDifficultyAt(self, smsg_timestamp: int) -> int:
+        # As particld's own send queue: the difficulty at the message's time, the tip's for a later time
+        tip_time: int = self.callrpc("getblockchaininfo")["time"]
+        return self.callrpc(
+            "smsggetdifficulty",
+            [smsg_timestamp if smsg_timestamp <= tip_time else -1, True],
+        )
+
+    def sendQueuedSmsg(self, row) -> bool:
+        smsg: bytes = row.smsg
+        message_id: bytes = smsgGetID(smsg)
+        smsg_timestamp: int = smsgGetTimestamp(smsg)
+        if self.getTime() >= smsg_timestamp + smsgGetTTL(smsg):
+            self.finishQueuedSmsg(row, message_id, "expired before it was sent")
+            return True
+        try:
+            difficulty: int = self.getSmsgDifficultyAt(smsg_timestamp)
+            if smsgTargetFromCompact(difficulty) == 0:
+                raise TemporaryError("difficulty target is zero")
+            if self.smsgWorkAboveLimit(difficulty):
+                raise TemporaryError(
+                    f"difficulty above smsg_max_send_work {self._smsg_max_send_work}"
+                )
+            smsg = smsgSetPOW(smsg, difficulty, self.delay_event)
+            self.forwardSmsg(smsg)
+        except Exception as e:
+            if not self.delay_event.is_set():
+                self.holdQueuedSmsg(row, message_id, f"{e}, retrying")
+            return False
+
+        active_networks_list, bridged_networks_list = self.expandMessageNets(
+            row.message_nets
+        )
+        cursor = self.openDB()
+        try:
+            try:
+                self.sendToNetworks(
+                    row.addr_from,
+                    None,
+                    None,
+                    None,
+                    cursor,
+                    None,
+                    False,
+                    active_networks_list + bridged_networks_list,
+                    None,
+                    None,
+                    None,
+                    None,
+                    smsg_msg=smsg,
+                    networks_sent_to={MessageNetworks.SMSG},
+                )
+            except Exception as e:
+                self.logQueuedSmsgEvent(
+                    row, message_id, f"sent on SMSG, not forwarded: {e}", cursor
+                )
+            cursor.execute(
+                "DELETE FROM smsg_send_queue WHERE record_id = :record_id",
+                {"record_id": row.record_id},
+            )
+        finally:
+            self.closeDB(cursor)
+        self.logD(LC.NET, f"Sent queued smsg {self.logIDM(message_id)}")
+        return True
+
+    def holdQueuedSmsg(self, row, message_id: bytes, error: str) -> None:
+        if error == row.last_error:
+            return
+        cursor = self.openDB()
+        try:
+            cursor.execute(
+                "UPDATE smsg_send_queue SET last_error = :last_error WHERE record_id = :record_id",
+                {"last_error": error, "record_id": row.record_id},
+            )
+            self.logQueuedSmsgEvent(row, message_id, error, cursor)
+        finally:
+            self.closeDB(cursor)
+
+    def finishQueuedSmsg(self, row, message_id: bytes, reason: str) -> None:
+        cursor = self.openDB()
+        try:
+            self.logQueuedSmsgEvent(row, message_id, reason, cursor)
+            cursor.execute(
+                "DELETE FROM smsg_send_queue WHERE record_id = :record_id",
+                {"record_id": row.record_id},
+            )
+        finally:
+            self.closeDB(cursor)
+
+    def logQueuedSmsgEvent(
+        self, row, message_id: bytes, event_msg: str, cursor
+    ) -> None:
+        self.log.warning(f"Queued smsg {self.logIDM(message_id)}: {event_msg}")
+        if row.linked_type is None:
+            return
+        if row.linked_type == Concepts.BID:
+            self.logBidEvent(
+                row.linked_id, EventLogTypes.SMSG_SEND_FAILED, event_msg, cursor
+            )
+        else:
+            self.logEvent(
+                row.linked_type,
+                row.linked_id,
+                EventLogTypes.SMSG_SEND_FAILED,
+                event_msg,
+                cursor,
+            )
 
     def closeMessageRoute(self, record_id, network_id, route_data, cursor):
         if network_id == MessageNetworks.SIMPLEX:

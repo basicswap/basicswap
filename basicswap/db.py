@@ -12,7 +12,7 @@ import time
 from contextlib import contextmanager
 from enum import IntEnum, auto
 
-CURRENT_DB_VERSION = 45
+CURRENT_DB_VERSION = 46
 CURRENT_DB_DATA_VERSION = 11
 
 
@@ -751,6 +751,19 @@ class MessageLink(Table):
     msg_type = Column("integer")
     msg_sequence = Column("integer")
     msg_id = Column("blob")
+
+
+class SmsgSendQueue(Table):
+    __tablename__ = "smsg_send_queue"
+
+    record_id = Column("integer", primary_key=True, autoincrement=True)
+    created_at = Column("integer")
+    linked_type = Column("integer")
+    linked_id = Column("blob")
+    addr_from = Column("string")
+    message_nets = Column("string")
+    smsg = Column("blob")  # Built, without its proof of work
+    last_error = Column("string")
 
 
 class CheckedBlock(Table):

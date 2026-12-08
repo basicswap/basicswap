@@ -607,6 +607,12 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         self.check_progress_seconds = self.get_int_setting(
             "check_progress_seconds", 60, 1, 10 * 60
         )
+        self.check_smsg_send_queue_seconds = self.get_int_setting(
+            "check_smsg_send_queue_seconds", 60, 1, 10 * 60
+        )
+        self._smsg_max_send_work = self.get_int_setting(
+            "smsg_max_send_work", 127, 0, 0xFFFFFFFF
+        )
         self.check_watched_seconds = self.get_int_setting(
             "check_watched_seconds", 60, 1, 10 * 60
         )
@@ -948,6 +954,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
 
         self.delay_event.set()
         self.chainstate_delay_event.set()
+        self._smsg_send_event.set()
 
         for cc in self.coin_clients.values():
             for event_name in ("electrum_refresh_event", "electrum_header_event"):
@@ -4797,6 +4804,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 payload_hex,
                 msg_valid,
                 cursor,
+                linked_type=Concepts.OFFER,
                 header_signed=self.headerSignedForAll(swap_type),
             )
 
@@ -4939,6 +4947,8 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 payload_hex,
                 msg_valid,
                 cursor,
+                linked_type=Concepts.OFFER,
+                linked_id=offer_id,
                 payload_version=offer.smsg_payload_version,
                 header_signed=self.headerSignedForAll(offer.swap_type),
             )
@@ -4946,7 +4956,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 f"Revoked offer {self.log.id(offer_id)} in msg {self.log.id(msg_id)}"
             )
         finally:
-            self.closeDB(cursor, commit=False)
+            self.closeDB(cursor)
 
         if self.ws_server:
             self.ws_server.send_message_to_all(
@@ -6857,6 +6867,8 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     payload_hex,
                     msg_valid,
                     use_cursor,
+                    linked_type=Concepts.BID,
+                    linked_id=bid_id,
                     message_nets=bid.message_nets,
                     payload_version=offer.smsg_payload_version,
                     header_signed=self.headerSignedForPeers(offer, bid),
@@ -6919,6 +6931,8 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 payload_hex,
                 msg_valid,
                 cursor,
+                linked_type=Concepts.BID,
+                linked_id=xmr_swap.bid_id,
                 message_nets=message_nets,
                 payload_version=payload_version,
                 header_signed=header_signed,
@@ -6960,6 +6974,8 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             payload_hex,
             msg_valid,
             cursor,
+            linked_type=Concepts.BID,
+            linked_id=bid.bid_id,
             timestamp=bid.created_at,
             deterministic=(False if bid.bid_id is None else True),
             message_nets=bid.message_nets,
@@ -7015,6 +7031,8 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             payload_hex,
             msg_valid,
             cursor,
+            linked_type=Concepts.BID,
+            linked_id=bid.bid_id,
             timestamp=bid.created_at,
             deterministic=(False if bid.bid_id is None else True),
             message_nets=bid.message_nets,
@@ -7105,6 +7123,8 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             payload_hex,
             msg_valid,
             cursor,
+            linked_type=Concepts.BID,
+            linked_id=bid.bid_id,
             timestamp=bid.created_at,
             deterministic=(False if bid.bid_id is None else True),
             message_nets=bid.message_nets,
@@ -7939,6 +7959,8 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             payload_hex,
             msg_valid,
             cursor,
+            linked_type=Concepts.BID,
+            linked_id=bid_id,
             message_nets=bid.message_nets,
             payload_version=offer.smsg_payload_version,
             header_signed=self.headerSignedForPeers(offer, bid),
@@ -8139,6 +8161,8 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             payload_hex,
             msg_valid,
             cursor,
+            linked_type=Concepts.BID,
+            linked_id=bid.bid_id,
             message_nets=bid.message_nets,
             payload_version=offer.smsg_payload_version,
             header_signed=self.headerSignedForPeers(offer, bid),
@@ -14243,6 +14267,8 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 payload_hex,
                 msg_valid,
                 cursor,
+                linked_type=Concepts.BID,
+                linked_id=bid_id,
                 message_nets=bid.message_nets,
                 payload_version=offer.smsg_payload_version,
                 header_signed=self.headerSignedForPeers(offer, bid),
@@ -15008,6 +15034,8 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             payload_hex,
             msg_valid,
             cursor,
+            linked_type=Concepts.BID,
+            linked_id=bid_id,
             message_nets=bid.message_nets,
             payload_version=offer.smsg_payload_version,
             header_signed=self.headerSignedForPeers(offer, bid),
@@ -15723,6 +15751,8 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             payload_hex,
             msg_valid,
             cursor,
+            linked_type=Concepts.BID,
+            linked_id=bid_id,
             message_nets=bid.message_nets,
             payload_version=offer.smsg_payload_version,
             header_signed=self.headerSignedForPeers(offer, bid),

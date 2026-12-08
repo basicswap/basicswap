@@ -270,6 +270,7 @@ class EventLogTypes(IntEnum):
     EVM_LOCK_TX_READY = auto()
     EVM_GAS_DRIP_TX_PUBLISHED = auto()
     EVM_LOCK_TX_SENT = auto()
+    SMSG_SEND_FAILED = auto()
 
 
 class XmrSplitMsgTypes(IntEnum):
@@ -691,6 +692,8 @@ def describeEventEntry(event_type, event_msg):
         return "EVM escrow refund tx published"
     if event_type == EventLogTypes.EVM_GAS_DRIP_TX_PUBLISHED:
         return "EVM claim gas sent to the XMR side"
+    if event_type == EventLogTypes.SMSG_SEND_FAILED:
+        return "Failed to send message: " + event_msg
 
 
 def getVoutByAddress(txjs, p2sh):

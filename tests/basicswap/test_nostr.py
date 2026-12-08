@@ -1625,6 +1625,7 @@ class TestNetworkSettings(BasicSwapFixture):
             SMSG_VERSION_LEGACY,
             smsgDecrypt,
             smsgEncrypt,
+            smsgGetID,
         )
 
         self.sc.active_networks = [{"type": "nostr", "client": None}]
@@ -1656,30 +1657,30 @@ class TestNetworkSettings(BasicSwapFixture):
                 header_signed,
             )
 
-        smsgsend_options = []
-
         def fake_callrpc(method, params=None, *args, **kwargs):
-            if method == "smsgsend":
-                smsgsend_options.append(params[6])
-                return {"msgid": "00" * 28, "msg": "00" * 200}
             if method == "smsggetdifficulty":
                 return 0x1EFFFFFF
             return {}
 
+        key_from, key_to = PrivateKey(), PrivateKey()
         self.sc.active_networks = [{"type": "smsg"}]
         for header_signed in (True, False):
             with (
                 mock.patch.object(self.sc, "getMessageRoute", return_value=None),
                 mock.patch.object(self.sc, "callrpc", side_effect=fake_callrpc),
                 mock.patch.object(
-                    self.sc, "getPubkeyForAddress", return_value=bytes(33)
+                    self.sc,
+                    "getPubkeyForAddress",
+                    return_value=key_to.public_key.format(),
+                ),
+                mock.patch.object(
+                    self.sc, "getPrivkeyForAddress", return_value=key_from.secret
                 ),
                 mock.patch.object(self.sc, "_have_smsg_rpc", True, create=True),
                 mock.patch.object(self.sc, "_smsg_payload_version", 2, create=True),
                 mock.patch.object(self.sc, "_can_use_smsg_payload2", True, create=True),
-                mock.patch.object(self.sc, "_smsg_add_to_outbox", True, create=True),
             ):
-                self.sc.sendMessage(
+                msg_id = self.sc.sendMessage(
                     "addr_a",
                     "addr_b",
                     "00",
@@ -1688,8 +1689,16 @@ class TestNetworkSettings(BasicSwapFixture):
                     message_nets="smsg",
                     header_signed=header_signed,
                 )
-            assert smsgsend_options[-1].get("smsg_version") == (
-                "2.3" if header_signed else None
+            cursor = self.sc.openDB()
+            try:
+                queued = cursor.execute(
+                    "SELECT smsg FROM smsg_send_queue ORDER BY record_id DESC LIMIT 1"
+                ).fetchone()[0]
+            finally:
+                self.sc.closeDB(cursor, commit=False)
+            assert smsgGetID(queued) == msg_id
+            assert queued[8:10] == (
+                SMSG_VERSION_HEADER_SIGNED if header_signed else SMSG_VERSION_LEGACY
             )
 
         privkey_from, privkey_to = PrivateKey(), PrivateKey()

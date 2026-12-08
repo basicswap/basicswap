@@ -61,6 +61,7 @@ SECP256K1_ORDER_HALF = (
     0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141 // 2
 )
 SMSG_BUCKET_LEN = 60 * 60
+SMSG_DIFFICULTY_MAX_DELTA = 0xFFFF
 SMSG_HDR_LEN = (
     108  # Length of unencrypted header, 4 + 4 + 2 + 1 + 8 + 4 + 16 + 33 + 32 + 4
 )
@@ -128,7 +129,7 @@ def smsgEncrypt(
     deterministic: bool = False,
     payload_format: int = 2,
     smsg_ttl: int = SMSG_MIN_TTL,
-    difficulty_target=0x1EFFFFFF,
+    difficulty_target: int | None = 0x1EFFFFFF,
     smsg_version: bytes = SMSG_VERSION_LEGACY,
 ) -> bytes:
     # assert len(payload) < 128  # Requires lz4 if payload > 128 bytes
@@ -241,14 +242,18 @@ def smsgEncrypt(
         + ciphertext
     )
 
+    if difficulty_target is None:
+        return smsg_message
     return smsgSetPOW(smsg_message, difficulty_target)
 
 
-def smsgSetPOW(smsg_message: bytes, difficulty_target: int) -> bytes:
+def smsgSetPOW(smsg_message: bytes, difficulty_target: int, abort=None) -> bytes:
     ensure(len(smsg_message) > SMSG_HDR_LEN, "smsg_message shorter than header")
     target: int = smsgTargetFromCompact(difficulty_target)
     rest = memoryview(smsg_message)[8:]
     for nonce in range(1 << 32):
+        if abort is not None and nonce & 0xFFFF == 0 and abort.is_set():
+            raise ValueError("Proof of work stopped.")
         nonce_bytes: bytes = nonce.to_bytes(4, byteorder="little")
         m = hmac.new(nonce_bytes * 8, nonce_bytes, "SHA256")
         m.update(rest)
@@ -256,6 +261,18 @@ def smsgSetPOW(smsg_message: bytes, difficulty_target: int) -> bytes:
         if uint256_from_str(pow_hash) <= target:
             return pow_hash[:4] + nonce_bytes + smsg_message[8:]
     raise ValueError("Failed to set POW hash.")
+
+
+def smsgSendWorkAboveLimit(
+    max_send_work: int, difficulty_target: int, min_difficulty: int
+) -> bool:
+    # As Particl's SendWorkAboveLimit: max_send_work is a multiple of the work at the floor, 0 for no limit
+    if max_send_work == 0:
+        return False
+    floor_target: int = smsgTargetFromCompact(
+        min_difficulty - SMSG_DIFFICULTY_MAX_DELTA
+    )
+    return smsgTargetFromCompact(difficulty_target) < floor_target // max_send_work
 
 
 def smsgDecrypt(

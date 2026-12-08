@@ -3423,6 +3423,208 @@ class Test(unittest.TestCase):
         )
         assert uint256_from_str(smsgGetPOWHash(smsg)) <= 0x7F0000 << 216
 
+    def test_smsg_build_then_hash(self):
+        from coincurve import PrivateKey
+        from basicswap.util.smsg import (
+            smsgEncrypt,
+            smsgGetID,
+            smsgSendWorkAboveLimit,
+            smsgSetPOW,
+        )
+
+        args = (
+            bytes.fromhex("01" * 32),
+            PrivateKey(bytes.fromhex("02" * 32)).public_key.format(),
+            b"smsg build then hash",
+        )
+        kwargs = {"smsg_timestamp": 1800000000, "deterministic": True}
+        built = smsgEncrypt(*args, difficulty_target=None, **kwargs)
+        assert built[:8] == bytes(8)
+        hashed = smsgEncrypt(*args, difficulty_target=0x1EFF0000, **kwargs)
+        assert smsgSetPOW(built, 0x1EFF0000) == hashed
+        assert smsgGetID(built) == smsgGetID(hashed)
+
+        stop = threading.Event()
+        stop.set()
+        with self.assertRaises(ValueError):
+            smsgSetPOW(built, 0x1EFF0000, stop)
+
+        # Particl's SendWorkAboveLimit on mainnet: a send compact of 0x1E810000 is 127 times the floor's work
+        assert smsgSendWorkAboveLimit(127, 0x1E810000, 0x1EFFFFFF) is False
+        assert smsgSendWorkAboveLimit(127, 0x1E80FFFF, 0x1EFFFFFF) is True
+        assert smsgSendWorkAboveLimit(127, 0x1E81007E, 0x1EFFFFFF) is False
+        assert smsgSendWorkAboveLimit(0, 0x1E800001, 0x1EFFFFFF) is False
+
+    def test_smsg_send_queue(self):
+        import sqlite3
+        import time
+        from coincurve import PrivateKey
+        from basicswap.basicswap_util import EventLogTypes
+        from basicswap.db import Concepts
+        from basicswap.network.bsx_network import BSXNetwork
+        from basicswap.util import TemporaryError
+        from basicswap.util.smsg import (
+            SMSG_VERSION_LEGACY,
+            smsgGetID,
+            smsgGetPOWHash,
+            smsgTargetFromCompact,
+        )
+
+        class Log:
+            def warning(self, msg):
+                pass
+
+            def debug(self, msg):
+                pass
+
+            def error(self, msg):
+                raise AssertionError(msg)
+
+            def id(self, b):
+                return b.hex()
+
+        class Node(DBMethods, BSXNetwork):
+            logEvent = BasicSwap.logEvent
+            logBidEvent = BasicSwap.logBidEvent
+
+            def __init__(self, sqlite_file):
+                self.sqlite_file = sqlite_file
+                self.mxDB = threading.RLock()
+                self.log = Log()
+                self.chain = "regtest"
+                self.debug = False
+                self.delay_event = threading.Event()
+                self._smsg_send_event = threading.Event()
+                self._smsg_max_send_work = 127
+                self.active_networks = [{"type": "smsg"}]
+                self.known_portals = {}
+                self.num_smsg_messages_sent = 0
+                self.now = int(time.time())
+                self.difficulty = 0x1F0F0000  # Regtest's floor, as a send compact
+                self.refuse_import = set()
+                self.imported = []
+
+            def getTime(self):
+                return self.now
+
+            def logD(self, category, msg):
+                pass
+
+            def logIDM(self, msg_id):
+                return msg_id.hex()
+
+            def notifyBidChanged(self, bid_id):
+                pass
+
+            def getPrivkeyForAddress(self, cursor, addr):
+                return bytes.fromhex("03" * 32)
+
+            def getPubkeyForAddress(self, cursor, addr):
+                return PrivateKey(bytes.fromhex("04" * 32)).public_key.format()
+
+            def callrpc(self, method, params=[], wallet=None, timeout=10):
+                if method == "getblockchaininfo":
+                    return {"time": self.now}
+                if method == "smsggetdifficulty":
+                    return self.difficulty
+                if method == "smsgimport":
+                    smsg = bytes.fromhex(params[0])
+                    if smsgGetID(smsg) in self.refuse_import:
+                        raise ValueError("import refused")
+                    self.imported.append(smsg)
+                    return {}
+                raise AssertionError(method)
+
+        def events():
+            cursor = node.openDB()
+            try:
+                return cursor.execute(
+                    "SELECT linked_id, event_type, event_msg FROM eventlog ORDER BY event_id"
+                ).fetchall()
+            finally:
+                node.closeDB(cursor, commit=False)
+
+        def queued():
+            cursor = node.openDB()
+            try:
+                return [
+                    r[0]
+                    for r in cursor.execute("SELECT linked_id FROM smsg_send_queue")
+                ]
+            finally:
+                node.closeDB(cursor, commit=False)
+
+        def queue(bid_id, difficulty=None):
+            cursor = node.openDB()
+            try:
+                return node.queueSmsg(
+                    "addr_from",
+                    "addr_to",
+                    "aa" * 20,
+                    3600,
+                    cursor,
+                    Concepts.BID,
+                    bid_id,
+                    None,
+                    False,
+                    None,
+                    SMSG_VERSION_LEGACY,
+                    node.difficulty if difficulty is None else difficulty,
+                )
+            finally:
+                node.closeDB(cursor)
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            sqlite_file = os.path.join(tmp_dir, "queue.sqlite")
+            con = sqlite3.connect(sqlite_file)
+            create_db_(con, logging.getLogger())
+            con.close()
+            node = Node(sqlite_file)
+            bid_a, bid_b = bytes((1,)) * 28, bytes((2,)) * 28
+
+            with self.assertRaises(TemporaryError):
+                queue(bid_a, difficulty=0x1F001000)
+            assert queued() == []
+
+            id_a = queue(bid_a)
+            id_b = queue(bid_b)
+            node.refuse_import = {id_a}
+            node.processSmsgSendQueue()
+            assert queued() == [bid_a]
+            assert [smsgGetID(m) for m in node.imported] == [id_b]
+            target = smsgTargetFromCompact(node.difficulty)
+            assert uint256_from_str(smsgGetPOWHash(node.imported[0])) <= target
+            assert events() == [
+                (bid_a, EventLogTypes.SMSG_SEND_FAILED, "import refused, retrying")
+            ]
+            node.processSmsgSendQueue()
+            assert len(events()) == 1
+
+            node.difficulty = 0x1F001000
+            node.processSmsgSendQueue()
+            assert queued() == [bid_a]
+            assert (
+                events()[-1][2] == "difficulty above smsg_max_send_work 127, retrying"
+            )
+
+            node.difficulty = 0x1F0F0000
+            node.refuse_import = set()
+            node.processSmsgSendQueue()
+            assert queued() == []
+            assert [smsgGetID(m) for m in node.imported] == [id_b, id_a]
+            assert node.num_smsg_messages_sent == 2
+
+            id_c = queue(bid_b)
+            node.now = int(time.time()) + 3600
+            node.processSmsgSendQueue()
+            assert queued() == []
+            assert id_c not in [smsgGetID(m) for m in node.imported]
+            assert events()[-1] == (
+                bid_b,
+                EventLogTypes.SMSG_SEND_FAILED,
+                "expired before it was sent",
+            )
+
     def test_db_savepoint(self):
         db_test = DBMethods()
         db_test.sqlite_file = ":memory:"
