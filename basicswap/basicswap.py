@@ -13150,8 +13150,49 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         signed_version, min_version = self.headerSignedVersions(swap_type)
         return min_version >= signed_version
 
+    def knownGoodBidder(self, bid_addr: str, cursor) -> bool:
+        identity = self.queryOne(KnownIdentity, cursor, {"address": bid_addr})
+        if identity is None:
+            return False
+        if identity.automation_override == AutomationOverrideOptions.NEVER_ACCEPT:
+            return False
+        if identity.visibility_override in (
+            VisibilityOverrideOptions.HIDE,
+            VisibilityOverrideOptions.BLOCK,
+        ):
+            return False
+        num_successful: int = identity.num_sent_bids_successful or 0
+        return num_successful >= 1 and num_successful > (
+            identity.num_sent_bids_failed or 0
+        )
+
+    def evictReceivingBid(self, offer_id: bytes, cursor) -> bool:
+        rows = cursor.execute(
+            "SELECT bid_id, bid_addr FROM bids WHERE offer_id = :offer_id AND state = :state ORDER BY created_at ASC",
+            {"offer_id": offer_id, "state": int(BidStates.BID_RECEIVING)},
+        ).fetchall()
+        for bid_id, bid_addr in rows:
+            if self.knownGoodBidder(bid_addr, cursor):
+                continue
+            bid = self.queryOne(Bid, cursor, {"bid_id": bid_id})
+            self.log.info(
+                f"Evicting partially received bid {self.log.id(bid_id)} for a bid from a known bidder, offer {self.log.id(offer_id)}."
+            )
+            self.logEvent(
+                Concepts.BID,
+                bid_id,
+                EventLogTypes.ERROR,
+                "Evicted for a known bidder (partially received bid)",
+                cursor,
+            )
+            bid.setState(BidStates.BID_ERROR)
+            self.updateDB(bid, cursor, ["bid_id"])
+            return True
+        return False
+
     def receivingBidsFull(self, offer_id: bytes, bid_addr: str) -> bool:
         cursor = self.openDB()
+        evicted: bool = False
         try:
             query: str = (
                 "SELECT COUNT(*) FROM bids WHERE offer_id = :offer_id AND state = :state"
@@ -13159,18 +13200,26 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             query_data: dict = {
                 "offer_id": offer_id,
                 "state": int(BidStates.BID_RECEIVING),
+                "bid_addr": bid_addr,
             }
             if (
-                cursor.execute(query, query_data).fetchone()[0]
-                >= self.max_receiving_bids
+                cursor.execute(
+                    query + " AND bid_addr = :bid_addr", query_data
+                ).fetchone()[0]
+                >= self.max_receiving_bids_per_sender
             ):
                 return True
-            query += " AND bid_addr = :bid_addr"
-            query_data["bid_addr"] = bid_addr
-            num_receiving: int = cursor.execute(query, query_data).fetchone()[0]
-            return num_receiving >= self.max_receiving_bids_per_sender
+            if (
+                cursor.execute(query, query_data).fetchone()[0]
+                < self.max_receiving_bids
+            ):
+                return False
+            evicted = self.knownGoodBidder(bid_addr, cursor) and self.evictReceivingBid(
+                offer_id, cursor
+            )
+            return not evicted
         finally:
-            self.closeDB(cursor, commit=False)
+            self.closeDB(cursor, commit=evicted)
 
     def addRecvBidNetworkLink(self, msg, bid_id, cursor=None):
         if "chat_type" not in msg or msg["chat_type"] != "direct":
