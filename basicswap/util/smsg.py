@@ -241,17 +241,20 @@ def smsgEncrypt(
         + ciphertext
     )
 
+    return smsgSetPOW(smsg_message, difficulty_target)
+
+
+def smsgSetPOW(smsg_message: bytes, difficulty_target: int) -> bytes:
+    ensure(len(smsg_message) > SMSG_HDR_LEN, "smsg_message shorter than header")
     target: int = smsgTargetFromCompact(difficulty_target)
-    for i in range(10000000):
-        pow_hash = smsgGetPOWHash(smsg_message)
-        if uint256_from_str(pow_hash) > target:
-            smsg_nonce = (int.from_bytes(smsg_nonce, byteorder="little") + 1).to_bytes(
-                4, byteorder="little"
-            )
-            smsg_message = pow_hash[:4] + smsg_nonce + smsg_message[8:]
-            continue
-        smsg_message = pow_hash[:4] + smsg_message[4:]
-        return smsg_message
+    rest = memoryview(smsg_message)[8:]
+    for nonce in range(1 << 32):
+        nonce_bytes: bytes = nonce.to_bytes(4, byteorder="little")
+        m = hmac.new(nonce_bytes * 8, nonce_bytes, "SHA256")
+        m.update(rest)
+        pow_hash: bytes = m.digest()
+        if uint256_from_str(pow_hash) <= target:
+            return pow_hash[:4] + nonce_bytes + smsg_message[8:]
     raise ValueError("Failed to set POW hash.")
 
 
