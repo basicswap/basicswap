@@ -13,12 +13,19 @@ coin A lock tx must only be sent from the expected bid state.
 import unittest
 from types import SimpleNamespace
 
-from basicswap.basicswap import BasicSwap
+from coincurve.keys import PrivateKey
+
+from basicswap.basicswap import BasicSwap, PROTOCOL_VERSION_ADAPTOR_SIG
 from basicswap.basicswap_util import (
     BidStates,
+    MessageTypes,
+    SwapTypes,
 )
 from basicswap.chainparams import Coins
+from basicswap.interface.part.part import PARTInterface
 from basicswap.messages_npb import XmrBidLockTxSigsMessage
+from basicswap.util.smsg import SMSG_VERSION_HEADER_SIGNED, smsgDecrypt, smsgEncrypt
+from tests.basicswap.util.common import REQUIRED_SETTINGS
 
 BID_ID = b"b" * 28
 
@@ -71,31 +78,44 @@ def make_offer():
         coin_from=int(Coins.BTC),
         coin_to=int(Coins.PART),
         offer_id=b"offer",
-        swap_type=None,
+        swap_type=SwapTypes.XMR_SWAP,
+        protocol_version=PROTOCOL_VERSION_ADAPTOR_SIG,
     )
 
 
 class TestAdsRecoveryReplayedSigs(unittest.TestCase):
     def make_sigs_msg_client(self, bid):
         sc = base_swap_client()
+        sc._smsg_payload_version = 2
         xmr_swap = SimpleNamespace()
         offer = make_offer()
-        offer.addr_from = "addr_offerer"
         offer.was_sent = False
         xmr_offer = SimpleNamespace()
+
+        settings = {"rpcport": 0, "rpcauth": "none"}
+        settings.update(REQUIRED_SETTINGS)
+        ci_part = PARTInterface(settings, "regtest")
+        k_bidder = PrivateKey()
+        k_offerer = PrivateKey()
+        bid.bid_addr = ci_part.pubkey_to_address(k_bidder.public_key.format())
+        offer.addr_from = ci_part.pubkey_to_address(k_offerer.public_key.format())
 
         msg_buf = XmrBidLockTxSigsMessage(
             bid_msg_id=BID_ID,
             af_lock_refund_spend_tx_esig=b"\x01" * 32,
             af_lock_refund_tx_sig=b"\x02" * 32,
         )
-        msg = {
-            "msgid": "aa" * 28,
-            "to": "addr_offerer",
-            "from": "addr_bidder",
-            "hex": "00" + msg_buf.to_bytes().hex() + "00",
-        }
-        sc.getSmsgMsgBytes = lambda m: msg_buf.to_bytes()
+        smsg = smsgEncrypt(
+            k_bidder.secret,
+            k_offerer.public_key.format(),
+            bytes((MessageTypes.XMR_BID_TXN_SIGS_FL,)) + msg_buf.to_bytes(),
+            smsg_version=SMSG_VERSION_HEADER_SIGNED,
+        )
+        # As decryptSimplexMsg hands it on
+        msg = smsgDecrypt(k_offerer.secret, smsg, output_dict=True)
+        msg["from"] = ci_part.pubkey_to_address(bytes.fromhex(msg["pubkey_from"]))
+        msg["to"] = offer.addr_from
+        msg["msg_net"] = "simplex"
         sc.getXmrBid = lambda bid_id: (bid, xmr_swap)
         sc.getXmrOffer = lambda offer_id: (offer, xmr_offer)
         sc.ci = lambda coin: SimpleNamespace(curve_type=lambda: None)
@@ -109,11 +129,11 @@ class TestAdsRecoveryReplayedSigs(unittest.TestCase):
             state=BidStates.XMR_SWAP_MSG_SCRIPT_LOCK_TX_SIGS,
             was_sent=False,
             was_received=True,
-            bid_addr="addr_bidder",
+            protocol_version=PROTOCOL_VERSION_ADAPTOR_SIG,
         )
         sc, msg = self.make_sigs_msg_client(bid)
 
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(ValueError, "Invalid state for bid"):
             sc.processXmrBidCoinALockSigs(msg)
 
         # The state guard must reject the replay without erroring the bid.

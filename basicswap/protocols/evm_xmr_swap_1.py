@@ -237,13 +237,13 @@ def _gasRequest(self, evm_coin) -> int:
 
 
 def _assemblePeerDleag(
-    self, ci_xmr, cursor, bid, evm_swap, msg_type, addr_from, addr_to
+    self, ci_xmr, cursor, bid, evm_swap, msg_type, addr_from, addr_to, header_signed
 ) -> None:
     if ci_xmr.curve_type() != Curves.ed25519:
         return
     if len(evm_swap.peer_dleag) < ci_xmr.lengthDLEAG():
         evm_swap.peer_dleag += self.splitDleag(
-            cursor, bid.bid_id, msg_type, addr_from, addr_to, evm_swap
+            cursor, bid.bid_id, msg_type, addr_from, addr_to, evm_swap, header_signed
         )
 
 
@@ -622,6 +622,7 @@ def processEvmXmrBid(self, msg) -> None:
     offer = self.getOffer(offer_id)
     ensure(offer and offer.was_sent, f"Offer not found: {self.log.id(offer_id)}")
     ensure(offer.swap_type == SwapTypes.EVM_XMR_SWAP, "Bid/offer swap type mismatch")
+    self.ensureHeaderSigned(msg, offer, bid_data.protocol_version)
     bid_rate: int = self.validateIncomingBid(msg, offer, bid_data, now)
     ensure(
         bid_data.protocol_version >= MINPROTO_VERSION_EVM_XMR,
@@ -708,6 +709,7 @@ def receiveEvmXmrBid(self, bid, cursor) -> None:
         XmrSplitMsgTypes.BID,
         bid.bid_addr,
         offer.addr_from,
+        self.headerSignedForPeers(offer, bid),
     )
     _checkPeerKeys(self, ci_xmr, evm_swap, peer_is_evm, offer.offer_id)
 
@@ -859,6 +861,7 @@ def processEvmXmrBidAccept(self, msg) -> None:
         ensure(bid.state == BidStates.BID_SENT, f"Unexpected bid state {bid.state}")
         offer = self.queryOne(Offer, cursor, {"offer_id": bid.offer_id})
         ensure(offer, f"Offer not found: {self.log.id(bid.offer_id)}.")
+        self.ensureHeaderSigned(msg, offer, bid.protocol_version)
         ensure(msg["to"] == bid.bid_addr, "Received on incorrect address")
         ensure(msg["from"] == offer.addr_from, "Sent from incorrect address")
         ensure(len(msg_data.kbs_dleag) <= 16000, "Invalid kbs_dleag size")
@@ -906,6 +909,7 @@ def receiveEvmXmrBidAccept(self, bid, cursor) -> None:
         XmrSplitMsgTypes.BID_ACCEPT,
         offer.addr_from,
         bid.bid_addr,
+        self.headerSignedForPeers(offer, bid),
     )
     _checkPeerKeys(self, ci_xmr, evm_swap, peer_is_evm, offer.offer_id)
     _checkDistinctKeys(self, ci_xmr, evm_swap)
@@ -939,6 +943,7 @@ def processEvmXmrLock(self, msg) -> None:
         ensure(evm_swap, f"EVM<->XMR swap not found: {self.log.id(bid_id)}.")
         offer = self.queryOne(Offer, cursor, {"offer_id": bid.offer_id})
         ensure(offer, f"Offer not found: {self.log.id(bid.offer_id)}.")
+        self.ensureHeaderSigned(msg, offer, bid.protocol_version)
         ensure(weAreEvmSide(self, offer, bid) is False, "Lock msg for EVM side")
         addr_from: str = offer.addr_from if bid.was_sent else bid.bid_addr
         addr_to: str = bid.bid_addr if bid.was_sent else offer.addr_from

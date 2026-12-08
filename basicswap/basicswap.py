@@ -13150,6 +13150,15 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         signed_version, min_version = self.headerSignedVersions(swap_type)
         return min_version >= signed_version
 
+    def ensureHeaderSigned(self, msg, offer, bid_protocol_version: int) -> None:
+        signed_version, _ = self.headerSignedVersions(offer.swap_type)
+        if min(offer.protocol_version or 0, bid_protocol_version or 0) < signed_version:
+            return
+        ensure(
+            msg.get("smsg_version") == SMSG_VERSION_HEADER_SIGNED,
+            "Swap message between peers at the new protocol versions is not smsg 2.3",
+        )
+
     def knownGoodBidder(self, bid_addr: str, cursor) -> bool:
         identity = self.queryOne(KnownIdentity, cursor, {"address": bid_addr})
         if identity is None:
@@ -13270,6 +13279,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         offer_id = bid_data.offer_msg_id
         offer = self.getOffer(offer_id)
         ensure(offer and offer.was_sent, "Unknown offer")
+        self.ensureHeaderSigned(msg, offer, bid_data.protocol_version)
 
         ensure(offer.state == OfferStates.OFFER_RECEIVED, "Bad offer state")
         ensure(msg["to"] == offer.addr_from, "Received on incorrect address")
@@ -13421,6 +13431,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         bid, offer = self.getBidAndOffer(bid_id)
         ensure(bid is not None and bid.was_sent is True, "Unknown bid_id")
         ensure(offer, f"Offer not found: {self.log.id(bid.offer_id)}.")
+        self.ensureHeaderSigned(msg, offer, bid.protocol_version)
 
         ensure(bid.expire_at > now + self._bid_expired_leeway, "Bid expired")
         ensure(msg["to"] == bid.bid_addr, "Received on incorrect address")
@@ -13561,6 +13572,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     addr_expect_from,
                     addr_expect_to,
                     xmr_swap,
+                    self.headerSignedForPeers(offer, bid),
                 )
 
             if not ci_to.verifyDLEAG(xmr_swap.kbsf_dleag):
@@ -13643,6 +13655,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     addr_from,
                     addr_to,
                     xmr_swap,
+                    self.headerSignedForPeers(offer, bid),
                 )
             if not ci_to.verifyDLEAG(xmr_swap.kbsl_dleag):
                 raise ValueError("Invalid DLEAG proof.")
@@ -13736,6 +13749,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         offer, xmr_offer = self.getXmrOffer(offer_id)
         ensure(offer and offer.was_sent, f"Offer not found: {self.log.id(offer_id)}")
         ensure(offer.swap_type == SwapTypes.XMR_SWAP, "Bid/offer swap type mismatch")
+        self.ensureHeaderSigned(msg, offer, bid_data.protocol_version)
         ensure(xmr_offer, f"Adaptor-sig offer not found: {self.log.id(offer_id)}")
         if offer.protocol_version < MINPROTO_VERSION_ADAPTOR_SIG:
             raise IncompatibleProtocol(
@@ -13870,6 +13884,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
 
         offer, xmr_offer = self.getXmrOffer(bid.offer_id)
         ensure(offer, f"Offer not found: {self.log.id(bid.offer_id)}.")
+        self.ensureHeaderSigned(msg, offer, bid.protocol_version)
         ensure(xmr_offer, f"Adaptor-sig offer not found: {self.log.id(bid.offer_id)}.")
 
         reverse_bid: bool = self.is_reverse_ads_bid(offer.coin_from, offer.coin_to)
@@ -15742,6 +15757,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
 
         offer, xmr_offer = self.getXmrOffer(bid.offer_id)
         ensure(offer, f"Offer not found: {self.log.id(bid.offer_id)}.")
+        self.ensureHeaderSigned(msg, offer, bid.protocol_version)
         ensure(xmr_offer, f"Adaptor-sig offer not found: {self.log.id(bid.offer_id)}.")
 
         reverse_bid: bool = self.is_reverse_ads_bid(offer.coin_from, offer.coin_to)
@@ -15897,6 +15913,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
 
         offer, xmr_offer = self.getXmrOffer(bid.offer_id)
         ensure(offer, f"Offer not found: {self.log.id(bid.offer_id)}.")
+        self.ensureHeaderSigned(msg, offer, bid.protocol_version)
         ensure(xmr_offer, f"Adaptor-sig offer not found: {self.log.id(bid.offer_id)}.")
 
         reverse_bid: bool = self.is_reverse_ads_bid(offer.coin_from, offer.coin_to)
@@ -15962,7 +15979,14 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         self.swaps_in_progress[bid_id] = (bid, offer)
 
     def splitDleag(
-        self, cursor, bid_id: bytes, msg_type, addr_from: str, addr_to: str, xmr_swap
+        self,
+        cursor,
+        bid_id: bytes,
+        msg_type,
+        addr_from: str,
+        addr_to: str,
+        xmr_swap,
+        header_signed: bool,
     ) -> bytes:
         q = self.query(
             XmrSplitData,
@@ -15975,7 +15999,12 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             },
             order_by={"msg_sequence": "asc"},
         )
-        return b"".join(row.dleag for row in q if self.splitDataBelongs(row, xmr_swap))
+        return b"".join(
+            row.dleag
+            for row in q
+            if self.splitDataBelongs(row, xmr_swap)
+            and (not header_signed or row.smsg_version == SMSG_VERSION_HEADER_SIGNED)
+        )
 
     def splitDataBelongs(self, row, xmr_swap) -> bool:
         # Chunks from a peer before PROTOCOL_VERSION_SPLIT_PARENT carry no parent
@@ -16132,6 +16161,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 dbr.addr_from = msg["from"]
                 dbr.addr_to = msg["to"]
                 dbr.bid_id = msg_data.msg_id
+                dbr.smsg_version = msg.get("smsg_version")
                 dbr.msg_type = msg_data.msg_type
                 dbr.msg_sequence = msg_data.sequence
                 dbr.dleag = msg_data.dleag
@@ -16166,6 +16196,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
 
         offer, xmr_offer = self.getXmrOffer(bid.offer_id)
         ensure(offer, f"Offer not found: {self.log.id(bid.offer_id)}.")
+        self.ensureHeaderSigned(msg, offer, bid.protocol_version)
         ensure(xmr_offer, f"Adaptor-sig offer not found: {self.log.id(bid.offer_id)}.")
 
         reverse_bid: bool = self.is_reverse_ads_bid(offer.coin_from, offer.coin_to)
@@ -16269,6 +16300,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         offer, xmr_offer = self.getXmrOffer(offer_id)
         ensure(offer and offer.was_sent, f"Offer not found: {self.log.id(offer_id)}")
         ensure(offer.swap_type == SwapTypes.XMR_SWAP, "Bid/offer swap type mismatch")
+        self.ensureHeaderSigned(msg, offer, bid_data.protocol_version)
         ensure(xmr_offer, f"Adaptor-sig offer not found: {self.log.id(offer_id)}")
         if offer.protocol_version < MINPROTO_VERSION_ADAPTOR_SIG:
             raise IncompatibleProtocol(
@@ -16393,6 +16425,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
 
         offer, xmr_offer = self.getXmrOffer(bid.offer_id)
         ensure(offer, f"Offer not found: {self.log.id(bid.offer_id)}")
+        self.ensureHeaderSigned(msg, offer, bid.protocol_version)
         ensure(xmr_offer, f"Adaptor-sig offer not found: {self.log.id(bid.offer_id)}")
         reverse_bid: bool = self.is_reverse_ads_bid(offer.coin_from, offer.coin_to)
         ensure(reverse_bid is True, f"Offer: {self.log.id(bid.offer_id)} not reversed")
@@ -16569,6 +16602,9 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             network_type: str = msg.get("msg_net", "smsg")
             if network_type == "smsg":
                 self.num_smsg_messages_received += 1
+                msg["smsg_version"] = (
+                    bytes.fromhex(msg["version"]) if "version" in msg else None
+                )
             elif network_type in ("simplex", "nostr"):
                 pass  # Counted when parsed
             else:

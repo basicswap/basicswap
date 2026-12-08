@@ -12,7 +12,7 @@ import time
 from contextlib import contextmanager
 from enum import IntEnum, auto
 
-CURRENT_DB_VERSION = 44
+CURRENT_DB_VERSION = 45
 CURRENT_DB_DATA_VERSION = 11
 
 
@@ -611,6 +611,7 @@ class XmrSplitData(Table):
     dleag = Column("blob")
     created_at = Column("integer")
     parent_msg_id = Column("blob")
+    smsg_version = Column("blob")
 
     index = Index("xmr_split_data_bid_id_index", "bid_id")
 
