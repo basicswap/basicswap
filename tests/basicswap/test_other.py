@@ -4622,6 +4622,136 @@ class Test(unittest.TestCase):
             assert os.listdir(tmp_dir) == ["bitcoin"]
             assert not os.path.lexists(os.path.join(data_dir, "blocks", "up"))
 
+    def test_smsg_2_3(self):
+        import hmac
+
+        from Crypto.Cipher import AES
+
+        from basicswap.util.smsg import (
+            SMSG_VERSION_BOUND,
+            SMSG_VERSION_HEADER_SIGNED,
+            SMSG_VERSION_LEGACY,
+            aes_pad,
+            aes_unpad,
+            smsgDecrypt,
+            smsgEncrypt,
+        )
+
+        k_from = PrivateKey()
+        k_to = PrivateKey()
+        pubkey_to = k_to.public_key.format()
+        payload = bytes((1,)) + secrets.token_bytes(40)
+
+        for version in (
+            SMSG_VERSION_LEGACY,
+            SMSG_VERSION_BOUND,
+            SMSG_VERSION_HEADER_SIGNED,
+        ):
+            smsg = smsgEncrypt(k_from.secret, pubkey_to, payload, smsg_version=version)
+            assert smsg[8:10] == version
+            msg = smsgDecrypt(k_to.secret, smsg, output_dict=True)
+            assert msg["smsg_version"] == version
+            assert bytes.fromhex(msg["hex"]) == payload
+            assert bytes.fromhex(msg["pubkey_from"]) == k_from.public_key.format()
+
+        with self.assertRaisesRegex(ValueError, "2.3 needs payload format 2"):
+            smsgEncrypt(
+                k_from.secret,
+                pubkey_to,
+                payload,
+                payload_format=1,
+                smsg_version=SMSG_VERSION_HEADER_SIGNED,
+            )
+
+        def rewrap(smsg: bytes, change_plaintext=None, change_header=None) -> bytes:
+            # What the holder of the recipient key can do: decrypt, change, encrypt and mac again
+            h = hashlib.sha512(k_to.ecdh(smsg[39:72])).digest()
+            key_e, key_m = h[:32], h[32:]
+            iv = smsg[23:39]
+            padded = AES.new(key_e, AES.MODE_CBC, iv).decrypt(smsg[108:])
+            if change_plaintext is not None:
+                padded = change_plaintext(padded)
+            ciphertext = AES.new(key_e, AES.MODE_CBC, iv).encrypt(padded)
+            header = bytearray(smsg[:108])
+            if change_header is not None:
+                change_header(header)
+            header[104:108] = len(ciphertext).to_bytes(4, "little")
+            mac_data = bytes(header[8:72]) + bytes(header[104:108]) + ciphertext
+            header[72:104] = hmac.new(key_m, mac_data, "sha256").digest()
+            return bytes(header) + ciphertext
+
+        def unpadded(change):
+            def f(padded: bytes) -> bytes:
+                plaintext = bytearray(aes_unpad(padded))
+                change(plaintext)
+                return aes_pad(bytes(plaintext))
+
+            return f
+
+        def set_byte(ofs: int, value: int):
+            def f(p: bytearray) -> None:
+                p[ofs] = value
+
+            return f
+
+        def high_s(p: bytearray) -> None:
+            order = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141
+            s = int.from_bytes(p[55:87], "big")
+            p[55:87] = (order - s).to_bytes(32, "big")
+            p[22] = 31 + ((p[22] - 31) ^ 1)
+
+        def legacy_format(p: bytearray) -> None:
+            p[0:2] = bytes((0x38,))
+
+        def extra_pad_block(padded: bytes) -> bytes:
+            plaintext = aes_unpad(padded)
+            c = 16 - len(plaintext) % 16
+            return plaintext + bytes(c + 15) + bytes((c + 16,))
+
+        smsg = smsgEncrypt(
+            k_from.secret, pubkey_to, payload, smsg_version=SMSG_VERSION_HEADER_SIGNED
+        )
+        msg = smsgDecrypt(k_to.secret, rewrap(smsg), output_dict=True)
+        assert msg["msgid"] == smsgDecrypt(k_to.secret, smsg, output_dict=True)["msgid"]
+
+        h = hashlib.sha512(k_to.ecdh(smsg[39:72])).digest()
+        plaintext = aes_unpad(
+            AES.new(h[:32], AES.MODE_CBC, smsg[23:39]).decrypt(smsg[108:])
+        )
+        recovery_byte = plaintext[22]
+        length_byte = plaintext[87]
+        for name, change, error in (
+            (
+                "recovery byte + 8",
+                unpadded(set_byte(22, recovery_byte + 8)),
+                "recovery byte",
+            ),
+            (
+                "uncompressed key marker",
+                unpadded(set_byte(22, recovery_byte - 4)),
+                "recovery byte",
+            ),
+            ("high s", unpadded(high_s), "signature s"),
+            ("length field", unpadded(set_byte(87, length_byte + 1)), "length"),
+            ("byte past the length", unpadded(lambda p: p.append(0)), "length"),
+            ("compression flag", unpadded(set_byte(1, 1)), "payload format 2"),
+            ("legacy format", unpadded(legacy_format), "payload format 2"),
+            ("padding", extra_pad_block, "padding"),
+        ):
+            with self.assertRaisesRegex(ValueError, error, msg=name):
+                smsgDecrypt(k_to.secret, rewrap(smsg, change_plaintext=change))
+
+        def relabel_2_2(header: bytearray) -> None:
+            header[9] = 2
+
+        with self.assertRaisesRegex(ValueError, "Mismatched pubkeyhash from"):
+            smsgDecrypt(k_to.secret, rewrap(smsg, change_header=relabel_2_2))
+
+        ttl_changed = bytearray(smsg)
+        ttl_changed[19] ^= 1
+        with self.assertRaisesRegex(ValueError, "Mismatched MAC"):
+            smsgDecrypt(k_to.secret, bytes(ttl_changed))
+
 
 if __name__ == "__main__":
     unittest.main()
