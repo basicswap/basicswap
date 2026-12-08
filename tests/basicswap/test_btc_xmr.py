@@ -792,7 +792,7 @@ class TestFunctions(BaseTest):
             assert len(redeemed_txid) == 64
 
     def do_test_04_follower_recover_b_lock_tx(
-        self, coin_from, coin_to, lock_value: int = 32
+        self, coin_from, coin_to, lock_value: int = 64
     ):
         logging.info(
             f"---------- Test {coin_from.name} to {coin_to.name} follower recovers coin b lock tx"
