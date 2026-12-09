@@ -3372,7 +3372,6 @@ class Test(unittest.TestCase):
 
         sc = BasicSwap.__new__(BasicSwap)
         sc.getPubkeyForAddress = lambda cursor, addr: bytes(33)
-        sc._smsg_add_to_outbox = True
         sc.debug_logs = False
         sc.num_smsg_messages_sent = 0
 

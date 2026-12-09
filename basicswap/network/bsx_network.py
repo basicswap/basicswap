@@ -106,7 +106,6 @@ class BSXNetwork:
     def __init__(self, data_dir, settings, **kwargs):
         self._bridge_networks = self.settings.get("bridge_networks", False)
         self._use_direct_message_routes = True
-        self._smsg_add_to_outbox = self.settings.get("smsg_add_to_outbox", False)
         self._have_smsg_rpc = False  # Set in startNetworks
         self._smsg_send_event = threading.Event()
         self._privkey_cache = OrderedDict()
@@ -914,12 +913,11 @@ class BSXNetwork:
             "ttl_is_seconds": True,
             "payload_format_version": 2,
             "compression": 0,
+            "savemsg": False,
         }
         if smsg_version == SMSG_VERSION_HEADER_SIGNED:
             options["smsg_version"] = "2.3"
         send_to = self.getPubkeyForAddress(cursor, addr_to).hex()
-        if self._smsg_add_to_outbox is False:
-            options["savemsg"] = False
 
         ro = None
         try:
