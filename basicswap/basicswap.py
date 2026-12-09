@@ -5110,7 +5110,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
 
             offer.active_ind = 3
             self.updateDB(
-                Offer,
+                offer,
                 cursor,
                 [
                     "offer_id",
