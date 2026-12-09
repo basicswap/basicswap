@@ -1678,7 +1678,6 @@ class TestNetworkSettings(BasicSwapFixture):
                 ),
                 mock.patch.object(self.sc, "_have_smsg_rpc", True, create=True),
                 mock.patch.object(self.sc, "_smsg_payload_version", 2, create=True),
-                mock.patch.object(self.sc, "_can_use_smsg_payload2", True, create=True),
             ):
                 msg_id = self.sc.sendMessage(
                     "addr_a",

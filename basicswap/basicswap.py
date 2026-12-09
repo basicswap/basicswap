@@ -1751,9 +1751,8 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             "encoding": "hex",
             "max_results": self._smsg_rpc_bulk_limit,
             "offset": 0,
+            "pubkey_from": True,
         }
-        if self._can_use_smsg_payload2:
-            options["pubkey_from"] = True
         nm: int = 0
         while True:
             # Reading an smsg sets it read, but only if it decrypted ("hex" present).

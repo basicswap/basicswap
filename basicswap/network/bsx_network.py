@@ -180,21 +180,11 @@ class BSXNetwork:
         if len(network_config_list) < 1:
             network_config_list = [{"type": "smsg", "enabled": True}]
 
-        self._can_use_smsg_payload2 = False
-        if (
-            Coins.PART in self.coin_clients
-            and self.coin_clients[Coins.PART]["core_version"] > 23020700
-        ):
-            self._can_use_smsg_payload2 = True
-
-        self.log.debug(f'"can_use_smsg_payload2": {self._can_use_smsg_payload2}')
         # Set smsg_payload_version automatically if it's unset
         was_set: bool = False
         if self._smsg_payload_version == 0:
             self._smsg_payload_version = int(
-                self.settings.get(
-                    "smsg_payload_version", 2 if self._can_use_smsg_payload2 else 1
-                )
+                self.settings.get("smsg_payload_version", 2)
             )
             was_set = True
         self.log.debug(
@@ -225,8 +215,7 @@ class BSXNetwork:
         if have_smsg:
             self._have_smsg_rpc = True
             self.callrpc("smsgoptions", ["set", "newAddressAnon", False])
-            if self._can_use_smsg_payload2:
-                self.callrpc("smsgoptions", ["set", "addReceivedPubkeys", False])
+            self.callrpc("smsgoptions", ["set", "addReceivedPubkeys", False])
             smsg_options = self.callrpc("smsgoptions", ["list"])["options"]
             if any(o["name"] == "maxSendWork" for o in smsg_options):
                 self.callrpc(
@@ -972,10 +961,7 @@ class BSXNetwork:
         if use_payload_version >= 2:
             options["payload_format_version"] = 2
             options["compression"] = 0
-        if self._can_use_smsg_payload2:
-            send_to = self.getPubkeyForAddress(cursor, addr_to).hex()
-        else:
-            send_to = addr_to
+        send_to = self.getPubkeyForAddress(cursor, addr_to).hex()
         if self._smsg_add_to_outbox is False:
             options["savemsg"] = False
 
@@ -1417,9 +1403,7 @@ class BSXNetwork:
             return  # TODO: Switch to paid?
 
         msg_id = message[2:]
-        options = {"encoding": "hex", "setread": True}
-        if self._can_use_smsg_payload2:
-            options["pubkey_from"] = True
+        options = {"encoding": "hex", "setread": True, "pubkey_from": True}
         num_tries = 5
         for i in range(num_tries + 1):
             try:
@@ -1853,9 +1837,8 @@ class BSXNetwork:
                     "encoding": "hex",
                     "updatestatus": True,
                     "max_results": self._smsg_rpc_bulk_limit,
+                    "pubkey_from": True,
                 }
-                if self._can_use_smsg_payload2:
-                    options["pubkey_from"] = True
                 msgs = self.callrpc(
                     "smsginbox",
                     ["unread", "", options],
