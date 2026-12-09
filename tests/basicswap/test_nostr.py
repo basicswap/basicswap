@@ -2088,7 +2088,10 @@ class TestNostrHandshake(BasicSwapFixture):
 
         now = self.sc.getTime()
         offer = SimpleNamespace(
-            offer_id=self.offer_id, addr_from=self.OFFER_ADDR, expire_at=now + 3600
+            offer_id=self.offer_id,
+            addr_from=self.OFFER_ADDR,
+            expire_at=now + 3600,
+            was_sent=True,
         )
         net_i = SimpleNamespace(pubkey=self.OFFERER_PUBKEY)
         req_data = {
@@ -2189,7 +2192,10 @@ class TestNostrHandshake(BasicSwapFixture):
 
         now = self.sc.getTime()
         offer = SimpleNamespace(
-            offer_id=self.offer_id, addr_from=self.OFFER_ADDR, expire_at=now + 3600
+            offer_id=self.offer_id,
+            addr_from=self.OFFER_ADDR,
+            expire_at=now + 3600,
+            was_sent=True,
         )
         net_i = SimpleNamespace(pubkey=self.OFFERER_PUBKEY)
         for bad_pubkey in ("zz" * 32, "ab" * 31, 12):

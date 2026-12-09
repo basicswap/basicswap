@@ -16543,6 +16543,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             cursor = self.openDB()
             offer = self.getOffer(offer_id, cursor)
             ensure(offer, f"Offer not found: {self.log.id(offer_id)}.")
+            ensure(offer.was_sent, "Offer is not ours")
             ensure(offer.expire_at > self.getTime(), "Offer has expired")
             ensure(msg["from"] == bidder_addr, "Mismatched from address")
             ensure(msg["to"] == offer.addr_from, "Mismatched to address")
