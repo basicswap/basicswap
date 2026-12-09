@@ -9,12 +9,13 @@ import os
 from basicswap.interface.dash.chainparams import params
 from basicswap.interface.prepare_util import CoinPrepareModule, PrepareContext
 
-DASH_VERSION = os.getenv("DASH_VERSION", "24.0.0")
+DASH_VERSION = os.getenv("DASH_VERSION", "24.0.5")
 DASH_VERSION_TAG = os.getenv("DASH_VERSION_TAG", "")
 dash_signers = {
     "pasta": (
         "29590362EC878A81FD3C202B52527BEDABE87984",
         "02B8E7D002167C8B451AF05FE2F3D7916E722D38",
+        "D7E6BFBF42F2156438576D82B5675DB01F917CFA",
     ),
     "UdjinM6": ("3F5D48C9F00293CD365A3A9883592BD1400D58D9",),
 }
@@ -76,7 +77,7 @@ class DASHPrepare(CoinPrepareModule):
 
     def getPubkeyUrls(self, ctx: PrepareContext) -> list:
         return [
-            "https://raw.githubusercontent.com/dashpay/dash/master/contrib/gitian-keys/pasta.pgp"
+            "https://raw.githubusercontent.com/dashpay/guix.sigs/master/builder-keys/pasta.pgp"
         ]
 
     def getExtractPath(
