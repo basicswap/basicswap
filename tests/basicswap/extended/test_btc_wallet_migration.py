@@ -12,7 +12,7 @@ descriptor wallets on the current Core release.
 export TEST_BIN_PATH=~/tmp/bsx_bins
 basicswap-prepare --preparebinonly --bindir=${TEST_BIN_PATH} --withcoins=bitcoin
 export TEST_BTC_LEGACY_BIN_PATH=~/tmp/bsx_bins_btc29
-export TEST_BTC_LEGACY_VERSION=29.4
+export TEST_BTC_LEGACY_VERSION=29.5
 BITCOIN_VERSION=${TEST_BTC_LEGACY_VERSION} basicswap-prepare --preparebinonly --bindir=${TEST_BTC_LEGACY_BIN_PATH} --withcoins=bitcoin
 
 python tests/basicswap/extended/test_btc_wallet_migration.py
@@ -43,7 +43,7 @@ from tests.basicswap.util.common import (
 
 bin_path = os.path.expanduser(os.getenv("TEST_BIN_PATH", ""))
 legacy_bin_path = os.path.expanduser(os.getenv("TEST_BTC_LEGACY_BIN_PATH", ""))
-legacy_version = os.getenv("TEST_BTC_LEGACY_VERSION", "29.4")
+legacy_version = os.getenv("TEST_BTC_LEGACY_VERSION", "29.5")
 test_base_path = os.path.expanduser(
     os.getenv("TEST_PATH", "/tmp/test_basicswap_btc_migration")
 )

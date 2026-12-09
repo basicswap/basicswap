@@ -19,9 +19,9 @@ from basicswap.interface.prepare_util import (
     readClearsigned,
 )
 
-BITCOIN_VERSION = os.getenv("BITCOIN_VERSION", "31.1")
+BITCOIN_VERSION = os.getenv("BITCOIN_VERSION", "31.3")
 BITCOIN_VERSION_TAG = os.getenv("BITCOIN_VERSION_TAG", "")
-BITCOIN_LEGACY_VERSION = os.getenv("BITCOIN_LEGACY_VERSION", "29.4")
+BITCOIN_LEGACY_VERSION = os.getenv("BITCOIN_LEGACY_VERSION", "29.5")
 bitcoin_signers = {
     "laanwj": ("9DEAE0DC7063249FB05474681E4AED62986CD25D",),
     "hebasto": ("D1DBF2C4B96F2DEBF4C16654410108112E7EA81F",),
