@@ -141,6 +141,10 @@ def decode_tx(raw: bytes) -> dict:
     return tx
 
 
+class NoChainIdError(TemporaryError):
+    """An endpoint's eth_chainId reply held no chain id, it is asked again later."""
+
+
 class WrongChainError(Exception):
     pass
 
@@ -228,8 +232,14 @@ class FailoverProvider:
         if self._chain_id is None or i in self._chain_ok:
             return
         if i not in self._wrong_chain:
-            result = self.providers[i].make_request("eth_chainId", []).get("result")
-            node_chain = None if result is None else int(result, 16)
+            response = self.providers[i].make_request("eth_chainId", [])
+            result = response.get("result") if isinstance(response, dict) else None
+            try:
+                node_chain: int = int(result, 16)
+            except (TypeError, ValueError):
+                raise NoChainIdError(
+                    f"{self.providers[i].endpoint_uri} gave no chain id: {result!r:.64}"
+                )
             if node_chain == self._chain_id:
                 self._chain_ok.add(i)
                 return
@@ -248,7 +258,7 @@ class FailoverProvider:
             try:
                 self._checkChain(i)
                 response = self.providers[i].make_request(method, params)
-            except WrongChainError as e:
+            except (WrongChainError, NoChainIdError) as e:
                 error = e
                 continue
             except Exception as e:
@@ -292,12 +302,25 @@ class EthRpcClient:
     def request(self, method: str, params=()):
         """The result of method; raises RpcError (RevertError for a revert)."""
         response = self.provider.make_request(method, list(params))
+        if not isinstance(response, dict):
+            raise TemporaryError(f"{method}: RPC response is not an object")
         error = response.get("error")
         if error is not None:
+            if not isinstance(error, dict):
+                error = {"message": str(error)}
             if "revert" in str(error.get("message", "")).lower():
                 raise RevertError(error)
             raise RpcError(error)
+        if "result" not in response:
+            raise TemporaryError(f"{method}: RPC response has no result")
         return response.get("result")
+
+    def requestValue(self, method: str, params=()):
+        """The result of a method that always returns one."""
+        result = self.request(method, params)
+        if result is None:
+            raise TemporaryError(f"{method}: RPC result is null")
+        return result
 
     # --- connection / chain ---
 
@@ -308,7 +331,7 @@ class EthRpcClient:
             return False
 
     def get_block_number(self) -> int:
-        return int(self.request("eth_blockNumber"), 16)
+        return int(self.requestValue("eth_blockNumber"), 16)
 
     def get_block(self, block="latest") -> dict:
         b = self.request("eth_getBlockByNumber", [_hex(block), False])
@@ -320,24 +343,30 @@ class EthRpcClient:
         return self.get_block()["timestamp"]
 
     def client_version(self) -> str:
-        return self.request("web3_clientVersion").splitlines()[0]
+        return self.requestValue("web3_clientVersion").splitlines()[0]
 
     def get_balance(self, address: str) -> int:
-        return int(self.request("eth_getBalance", [address, "latest"]), 16)
+        return int(self.requestValue("eth_getBalance", [address, "latest"]), 16)
 
     def get_transaction_count(self, address: str, block="latest") -> int:
-        return int(self.request("eth_getTransactionCount", [address, _hex(block)]), 16)
-
-    def get_code(self, address: str) -> bytes:
-        return _bytes(self.request("eth_getCode", [address, "latest"]))
-
-    def eth_call(self, to: str, data: bytes, block="latest") -> bytes:
-        return _bytes(
-            self.request("eth_call", [{"to": to, "data": _hex(data)}, _hex(block)])
+        return int(
+            self.requestValue("eth_getTransactionCount", [address, _hex(block)]), 16
         )
 
+    def get_code(self, address: str) -> bytes:
+        return _bytes(self.requestValue("eth_getCode", [address, "latest"]))
+
+    def eth_call(self, to: str, data: bytes, block="latest") -> bytes:
+        result: bytes = _bytes(
+            self.requestValue("eth_call", [{"to": to, "data": _hex(data)}, _hex(block)])
+        )
+        # Its callers decode a view function's return value, a node without the state answers 0x
+        if len(result) == 0:
+            raise TemporaryError("eth_call returned no data")
+        return result
+
     def gas_price(self) -> int:
-        return int(self.request("eth_gasPrice"), 16)
+        return int(self.requestValue("eth_gasPrice"), 16)
 
     def _baseAndTip(self, capped: bool = True) -> tuple:
         """Raises TemporaryError while the fee needed now is above max_fee_per_gas."""

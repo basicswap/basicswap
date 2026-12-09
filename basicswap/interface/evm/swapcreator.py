@@ -21,6 +21,7 @@ import os
 from coincurve import PublicKey
 
 from basicswap.interface.evm.codec import (
+    AbiDataTooShort,
     abi_decode,
     abi_encode,
     collapse_if_tuple,
@@ -107,10 +108,13 @@ class SwapContract:
 
     def call(self, name: str, *args, block="latest"):
         """The return value of a view function; a tuple if it has several."""
-        result = abi_decode(
-            get_abi_output_types(self._functions[name]),
-            self.rpc.eth_call(self.address, self.encode_call(name, *args), block),
+        data: bytes = self.rpc.eth_call(
+            self.address, self.encode_call(name, *args), block
         )
+        try:
+            result = abi_decode(get_abi_output_types(self._functions[name]), data)
+        except AbiDataTooShort as e:
+            raise TemporaryError(f"{name}: {e}")
         return result[0] if len(result) == 1 else result
 
     def events(self, receipt, name: str) -> list:

@@ -185,10 +185,14 @@ def _decode_one(t: str, data: bytes, offset: int):
     return n, offset
 
 
+class AbiDataTooShort(ValueError):
+    """Fewer bytes than the types need."""
+
+
 def abi_decode(types: list, data: bytes) -> tuple:
     data = bytes(data)
     if len(data) < 32 * sum(_static_words(t) for t in types):
-        raise ValueError("Too few bytes to decode")
+        raise AbiDataTooShort("Too few bytes to decode")
     values, offset = [], 0
     for t in types:
         v, offset = _decode_one(t, data, offset)

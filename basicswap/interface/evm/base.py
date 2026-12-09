@@ -29,6 +29,7 @@ from urllib.parse import urlparse
 from basicswap.db import EvmSignedTx, EvmWalletTx
 from basicswap.interface.base import CoinInterface, Curves
 from basicswap.interface.evm.codec import (
+    AbiDataTooShort,
     abi_decode,
     abi_encode,
     function_signature_to_4byte_selector,
@@ -263,7 +264,10 @@ class EVMInterface(CoinInterface):
             self._blocklist_function
         ) + abi_encode(["address"], [address])
         result = self.rpc.eth_call(self._blocklist, data)
-        return abi_decode(["bool"], result)[0]
+        try:
+            return abi_decode(["bool"], result)[0]
+        except AbiDataTooShort as e:
+            raise TemporaryError(f"Blocklist check: {e}")
 
     def getMaxFeePerGas(self):
         return self._max_fee_per_gas
