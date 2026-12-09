@@ -6312,6 +6312,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     cursor,
                     timestamp=bid.created_at,
                     deterministic=True,
+                    difficulty_target=self.routeSmsgDifficulty(),
                     smsg_version=(
                         SMSG_VERSION_HEADER_SIGNED
                         if self.headerSignedForPeers(offer, bid)
@@ -7355,6 +7356,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                         cursor,
                         timestamp=bid.created_at,
                         deterministic=True,
+                        difficulty_target=self.routeSmsgDifficulty(),
                         smsg_version=(
                             SMSG_VERSION_HEADER_SIGNED
                             if self.headerSignedForPeers(offer, bid)
@@ -7528,6 +7530,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     cursor,
                     timestamp=bid.created_at,
                     deterministic=True,
+                    difficulty_target=self.routeSmsgDifficulty(),
                     smsg_version=(
                         SMSG_VERSION_HEADER_SIGNED
                         if self.headerSignedForPeers(offer, bid)

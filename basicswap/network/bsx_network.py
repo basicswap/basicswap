@@ -52,7 +52,7 @@ from basicswap.network.simplex.simplex import (
     readSimplexMsgs,
     sendSimplexMsg,
 )
-from basicswap.util import TemporaryError, ensure
+from basicswap.util import TemporaryError, ensure, toBool
 from basicswap.util.address import (
     b58decode,
 )
@@ -104,6 +104,9 @@ class BSXNetwork:
 
     def __init__(self, data_dir, settings, **kwargs):
         self._bridge_networks = self.settings.get("bridge_networks", False)
+        self._smsg_pow_without_smsg = toBool(
+            self.settings.get("smsg_pow_without_smsg", True)
+        )
         self._use_direct_message_routes = True
         self._have_smsg_rpc = False  # Set in startNetworks
         self._smsg_send_event = threading.Event()
@@ -695,6 +698,7 @@ class BSXNetwork:
                     cursor,
                     timestamp,
                     deterministic,
+                    difficulty_target=self.routeSmsgDifficulty(),
                     sign_privkey=sign_privkey,
                     smsg_version=smsg_version,
                 )
@@ -718,6 +722,7 @@ class BSXNetwork:
                 cursor,
                 timestamp,
                 deterministic,
+                difficulty_target=self.routeSmsgDifficulty(),
                 smsg_version=smsg_version,
             )
 
@@ -742,6 +747,9 @@ class BSXNetwork:
                 smsg_version,
                 smsg_difficulty,
             )
+
+        if not self._smsg_pow_without_smsg and not self.sendsToSmsg(networks_list):
+            smsg_difficulty = None
 
         return self.sendToNetworks(
             addr_from,
@@ -984,6 +992,21 @@ class BSXNetwork:
             difficulty_target,
             chainparams[Coins.PART][self.chain]["smsg_min_difficulty"],
         )
+
+    def sendsToSmsg(self, networks_list: list) -> bool:
+        # An empty list means all networks, and a bridged network is reached through a portal
+        if len(networks_list) > 0 and MessageNetworks.SMSG not in networks_list:
+            return False
+        for network in self.active_networks:
+            if networkTypeToID(network.get("type", "smsg")) == MessageNetworks.SMSG:
+                return True
+            for bridged_network in network.get("bridged", []):
+                if networkTypeToID(bridged_network["type"]) == MessageNetworks.SMSG:
+                    return True
+        return False
+
+    def routeSmsgDifficulty(self) -> int | None:
+        return 0x1EFFFFFF if self._smsg_pow_without_smsg else None
 
     def smsgDifficultyUsable(self, difficulty_target: int) -> bool:
         return smsgTargetFromCompact(

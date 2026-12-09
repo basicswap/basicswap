@@ -3606,6 +3606,40 @@ class Test(unittest.TestCase):
                 assert rehashed == [] and rows() == []
                 assert len(node.portal_sent) == 1 and node.portal_sent[0] == sent[0]
 
+    def test_smsg_pow_without_smsg(self):
+        from basicswap.network.bsx_network import BSXNetwork
+
+        sc = BasicSwap.__new__(BasicSwap)
+        sc.log = BSXLogger("test")
+        sc._have_smsg_rpc = False
+        sc.getMessageRoute = lambda *args, **kwargs: None
+        sent_difficulty = []
+        sc.sendToNetworks = lambda *args: sent_difficulty.append(args[10])
+
+        def difficulty_sent(pow_without_smsg: bool, networks: list, message_nets):
+            sc._smsg_pow_without_smsg = pow_without_smsg
+            sc.active_networks = networks
+            sent_difficulty.clear()
+            BSXNetwork.sendMessage(
+                sc, "addr_from", "addr_to", "00", 3600, None, message_nets=message_nets
+            )
+            return sent_difficulty[0]
+
+        nostr_only = [{"type": "nostr"}]
+        nostr_bridged = [{"type": "nostr", "bridged": [{"type": "smsg"}]}]
+        assert difficulty_sent(True, nostr_only, None) == 0x1EFFFFFF
+        assert difficulty_sent(False, nostr_only, None) is None
+        # A portal carries it into SMSG
+        assert difficulty_sent(False, nostr_bridged, None) == 0x1EFFFFFF
+        assert difficulty_sent(False, nostr_bridged, "nostr,b.smsg") == 0x1EFFFFFF
+        assert difficulty_sent(False, nostr_bridged, "nostr") is None
+        assert difficulty_sent(True, nostr_bridged, "nostr") == 0x1EFFFFFF
+
+        sc._smsg_pow_without_smsg = True
+        assert BSXNetwork.routeSmsgDifficulty(sc) == 0x1EFFFFFF
+        sc._smsg_pow_without_smsg = False
+        assert BSXNetwork.routeSmsgDifficulty(sc) is None
+
     def test_smsg_send_refusal(self):
         from basicswap.util import TemporaryError
 
