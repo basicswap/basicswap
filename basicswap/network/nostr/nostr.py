@@ -24,6 +24,7 @@ from basicswap.util.smsg import (
     smsgGetTimestamp,
     smsgGetTTL,
 )
+from basicswap.util.logging import LogCategories as LC
 
 DEFAULT_NOSTR_RELAYS = (
     "wss://relay.primal.net",
@@ -150,7 +151,7 @@ def sendNostrMsg(
     sign_privkey: bytes = None,
     smsg_version: bytes = SMSG_VERSION_LEGACY,
 ) -> bytes:
-    self.log.debug("sendNostrMsg")
+    self.logD(LC.NET, "sendNostrMsg")
 
     smsg_msg: bytes = encryptMsg(
         self,

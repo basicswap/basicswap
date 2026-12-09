@@ -29,6 +29,7 @@ from basicswap.util.address import (
     decodeWif,
 )
 from basicswap.basicswap_util import MessageNetworks
+from basicswap.util.logging import LogCategories as LC
 from basicswap.network.nostr.client import installFrameLimits
 
 MAX_RECV_QUEUE_SIZE: int = 5000
@@ -258,7 +259,7 @@ def encryptMsg(
     pubkey_to: bytes = None,
     smsg_version: bytes = SMSG_VERSION_LEGACY,
 ) -> bytes:
-    self.log.debug("encryptMsg")
+    self.logD(LC.NET, "encryptMsg")
 
     if pubkey_to is None:
         pubkey_to = self.getPubkeyForAddress(cursor, addr_to)
@@ -293,7 +294,7 @@ def sendSimplexMsg(
     difficulty_target=0x1EFFFFFF,
     smsg_version: bytes = SMSG_VERSION_LEGACY,
 ) -> bytes:
-    self.log.debug("sendSimplexMsg")
+    self.logD(LC.NET, "sendSimplexMsg")
 
     smsg_msg: bytes = encryptMsg(
         self,
