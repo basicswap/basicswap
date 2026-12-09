@@ -127,17 +127,12 @@ def smsgEncrypt(
     payload: bytes,
     smsg_timestamp: int = None,
     deterministic: bool = False,
-    payload_format: int = 2,
     smsg_ttl: int = SMSG_MIN_TTL,
     difficulty_target: int | None = 0x1EFFFFFF,
     smsg_version: bytes = SMSG_VERSION_LEGACY,
 ) -> bytes:
     # assert len(payload) < 128  # Requires lz4 if payload > 128 bytes
     # TODO: Add lz4 to match core smsg
-    ensure(
-        smsg_version != SMSG_VERSION_HEADER_SIGNED or payload_format == 2,
-        "2.3 needs payload format 2",
-    )
     if deterministic:
         ensure(smsg_timestamp is not None, "Missing smsg_timestamp")
         h = hashlib.sha256(b"smsg")
@@ -190,15 +185,9 @@ def smsgEncrypt(
 
     len_payload = len(payload)
 
-    if payload_format == 2:
-        address_version = 249  # Marker for format 2
-        compressed = 0
-        plaintext_data: bytes = bytes((address_version, compressed))
-    elif payload_format == 1:
-        address_version = 0
-        plaintext_data: bytes = bytes((address_version,))
-    else:
-        raise ValueError("Unknown payload format.")
+    address_version = 249  # Marker for format 2
+    compressed = 0
+    plaintext_data: bytes = bytes((address_version, compressed))
     plaintext_data += bytes(
         pkh_from + signature + len_payload.to_bytes(4, byteorder="little") + payload
     )
@@ -330,14 +319,9 @@ def smsgDecrypt(
             "Non-canonical 2.3 signature s",
         )
 
-    ofs: int = 0
-    version = plaintext[0]
-    if version == 249:
-        compressed = plaintext[1]
-        ensure(compressed == 0, "Compressed flag is set with version 249")
-        ofs += 1
-
-    ofs += 1
+    ensure(plaintext[0] == 249, "Unknown payload format")
+    ensure(plaintext[1] == 0, "Compressed flag is set with version 249")
+    ofs: int = 2
     pkh_from = plaintext[ofs : ofs + 20]
     ofs += 20
     signature = plaintext[ofs : ofs + 65]

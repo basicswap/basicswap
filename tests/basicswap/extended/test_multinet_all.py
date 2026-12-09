@@ -166,7 +166,6 @@ class TestMultinetAll(BaseTest, NostrRelayFixture):
             cls.nostr_keys.append(PrivateKey().to_hex())
 
         settings["networks"] = []
-        settings["smsg_payload_version"] = 2
 
         if node_id == 0:
             settings["networks"].append(

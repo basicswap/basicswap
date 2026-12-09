@@ -4948,7 +4948,6 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 cursor,
                 linked_type=Concepts.OFFER,
                 linked_id=offer_id,
-                payload_version=offer.smsg_payload_version,
                 header_signed=self.headerSignedForAll(offer.swap_type),
             )
             self.log.debug(
@@ -6869,7 +6868,6 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     linked_type=Concepts.BID,
                     linked_id=bid_id,
                     message_nets=bid.message_nets,
-                    payload_version=offer.smsg_payload_version,
                     header_signed=self.headerSignedForPeers(offer, bid),
                 )
 
@@ -6902,7 +6900,6 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         bid_msg_ids,
         cursor,
         message_nets,
-        payload_version,
         parent_msg_id: bytes = b"",
         header_signed: bool = False,
     ) -> None:
@@ -6933,7 +6930,6 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 linked_type=Concepts.BID,
                 linked_id=xmr_swap.bid_id,
                 message_nets=message_nets,
-                payload_version=payload_version,
                 header_signed=header_signed,
             )
             num_sent += 1
@@ -6950,8 +6946,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
 
         # Set msg_buf.message_nets to let the remote node know what networks to respond on.
         # bid.message_nets is a local field denoting the network/s to send to
-        if offer.smsg_payload_version is not None and offer.smsg_payload_version > 1:
-            msg_buf.message_nets = self.getMessageNetsString()
+        msg_buf.message_nets = self.getMessageNetsString()
 
         return msg_buf
 
@@ -6978,7 +6973,6 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             timestamp=bid.created_at,
             deterministic=(False if bid.bid_id is None else True),
             message_nets=bid.message_nets,
-            payload_version=offer.smsg_payload_version,
             header_signed=self.headerSignedForPeers(offer, bid),
         )
 
@@ -7003,8 +6997,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
 
         # Set msg_buf.message_nets to let the remote node know what networks to respond on.
         # bid.message_nets is a local field denoting the network/s to send to
-        if offer.smsg_payload_version is not None and offer.smsg_payload_version > 1:
-            msg_buf.message_nets = self.getMessageNetsString()
+        msg_buf.message_nets = self.getMessageNetsString()
 
         return msg_buf
 
@@ -7035,7 +7028,6 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             timestamp=bid.created_at,
             deterministic=(False if bid.bid_id is None else True),
             message_nets=bid.message_nets,
-            payload_version=offer.smsg_payload_version,
             header_signed=self.headerSignedForPeers(offer, bid),
         )
         bid_id = bid_msg_id
@@ -7058,7 +7050,6 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 bid_msg_ids,
                 cursor,
                 message_nets=bid.message_nets,
-                payload_version=offer.smsg_payload_version,
                 parent_msg_id=(
                     bid_id
                     if offer.protocol_version >= PROTOCOL_VERSION_SPLIT_PARENT
@@ -7099,8 +7090,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
 
         # Set msg_buf.message_nets to let the remote node know what networks to respond on.
         # bid.message_nets is a local field denoting the network/s to send to
-        if offer.smsg_payload_version is not None and offer.smsg_payload_version > 1:
-            msg_buf.message_nets = self.getMessageNetsString()
+        msg_buf.message_nets = self.getMessageNetsString()
 
         return msg_buf
 
@@ -7127,7 +7117,6 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             timestamp=bid.created_at,
             deterministic=(False if bid.bid_id is None else True),
             message_nets=bid.message_nets,
-            payload_version=offer.smsg_payload_version,
             header_signed=self.headerSignedForPeers(offer, bid),
         )
         if bid.bid_id and bid_msg_id != bid.bid_id:
@@ -7961,7 +7950,6 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             linked_type=Concepts.BID,
             linked_id=bid_id,
             message_nets=bid.message_nets,
-            payload_version=offer.smsg_payload_version,
             header_signed=self.headerSignedForPeers(offer, bid),
         )
 
@@ -7976,7 +7964,6 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 bid_msg_ids,
                 cursor,
                 bid.message_nets,
-                payload_version=offer.smsg_payload_version,
                 parent_msg_id=(
                     bid_msg_ids[0]
                     if (offer if reverse_bid else bid).protocol_version
@@ -8163,7 +8150,6 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             linked_type=Concepts.BID,
             linked_id=bid.bid_id,
             message_nets=bid.message_nets,
-            payload_version=offer.smsg_payload_version,
             header_signed=self.headerSignedForPeers(offer, bid),
         )
 
@@ -8178,7 +8164,6 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 bid_msg_ids,
                 cursor,
                 message_nets=bid.message_nets,
-                payload_version=offer.smsg_payload_version,
                 parent_msg_id=(
                     bid_msg_ids[0]
                     if bid.protocol_version >= PROTOCOL_VERSION_SPLIT_PARENT
@@ -12541,7 +12526,6 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
     def processOffer(self, msg) -> None:
         offer_bytes = self.getSmsgMsgBytes(msg)
 
-        msg_payload_version = self.getSmsgMsgPayloadVersion(msg)
         offer_data = OfferMessage(init_all=False)
         try:
             offer_data.from_bytes(offer_bytes[:2], init_all=False)
@@ -12729,7 +12713,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                         else None
                     ),
                     message_nets=offer_data.message_nets,
-                    smsg_payload_version=msg_payload_version,
+                    smsg_payload_version=msg.get("payloadversion", 2),
                 )
                 offer.setState(OfferStates.OFFER_RECEIVED)
                 self.add(offer, cursor)
@@ -14269,7 +14253,6 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 linked_type=Concepts.BID,
                 linked_id=bid_id,
                 message_nets=bid.message_nets,
-                payload_version=offer.smsg_payload_version,
                 header_signed=self.headerSignedForPeers(offer, bid),
             )
             self.addMessageLink(
@@ -15036,7 +15019,6 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             linked_type=Concepts.BID,
             linked_id=bid_id,
             message_nets=bid.message_nets,
-            payload_version=offer.smsg_payload_version,
             header_signed=self.headerSignedForPeers(offer, bid),
         )
         self.addMessageLink(
@@ -15753,7 +15735,6 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             linked_type=Concepts.BID,
             linked_id=bid_id,
             message_nets=bid.message_nets,
-            payload_version=offer.smsg_payload_version,
             header_signed=self.headerSignedForPeers(offer, bid),
         )
 
@@ -16626,6 +16607,11 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                             "Message error {}: {}.".format(msg["msgid"], msg["error"])
                         )
                     raise ValueError("Invalid msg received {}.".format(msg["msgid"]))
+                return
+            if msg.get("payloadversion", 2) < 2:
+                self.log.debug(
+                    "Ignoring message {} with payload version 1.".format(msg["msgid"])
+                )
                 return
 
             network_type: str = msg.get("msg_net", "smsg")

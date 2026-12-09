@@ -86,7 +86,6 @@ def make_offer():
 class TestAdsRecoveryReplayedSigs(unittest.TestCase):
     def make_sigs_msg_client(self, bid):
         sc = base_swap_client()
-        sc._smsg_payload_version = 2
         xmr_swap = SimpleNamespace()
         offer = make_offer()
         offer.was_sent = False

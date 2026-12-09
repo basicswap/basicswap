@@ -98,9 +98,7 @@ This adds a section to `basicswap.json`:
 }
 ```
 
-Multiple networks can be enabled at the same time.  When more than one
-network is active, set `"smsg_payload_version": 2` so messages can be
-deduplicated across networks.
+Multiple networks can be enabled at the same time.
 
 Networks can also be enabled/disabled and configured from the
 Settings -> Networks tab in the UI, and inspected through the

@@ -592,8 +592,6 @@ def applyMessageNetworksConfig(settings, i, bridges=None) -> bool:
         networks[0]["bridged"] = [{"type": t} for t in bridges]
 
     settings["networks"] = networks
-    if len(networks) > 1 or bridges:
-        settings["smsg_payload_version"] = 2
     return True
 
 

@@ -566,8 +566,7 @@ def postEvmXmrBid(
         msg_buf.kbv = evm_swap.evm_kbv if we_are_evm else evm_swap.xmr_kbv
         msg_buf.kbs_dleag = dleag[:split_size_init]
         msg_buf.gas_request = 0 if we_are_evm else _gasRequest(self, evm_coin)
-        if offer.smsg_payload_version and offer.smsg_payload_version > 1:
-            msg_buf.message_nets = self.getMessageNetsString()
+        msg_buf.message_nets = self.getMessageNetsString()
 
         payload_hex = (
             str.format("{:02x}", MessageTypes.EVM_XMR_BID_FL) + msg_buf.to_bytes().hex()
@@ -582,7 +581,6 @@ def postEvmXmrBid(
             linked_type=Concepts.BID,
             timestamp=bid_created_at,
             message_nets=bid.message_nets,
-            payload_version=offer.smsg_payload_version,
             header_signed=self.headerSignedForPeers(offer, bid),
         )
         bid.bid_id = bid_id
@@ -597,7 +595,6 @@ def postEvmXmrBid(
             {},
             cursor,
             message_nets=bid.message_nets,
-            payload_version=offer.smsg_payload_version,
             parent_msg_id=bid_id,
             header_signed=self.headerSignedForPeers(offer, bid),
         )
@@ -813,7 +810,6 @@ def acceptEvmXmrBid(self, bid_id: bytes, cursor=None) -> None:
             linked_type=Concepts.BID,
             linked_id=bid_id,
             message_nets=bid.message_nets,
-            payload_version=offer.smsg_payload_version,
             header_signed=self.headerSignedForPeers(offer, bid),
         )
         self.addMessageLink(
@@ -833,7 +829,6 @@ def acceptEvmXmrBid(self, bid_id: bytes, cursor=None) -> None:
             {},
             use_cursor,
             message_nets=bid.message_nets,
-            payload_version=offer.smsg_payload_version,
             parent_msg_id=accept_msg_id,
             header_signed=self.headerSignedForPeers(offer, bid),
         )
@@ -1149,7 +1144,6 @@ def sendEvmLock(self, bid_id: bytes, cursor) -> None:
         linked_type=Concepts.BID,
         linked_id=bid_id,
         message_nets=bid.message_nets,
-        payload_version=offer.smsg_payload_version,
         header_signed=self.headerSignedForPeers(offer, bid),
     )
 

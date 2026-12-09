@@ -1677,7 +1677,6 @@ class TestNetworkSettings(BasicSwapFixture):
                     self.sc, "getPrivkeyForAddress", return_value=key_from.secret
                 ),
                 mock.patch.object(self.sc, "_have_smsg_rpc", True, create=True),
-                mock.patch.object(self.sc, "_smsg_payload_version", 2, create=True),
             ):
                 msg_id = self.sc.sendMessage(
                     "addr_a",
@@ -2586,7 +2585,6 @@ class TestSmsgReplayGates(BasicSwapFixture):
 
         msg = smsgDecrypt(k_to.secret, smsg, output_dict=True)
         msg["msg_net"] = "nostr"
-        self.sc._smsg_payload_version = 2
         with (
             mock.patch.object(self.sc, "ci"),
             mock.patch.object(self.sc, "validateSwapType"),

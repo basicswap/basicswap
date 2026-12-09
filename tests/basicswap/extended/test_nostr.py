@@ -63,7 +63,6 @@ class TestNostr2(BaseTest, NostrRelayFixture):
 
         while len(cls.nostr_keys) <= node_id:
             cls.nostr_keys.append(PrivateKey().to_hex())
-        settings["smsg_payload_version"] = 2
         settings["networks"] = [
             getNostrNetworkConfig(
                 node_id,

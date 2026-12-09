@@ -106,7 +106,6 @@ class BSXNetwork:
     def __init__(self, data_dir, settings, **kwargs):
         self._bridge_networks = self.settings.get("bridge_networks", False)
         self._use_direct_message_routes = True
-        self._smsg_payload_version = 0  # Set in startNetworks (if 0)
         self._smsg_add_to_outbox = self.settings.get("smsg_add_to_outbox", False)
         self._have_smsg_rpc = False  # Set in startNetworks
         self._smsg_send_event = threading.Event()
@@ -180,19 +179,6 @@ class BSXNetwork:
         if len(network_config_list) < 1:
             network_config_list = [{"type": "smsg", "enabled": True}]
 
-        # Set smsg_payload_version automatically if it's unset
-        was_set: bool = False
-        if self._smsg_payload_version == 0:
-            self._smsg_payload_version = int(
-                self.settings.get("smsg_payload_version", 2)
-            )
-            was_set = True
-        self.log.debug(
-            '{}"smsg_payload_version": {}'.format(
-                "Set " if was_set else "", self._smsg_payload_version
-            )
-        )
-
         have_smsg: bool = False
         for network in network_config_list:
             if network.get("enabled", True) is False:
@@ -201,10 +187,6 @@ class BSXNetwork:
                 have_smsg = True
                 add_network = {"type": "smsg"}
                 if "bridged" in network:
-                    if self._smsg_payload_version < 2:
-                        raise ValueError(
-                            'Bridged networks require "smsg_payload_version" >= 2'
-                        )
                     add_network["bridged"] = network["bridged"]
                 self.active_networks.append(add_network)
             elif network["type"] == "simplex":
@@ -519,8 +501,6 @@ class BSXNetwork:
         return network["client"]
 
     def getMessageNetsString(self, with_bridged: bool = False) -> str:
-        if self._smsg_payload_version < 2:
-            return ""
         active_networks_set = set()
         bridged_networks_set = set()
         for network in self.active_networks:
@@ -541,8 +521,6 @@ class BSXNetwork:
     def selectMessageNetString(
         self, received_on_network_ids, remote_message_nets: str
     ) -> str:
-        if self._smsg_payload_version < 2:
-            return ""
         active_networks_set = set()
         bridged_networks_set = set()
         for network in self.active_networks:
@@ -677,7 +655,6 @@ class BSXNetwork:
         timestamp=None,
         deterministic=False,
         message_nets=None,  # None|empty -> all
-        payload_version=None,
         sign_privkey: bytes = None,  # Nostr only, overrides the node key
         header_signed: bool = False,  # Both peers read smsg 2.3
     ) -> bytes:
@@ -751,13 +728,7 @@ class BSXNetwork:
         else:
             self.log.debug("TODO, get difficulty from a portal")
 
-        use_payload_version: int = (
-            self._smsg_payload_version if payload_version is None else payload_version
-        )
-        if (
-            self.sendsOnActiveNetwork(networks_list, MessageNetworks.SMSG)
-            and use_payload_version >= 2
-        ):
+        if self.sendsOnActiveNetwork(networks_list, MessageNetworks.SMSG):
             return self.queueSmsg(
                 addr_from,
                 addr_to,
@@ -782,7 +753,6 @@ class BSXNetwork:
             timestamp,
             deterministic,
             networks_list,
-            payload_version,
             sign_privkey,
             smsg_version,
             smsg_difficulty,
@@ -807,7 +777,6 @@ class BSXNetwork:
         timestamp,
         deterministic: bool,
         networks_list: list,
-        payload_version,
         sign_privkey: bytes,
         smsg_version: bytes,
         smsg_difficulty: int,
@@ -834,19 +803,8 @@ class BSXNetwork:
                 continue
 
             if network_type == MessageNetworks.SMSG:
-                if smsg_msg:
-                    self.forwardSmsg(smsg_msg)
-                else:
-                    # TODO: Remove when Particl 23.2.8 is min version
-                    net_message_id = self.sendSmsg(
-                        addr_from,
-                        addr_to,
-                        payload_hex,
-                        msg_valid,
-                        cursor=cursor,
-                        payload_version=payload_version,
-                        smsg_version=smsg_version,
-                    )
+                ensure(smsg_msg is not None, "SMSG messages are sent from the queue")
+                self.forwardSmsg(smsg_msg)
             elif network_type == MessageNetworks.SIMPLEX:
                 if smsg_msg:
                     forwardSimplexMsg(self, network, smsg_msg)
@@ -949,18 +907,16 @@ class BSXNetwork:
         payload_hex: bytes,
         msg_valid: int,
         cursor=None,
-        payload_version: int = None,
         smsg_version: bytes = SMSG_VERSION_LEGACY,
     ) -> bytes:
-        options = {"decodehex": True, "ttl_is_seconds": True}
+        options = {
+            "decodehex": True,
+            "ttl_is_seconds": True,
+            "payload_format_version": 2,
+            "compression": 0,
+        }
         if smsg_version == SMSG_VERSION_HEADER_SIGNED:
             options["smsg_version"] = "2.3"
-        use_payload_version = (
-            self._smsg_payload_version if payload_version is None else payload_version
-        )
-        if use_payload_version >= 2:
-            options["payload_format_version"] = 2
-            options["compression"] = 0
         send_to = self.getPubkeyForAddress(cursor, addr_to).hex()
         if self._smsg_add_to_outbox is False:
             options["savemsg"] = False
@@ -1134,7 +1090,6 @@ class BSXNetwork:
                     None,
                     None,
                     None,
-                    None,
                     smsg_msg=smsg,
                     networks_sent_to={MessageNetworks.SMSG},
                 )
@@ -1204,9 +1159,6 @@ class BSXNetwork:
             {"record_id": record_id},
         )
         self.commitDB()
-
-    def getSmsgMsgPayloadVersion(self, msg) -> int:
-        return msg.get("payloadversion", self._smsg_payload_version)
 
     def checkConnectRequestRateLimit(
         self, network_id: int, addr_from: str, new_route: bool = True
@@ -1393,9 +1345,6 @@ class BSXNetwork:
             self.closeDB(cursor)
 
     def getSmsgMsgBytes(self, msg) -> bytes:
-        payload_version = self.getSmsgMsgPayloadVersion(msg)
-        if payload_version < 2:
-            return bytes.fromhex(msg["hex"][2:-2])
         return bytes.fromhex(msg["hex"][2:])
 
     def processZmqSmsg(self, message) -> None:

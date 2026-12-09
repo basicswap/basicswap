@@ -3371,7 +3371,6 @@ class Test(unittest.TestCase):
         from basicswap.util import TemporaryError
 
         sc = BasicSwap.__new__(BasicSwap)
-        sc._smsg_payload_version = 2
         sc.getPubkeyForAddress = lambda cursor, addr: bytes(33)
         sc._smsg_add_to_outbox = True
         sc.debug_logs = False
@@ -4885,16 +4884,9 @@ class Test(unittest.TestCase):
             assert bytes.fromhex(msg["hex"]) == payload
             assert bytes.fromhex(msg["pubkey_from"]) == k_from.public_key.format()
 
-        with self.assertRaisesRegex(ValueError, "2.3 needs payload format 2"):
-            smsgEncrypt(
-                k_from.secret,
-                pubkey_to,
-                payload,
-                payload_format=1,
-                smsg_version=SMSG_VERSION_HEADER_SIGNED,
-            )
-
-        def rewrap(smsg: bytes, change_plaintext=None, change_header=None) -> bytes:
+        def rewrap(
+            smsg: bytes, change_plaintext=None, change_header=None, legacy_mac=False
+        ) -> bytes:
             # What the holder of the recipient key can do: decrypt, change, encrypt and mac again
             h = hashlib.sha512(k_to.ecdh(smsg[39:72])).digest()
             key_e, key_m = h[:32], h[32:]
@@ -4908,6 +4900,8 @@ class Test(unittest.TestCase):
                 change_header(header)
             header[104:108] = len(ciphertext).to_bytes(4, "little")
             mac_data = bytes(header[8:72]) + bytes(header[104:108]) + ciphertext
+            if legacy_mac:
+                mac_data = bytes(header[11:19]) + iv + ciphertext
             header[72:104] = hmac.new(key_m, mac_data, "sha256").digest()
             return bytes(header) + ciphertext
 
@@ -4971,6 +4965,19 @@ class Test(unittest.TestCase):
         ):
             with self.assertRaisesRegex(ValueError, error, msg=name):
                 smsgDecrypt(k_to.secret, rewrap(smsg, change_plaintext=change))
+
+        legacy_smsg = smsgEncrypt(
+            k_from.secret, pubkey_to, payload, smsg_version=SMSG_VERSION_LEGACY
+        )
+        with self.assertRaisesRegex(ValueError, "Unknown payload format"):
+            smsgDecrypt(
+                k_to.secret,
+                rewrap(
+                    legacy_smsg,
+                    change_plaintext=unpadded(legacy_format),
+                    legacy_mac=True,
+                ),
+            )
 
         def relabel_2_2(header: bytearray) -> None:
             header[9] = 2
