@@ -16967,12 +16967,19 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             if self.checkDue(
                 now, self._last_checked_expired, self.check_expired_seconds
             ):
-                self.expireMessages()
-                self.expireMessageRoutes()
-                self.retireUnusedSMSGAddresses()
-                self.expireDBRecords()
-                self.checkAcceptedBids()
-                self.checkStandingOfferWalletFloors()
+                # One failing step must not stop the rest, or the update loop after it
+                for expiry_step in (
+                    self.expireMessages,
+                    self.expireMessageRoutes,
+                    self.retireUnusedSMSGAddresses,
+                    self.expireDBRecords,
+                    self.checkAcceptedBids,
+                    self.checkStandingOfferWalletFloors,
+                ):
+                    try:
+                        expiry_step()
+                    except Exception as ex:
+                        self.logException(f"{expiry_step.__name__} {ex}")
                 self._last_checked_expired = now
 
                 if self._wallet_manager:

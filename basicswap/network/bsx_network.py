@@ -1356,6 +1356,8 @@ class BSXNetwork:
                     max_link_created_at = cursor.execute(
                         query_str, {"message_route_id": record_id}
                     ).fetchone()[0]
+                    if max_link_created_at is None:
+                        max_link_created_at = created_at
 
                     if now - max_link_created_at < self._expire_message_routes_after:
                         continue
