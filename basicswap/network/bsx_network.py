@@ -518,7 +518,7 @@ class BSXNetwork:
         for bridged_network in bridged_networks_set:
             if bridged_network not in active_networks_set:
                 all_networks.add("b." + bridged_network)
-        return ",".join(all_networks)
+        return ",".join(sorted(all_networks))
 
     def selectMessageNetString(
         self, received_on_network_ids, remote_message_nets: str
