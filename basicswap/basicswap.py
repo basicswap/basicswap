@@ -150,7 +150,7 @@ from .util.smsg import (
     SMSG_VERSION_LEGACY,
     smsgGetID,
 )
-from .interface.base import Curves
+from .interface.base import Curves, getElectrumInterface
 from .interface.evm.base import (
     EvmTxStates,
     nodesWithSelected,
@@ -792,6 +792,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         self.adaptor_swap_only_coins = self.scriptless_coins + (
             Coins.PART_BLIND,
             Coins.BCH,
+            Coins.BTCB2,
         )
         self.coins_without_segwit = coins_without_segwit
         self.xmr_based_coins = xmr_based_coins
@@ -1421,34 +1422,22 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 self.coin_clients[coin], self.chain, self
             )
             return interface
-        elif coin == Coins.BTC:
-            from .interface.btc.btc import BTCInterface
-
-            connection_type = self.coin_clients[coin].get("connection_type", "rpc")
-            interface = BTCInterface(self.coin_clients[coin], self.chain, self)
-
-            if connection_type == "electrum":
+        elif coin in electrum_coins:
+            interface_class = getElectrumInterface(coin)
+            interface = interface_class(self.coin_clients[coin], self.chain, self)
+            if self.coin_clients[coin].get("connection_type", "rpc") == "electrum":
                 self._initElectrumBackend(coin, interface)
+            elif coin == Coins.LTC:
+                from .interface.ltc.ltc import LTCInterfaceMWEB
 
+                self.coin_clients[coin]["interface_mweb"] = LTCInterfaceMWEB(
+                    self.coin_clients[coin], self.chain, self
+                )
             return interface
         elif coin == Coins.BCH:
             from .interface.bch.bch import BCHInterface
 
             return BCHInterface(self.coin_clients[coin], self.chain, self)
-        elif coin == Coins.LTC:
-            from .interface.ltc.ltc import LTCInterface, LTCInterfaceMWEB
-
-            connection_type = self.coin_clients[coin].get("connection_type", "rpc")
-            interface = LTCInterface(self.coin_clients[coin], self.chain, self)
-
-            if connection_type == "electrum":
-                self._initElectrumBackend(coin, interface)
-            else:
-                self.coin_clients[coin]["interface_mweb"] = LTCInterfaceMWEB(
-                    self.coin_clients[coin], self.chain, self
-                )
-
-            return interface
         elif coin == Coins.DOGE:
             from .interface.doge.doge import DOGEInterface
 
@@ -2075,6 +2064,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         check_coins = (coin_from, coin_to)
         for c in check_coins:
             ci = self.ci(c)
+            ci.checkSwapChain()
             if self._restrict_unknown_seed_wallets and not ci.knownWalletSeed():
                 try:
                     self.checkWalletSeed(c)
@@ -3006,6 +2996,8 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             rpc_func = make_rpc_func(rpcport, rpcauth, wallet_name, rpchost)
 
             try:
+                ci = self.ci(coin_type)
+                ci.checkRPCChain(rpc_func)
                 rpc_address = rpc_func("getnewaddress", [])
             except Exception as e:
                 self.log.error(f"Could not get RPC address: {e}")
@@ -3027,11 +3019,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     COutPoint,
                 )
                 from basicswap.util.crypto import hash160
-                from basicswap.contrib.test_framework.script import (
-                    CScript,
-                    SIGHASH_ALL,
-                    SegwitV0SignatureHash,
-                )
+                from basicswap.contrib.test_framework.script import CScript
 
                 self.log.info(
                     f"[Sweep {coin_name}] Fetching UTXOs from electrum server..."
@@ -3077,7 +3065,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     )
                     tx.vin.append(CTxIn(outpoint, b"", 0xFFFFFFFF))
 
-                output_script = self.ci(coin_type).getDestForAddress(rpc_address)
+                output_script = ci.getDestForAddress(rpc_address)
                 tx.vout.append(CTxOut(send_amount, output_script))
 
                 from basicswap.contrib.test_framework.messages import (
@@ -3110,12 +3098,9 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                         [OP_DUP, OP_HASH160, pubkey_hash, OP_EQUALVERIFY, OP_CHECKSIG]
                     )
 
-                    sighash = SegwitV0SignatureHash(
-                        script_code, tx, i, SIGHASH_ALL, u["value"]
-                    )
-
+                    sighash = ci.walletSignatureHash(tx, i, script_code, utxos)
                     signature = privkey.sign(sighash, hasher=None)
-                    signature_der = signature + bytes([SIGHASH_ALL])
+                    signature_der = signature + bytes([ci.sighash_type])
 
                     witness = CTxInWitness()
                     witness.scriptWitness = CScriptWitness()
@@ -3320,7 +3305,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 return {"error": f"Failed to create transaction: {e}"}
 
             try:
-                signed = ci.rpc_wallet("signrawtransactionwithwallet", [raw_tx])
+                signed = ci.signRawTransactionWithWallet(raw_tx)
                 if not signed.get("complete"):
                     return {"error": "Failed to sign transaction"}
                 txid = ci.rpc_wallet("sendrawtransaction", [signed["hex"]])
@@ -3596,7 +3581,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             ek.set_seed(root_key)
             electrum_seed_id = hash160(ek.encode_p()).hex()
 
-            rpc_seed_id = ci.getAddressHashFromKey(root_key)[::-1].hex()
+            rpc_seed_id = ci.getAlternateRPCSeedID(root_key).hex()
 
             if seed_id.hex() == electrum_seed_id:
                 alt_seed_id = rpc_seed_id
@@ -5693,7 +5678,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     ek = ExtKeyPair()
                     ek.set_seed(root_key)
                     electrum_seedid = hash160(ek.encode_p()).hex()
-                    rpc_seedid = ci.getAddressHashFromKey(root_key)[::-1].hex()
+                    rpc_seedid = ci.getAlternateRPCSeedID(root_key).hex()
 
                     self.log.debug(
                         f"checkWalletSeed {ci.coin_name()}: computed electrum={electrum_seedid[:16]}..., rpc={rpc_seedid[:16]}..."
@@ -9635,8 +9620,10 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                                     "Debug: Waiting for Coin B Lock Tx"
                                 )
                             try:
-                                txid_str = ci_from.publishTx(
-                                    xmr_swap.a_lock_refund_spend_tx
+                                txid_str = ci_from.publishRefundSpend(
+                                    xmr_swap.a_lock_refund_spend_tx,
+                                    refund_tx.txid,
+                                    refund_tx_chain_info,
                                 )
                             except Exception as e:
                                 if not ci_from.isTxExistsError(str(e)):
@@ -14994,6 +14981,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 lock_tx_sent = True
 
         if lock_tx_sent is False:
+            self.ci(coin_to).checkSwapChain()
             lock_tx_signed = ci_from.signTxWithWallet(xmr_swap.a_lock_tx)
             if not self.isBchXmrSwap(offer):
                 # Double check txid hasn't changed, can happen if the prevouts are not segwit
@@ -15098,6 +15086,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         self.commitDB()
 
     def coinALockConfirmed(self, bid, xmr_swap, ci_from) -> bool:
+        ci_from.checkSwapChain()
         lock_tx_chain_info, _ = self.getCoinALockChainInfo(bid, xmr_swap, ci_from)
         return (
             lock_tx_chain_info is not None
@@ -18305,11 +18294,23 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 self.settings = settings_copy
         return settings_changed, suggest_reboot
 
+    def _validateElectrumSettings(self, coin_id, settings):
+        getElectrumInterface(coin_id).validateElectrumSettings(
+            self.chain,
+            settings.get("electrum_clearnet_servers"),
+            settings.get("electrum_onion_servers"),
+            self.use_tor_proxy,
+        )
+
     def editSettings(self, coin_name: str, data):
         self.log.info(f"Updating settings {coin_name}.")
         settings_changed = False
         suggest_reboot = False
         migration_message = None
+
+        settings = self.settings["chainclients"][coin_name] | data
+        if settings.get("connection_type") == "electrum":
+            self._validateElectrumSettings(self.getCoinIdFromName(coin_name), settings)
 
         if "connection_type" in data:
             new_connection_type = data["connection_type"]
@@ -18694,6 +18695,8 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         settings_cc = self.settings["chainclients"][coin_name]
         if "connection_type_prev" not in settings_cc:
             raise ValueError("Can't find previous value.")
+        if settings_cc["connection_type_prev"] == "electrum":
+            self._validateElectrumSettings(coin_id, settings_cc)
         enableCoinSettings(settings_cc)
 
         settings_path = os.path.join(self.data_dir, cfg.CONFIG_FILENAME)

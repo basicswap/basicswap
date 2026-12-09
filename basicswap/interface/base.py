@@ -15,6 +15,7 @@ from basicswap.basicswap_util import (
     TxLockTypes,
 )
 from basicswap.chainparams import (
+    Coins,
     chainparams,
 )
 from basicswap.config import DEFAULT_ALTRUISTIC
@@ -45,8 +46,42 @@ class Curves(IntEnum):
     ed25519 = 2
 
 
+def getElectrumInterface(coin):
+    # Setup and settings also need the class when the wallet is disabled.
+    if coin == Coins.BTC:
+        from .btc.btc import BTCInterface
+
+        return BTCInterface
+    if coin == Coins.LTC:
+        from .ltc.ltc import LTCInterface
+
+        return LTCInterface
+    if coin == Coins.BTCB2:
+        from .btcb2.btcb2 import BTCB2Interface
+
+        return BTCB2Interface
+    raise ValueError(f"No Electrum interface for {coin}")
+
+
 class CoinInterface:
     _max_mtp_cache_entries: int = 1000
+
+    def checkSwapChain(self) -> None:
+        pass
+
+    def checkRPCChain(self, rpc) -> None:
+        pass
+
+    def publishRefundSpend(self, tx: bytes, parent_txid: bytes, parent_info) -> str:
+        return self.publishTx(tx)
+
+    @staticmethod
+    def supportsElectrum(chain: str) -> bool:
+        return False
+
+    @staticmethod
+    def validateElectrumSettings(chain, clearnet, onion, use_tor) -> None:
+        pass
 
     @staticmethod
     def retargetInterval() -> int | None:

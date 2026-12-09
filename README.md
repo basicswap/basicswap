@@ -65,6 +65,12 @@ BasicSwap is compatible with the following digital assets.
    </td>
   </tr>
   <tr>
+   <td>Bitcoin Blake2b
+   </td>
+   <td>BTCB2
+   </td>
+  </tr>
+  <tr>
    <td>Bitcoin Cash
    </td>
    <td>BCH

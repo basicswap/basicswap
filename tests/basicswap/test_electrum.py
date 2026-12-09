@@ -62,6 +62,7 @@ from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 import basicswap.config as cfg
 from basicswap.basicswap_util import (
@@ -1719,6 +1720,7 @@ class TestElectrumBackendTxid(unittest.TestCase):
         settings.update(
             {"rpcport": 0, "rpcauth": "none", "connection_type": "electrum"}
         )
+        self.settings = settings
         self.ci = BTCInterface(settings, "regtest")
         backend = ElectrumBackend.__new__(ElectrumBackend)
         backend._log = StubLog()
@@ -1746,6 +1748,64 @@ class TestElectrumBackendTxid(unittest.TestCase):
         self.assertEqual(
             self.backend.getTransaction(self.tx2.hash)["hex"], self.tx2_hex
         )
+
+    def test_btcb2_wallet_signing_uses_every_prevout(self):
+        from basicswap.interface.btcb2.btcb2 import BTCB2Interface
+        from basicswap.contrib.test_framework.messages import COutPoint, CTxIn
+
+        ci = BTCB2Interface(self.settings, "regtest")
+        key = bytes.fromhex("01" * 32)
+        address = ci.pubkey_to_segwit_address(ci.getPubkey(key))
+        wallet = Mock()
+        wallet.getPrivateKey.return_value = key
+        ci.getWalletManager = Mock(return_value=wallet)
+        ci.checkSwapChain = Mock()
+        backend = Mock()
+        ci.setBackend(backend)
+
+        tx = self.tx1
+        tx.vin.append(CTxIn(COutPoint(2, 0)))
+        prevtxs = [
+            {
+                "txid": f"{n:064x}",
+                "vout": 0,
+                "scriptPubKey": ci.getDestForAddress(address).hex(),
+                "amount": amount,
+            }
+            for n, amount in ((1, 0.00005), (2, 0.00000029))
+        ]
+        signed = ci.loadTx(ci.signTxWithWallet(tx.serialize(), prevtxs))
+        self.assertEqual(len(signed.wit.vtxinwit), 2)
+        first = signed.wit.vtxinwit[0].scriptWitness.stack[0]
+        self.assertEqual(first[-1], 0x21)
+        prevtxs[1]["amount"] = 0.00000031
+        changed = ci.loadTx(ci.signTxWithWallet(tx.serialize(), prevtxs))
+        self.assertNotEqual(first, changed.wit.vtxinwit[0].scriptWitness.stack[0])
+
+    def test_bitcoin_server_with_shared_genesis_is_rejected(self):
+        from basicswap.interface.electrum_blockchain import InvalidHeader
+        from basicswap.interface.btcb2.chainparams import FORK_HEIGHT
+        from basicswap.util import TemporaryError
+        from basicswap.wallet_backend import ElectrumBackend
+
+        server = ElectrumBackend(
+            Coins.BTCB2, StubLog(), ["localhost:50002:s"]
+        ).getServer()
+        # A BTC server supplies the same genesis and an 80-byte block at the split.
+        responses = [["server", "1.4"], GENESIS_HEADER_HEX, "00" * 80]
+        with (
+            patch.object(ElectrumConnection, "connect"),
+            patch.object(ElectrumConnection, "call", side_effect=responses * 2) as call,
+            patch.object(ElectrumConnection, "disconnect") as disconnect,
+        ):
+            with self.assertRaises(TemporaryError):
+                server.connect()
+            with self.assertRaises(InvalidHeader):
+                server._open_extra(server.get_sorted_servers()[0])
+        call.assert_called_with("blockchain.block.header", [FORK_HEIGHT])
+        self.assertEqual(disconnect.call_count, 2)
+        self.assertEqual(server.get_server_tips(), {})
+        self.assertFalse(server.getConnectionStatus()["connected"])
 
     def test_batches_drop_mismatched_txs(self):
         txids = [self.tx1.hash, self.tx2.hash]
