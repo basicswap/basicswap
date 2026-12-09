@@ -1335,7 +1335,7 @@ class PARTInterfaceBlind(PARTInterface):
             self._anon_tx_ring_size,
             1,
             False,
-            {"conf_target": self._conf_target, "blind_watchonly_visible": True},
+            {"feeRate": self.format_amount(feerate), "blind_watchonly_visible": True},
         ]
 
         txid = self.rpc_wallet("sendtypeto", params)
@@ -1366,7 +1366,7 @@ class PARTInterfaceBlind(PARTInterface):
             self._anon_tx_ring_size,
             1,
             False,
-            {"conf_target": self._conf_target, "blind_watchonly_visible": True},
+            {"feeRate": self.format_amount(feerate), "blind_watchonly_visible": True},
         ]
 
         txid = self.rpc_wallet("sendtypeto", params)
@@ -1513,7 +1513,7 @@ class PARTInterfaceBlind(PARTInterface):
             self._anon_tx_ring_size,
             1,
             False,
-            {"conf_target": self._conf_target, "inputs": inputs, "show_fee": True},
+            {"feeRate": self.format_amount(b_fee), "inputs": inputs, "show_fee": True},
         ]
         rv = self.rpc_wallet("sendtypeto", params)
         return bytes.fromhex(rv["txid"])
