@@ -108,6 +108,7 @@
     'XMR': {'name': 'Monero', 'symbol': 'XMR', 'image': 'Monero.png', 'show': true},
     'PART': {'name': 'Particl', 'symbol': 'PART', 'image': 'Particl.png', 'show': true},
     'LTC': {'name': 'Litecoin', 'symbol': 'LTC', 'image': 'Litecoin.png', 'show': true},
+    'BTCB2': {'name': 'Bitcoin Blake2b', 'symbol': 'BTCB2', 'image': 'Bitcoin-Blake2b.png', 'show': true},
     'BCH': {'name': 'Bitcoin Cash', 'symbol': 'BCH', 'image': 'Bitcoin-Cash.png', 'show': true},
     'FIRO': {'name': 'Firo', 'symbol': 'FIRO', 'image': 'Firo.png', 'show': true},
     'PIVX': {'name': 'PIVX', 'symbol': 'PIVX', 'image': 'PIVX.png', 'show': true},
@@ -122,7 +123,7 @@
     'WOW': {'name': 'Wownero', 'symbol': 'WOW', 'image': 'Wownero.png', 'show': true}
     }
   %}
-  {% set custom_order = ['BTC', 'ETH', 'XMR', 'PART', 'LTC', 'BCH', 'USDT0_STABLE', 'USDC_ARC', 'FIRO', 'PIVX', 'DASH', 'DOGE', 'DCR', 'NMC', 'ZANO', 'WOW'] %}
+  {% set custom_order = ['BTC', 'ETH', 'XMR', 'PART', 'LTC', 'BTCB2', 'BCH', 'USDT0_STABLE', 'USDC_ARC', 'FIRO', 'PIVX', 'DASH', 'DOGE', 'DCR', 'NMC', 'ZANO', 'WOW'] %}
 
   {% if enabled_chart_coins is string %}
     {% if enabled_chart_coins == "" %}
@@ -154,7 +155,11 @@
           </p>
           <div class="flex items-center text-sm">
            <div class="w-auto">
+            {% if coin_symbol == 'BTCB2' %}
+            <a href="https://xbt.live/" target="_blank" rel="noopener noreferrer" class="text-xs underline">Data: xbt.live</a>
+            {% else %}
             <div id="{{ coin_symbol.lower() }}-price-change-container" class="w-auto p-1"></div>
+            {% endif %}
            </div>
           </div>
           {% if coin_symbol != 'BTC' %}

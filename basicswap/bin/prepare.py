@@ -55,6 +55,7 @@ from basicswap.interface.prepare_util import (
     PrepareContext,
 )
 from basicswap.interface.btc.core import prepare_module as btc_prepare
+from basicswap.interface.btcb2.core import prepare_module as btcb2_prepare
 from basicswap.interface.ltc.core import prepare_module as ltc_prepare
 from basicswap.interface.part.core import (
     PART_RPC_HOST,
@@ -82,6 +83,7 @@ from basicswap.network.simplex.prepare import prepare_module as simplex_prepare
 coin_prepare_modules = {
     "particl": part_prepare,
     "bitcoin": btc_prepare,
+    "bitcoinblake2b": btcb2_prepare,
     "litecoin": ltc_prepare,
     "bitcoincash": bch_prepare,
     "dash": dash_prepare,
@@ -104,6 +106,11 @@ known_coins = {
         btc_prepare.version,
         btc_prepare.version_tag,
         btc_prepare.signers.keys(),
+    ),
+    "bitcoinblake2b": (
+        btcb2_prepare.version,
+        btcb2_prepare.version_tag,
+        btcb2_prepare.signers.keys(),
     ),
     "litecoin": (
         ltc_prepare.version,
@@ -341,7 +348,7 @@ def getWalletName(coin_params: str, default_name: str, prefix_override=None) -> 
 
 def getDescriptorWalletOption(coin_params):
     ticker: str = coin_params["ticker"]
-    default_option: bool = True if ticker in ("BTC", "NMC") else False
+    default_option: bool = True if ticker in ("BTC", "NMC", "BTCB2") else False
     return toBool(os.getenv(ticker + "_USE_DESCRIPTORS", default_option))
 
 
@@ -909,6 +916,10 @@ def printHelp():
         "--light                  Use light wallet mode (Electrum) for all supported coins."
     )
     print("--btc-mode=MODE          Set BTC connection mode: rpc, electrum, or remote.")
+    print("--btcb2-mode=MODE        Set BTCB2 connection mode: rpc or electrum.")
+    print(
+        "--btcb2-electrum-server= Custom Electrum server for BTCB2 (host:port[:s|t])."
+    )
     print("--ltc-mode=MODE          Set LTC connection mode: rpc, electrum, or remote.")
     print("--btc-electrum-server=   Custom Electrum server for BTC (host:port:ssl).")
     print("--ltc-electrum-server=   Custom Electrum server for LTC (host:port:ssl).")
@@ -1622,6 +1633,8 @@ def main():
         if name.endswith("-mode") and len(s) == 2:
             coin_prefix = name[:-5]
             mode_value = s[1].strip().lower()
+            if coin_prefix == "btcb2" and mode_value not in ("rpc", "electrum"):
+                exitWithError("BTCB2 supports rpc or electrum mode")
             if mode_value not in ("rpc", "electrum", "remote"):
                 exitWithError(
                     f"Invalid mode '{mode_value}' for {coin_prefix}. Use: rpc, electrum, or remote"
@@ -1630,16 +1643,7 @@ def main():
             continue
         if name.endswith("-electrum-server") and len(s) == 2:
             coin_prefix = name[:-16]
-            server_str = s[1].strip()
-            parts = server_str.split(":")
-            if len(parts) >= 2:
-                if len(parts) >= 3:
-                    server = f"{parts[0]}:{parts[1]}:{parts[2]}"
-                else:
-                    server = f"{parts[0]}:{parts[1]}"
-                if coin_prefix not in electrum_servers:
-                    electrum_servers[coin_prefix] = []
-                electrum_servers[coin_prefix].append(server)
+            electrum_servers.setdefault(coin_prefix, []).append(s[1].strip())
             continue
         if len(s) != 2:
             exitWithError("Unknown argument {}".format(v))
@@ -1790,6 +1794,7 @@ def main():
     chainclients = {
         "particl": part_prepare.getConfigSegment(prepare_ctx),
         "bitcoin": btc_prepare.getConfigSegment(prepare_ctx),
+        "bitcoinblake2b": btcb2_prepare.getConfigSegment(prepare_ctx),
         "litecoin": ltc_prepare.getConfigSegment(prepare_ctx),
         "decred": dcr_prepare.getConfigSegment(prepare_ctx),
         "namecoin": nmc_prepare.getConfigSegment(prepare_ctx),
@@ -1806,6 +1811,7 @@ def main():
 
     electrum_supported_coins = {
         "bitcoin": "btc",
+        "bitcoinblake2b": "btcb2",
         "litecoin": "ltc",
     }
 
@@ -1822,6 +1828,16 @@ def main():
             elif coin_modes[coin_prefix] == "rpc":
                 use_electrum = False
 
+        if (
+            use_electrum
+            and coin_name == "bitcoinblake2b"
+            and coin_name in with_coins | {add_coin}
+        ):
+            from basicswap.interface.btcb2.electrum import electrum_network
+
+            electrum_network(
+                chain, electrum_servers.get(coin_prefix), use_tor=use_tor_proxy
+            )
         if use_electrum:
             chainclients[coin_name]["connection_type"] = "electrum"
             chainclients[coin_name]["manage_daemon"] = False
@@ -1857,7 +1873,7 @@ def main():
 
         ticker: str = coin_params["ticker"]
         if getDescriptorWalletOption(coin_params):
-            if coin_id not in (Coins.BTC, Coins.NMC):
+            if coin_id not in (Coins.BTC, Coins.NMC, Coins.BTCB2):
                 raise ValueError(f"Descriptor wallet unavailable for {coin_name}")
 
             coin_settings["use_descriptors"] = True
@@ -1975,6 +1991,9 @@ def main():
             and coin_settings["manage_daemon"] is False
         ):
             exitWithError(f"{disable_coin} is already disabled")
+        if disable_coin == "bitcoinblake2b":
+            coin_settings["connection_type_prev"] = coin_settings["connection_type"]
+            coin_settings["manage_daemon_prev"] = coin_settings["manage_daemon"]
         coin_settings["connection_type"] = "none"
         coin_settings["manage_daemon"] = False
         if "manage_wallet_daemon" in coin_settings:
@@ -2000,6 +2019,16 @@ def main():
                 logger.info(f"Enabling coin: {add_coin}")
                 if add_coin in evm_coins:
                     coin_settings["connection_type"] = "web3"
+                elif add_coin == "bitcoinblake2b":
+                    previous = coin_settings.get("connection_type_prev", "rpc")
+                    if coin_modes.get("btcb2", previous) != previous:
+                        exitWithError(
+                            "Re-enable BTCB2 before switching wallet modes in Settings"
+                        )
+                    coin_settings["connection_type"] = previous
+                    coin_settings["manage_daemon"] = coin_settings.get(
+                        "manage_daemon_prev", previous == "rpc"
+                    )
                 else:
                     coin_settings["connection_type"] = "rpc"
                     coin_settings["manage_daemon"] = True

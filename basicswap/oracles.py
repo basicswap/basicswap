@@ -7,6 +7,7 @@
 import datetime as dt
 import json
 import math
+import time
 import urllib.error
 
 from .basicswap_util import fiatTicker
@@ -22,6 +23,7 @@ rate_sources_ordered = (
     "coinlore.com",
     "coinpaprika.com",
     "neroswap.com",
+    "xbt.live",
 )
 
 rate_source_names = {
@@ -33,6 +35,7 @@ rate_source_names = {
     "coinlore.com": "CoinLore",
     "coinpaprika.com": "CoinPaprika",
     "neroswap.com": "neroswap",
+    "xbt.live": "XBT.live (BTCB2)",
 }
 
 
@@ -315,6 +318,19 @@ def fetchNeroswapRates(
     return rates
 
 
+def fetchXbtLiveRates(swap_client, coins_list, currency_to, oldest_valid_update):
+    if Coins.BTCB2 not in coins_list or currency_to != Fiat.USD:
+        return {}
+    headers = {"User-Agent": "BasicSwap", "Accept": "application/json"}
+    data = json.loads(
+        swap_client.readURL("https://xbt.live/api/price", timeout=5, headers=headers)
+    )
+    updated = data["updated"] / 1000
+    if not oldest_valid_update <= updated <= time.time() + 60:
+        return {}
+    return {Coins.BTCB2: (data["price"], data.get("stats24", {}).get("volUsd"), None)}
+
+
 oracle_fetchers = {
     "coingecko.com": fetchCoinGeckoRates,
     "kraken.com": fetchKrakenRates,
@@ -324,4 +340,5 @@ oracle_fetchers = {
     "coinlore.com": fetchCoinLoreRates,
     "coinpaprika.com": fetchCoinPaprikaRates,
     "neroswap.com": fetchNeroswapRates,
+    "xbt.live": fetchXbtLiveRates,
 }

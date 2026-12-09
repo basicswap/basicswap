@@ -74,6 +74,9 @@ jobs:
             bch) add_entry test_bch bitcoincash;;
             doge) add_entry test_doge dogecoin;;
             eth) add_entry test_eth ethereum;;
+            btcb2)
+              add_entry test_btcb2 bitcoinblake2b
+              add_entry test_btcb2_xmr bitcoinblake2b bitcoinblake2b monero;;
             *)
               echo "Unknown coin: $1" >&2
               exit 1;;
@@ -99,7 +102,7 @@ jobs:
             exit 1
           fi
           if [ "$TEST_COINS" = "all" ]; then
-            TEST_COINS="part,ltc,dcr,nmc,wow,pivx,dash,firo,bch,doge,eth"
+            TEST_COINS="part,ltc,dcr,nmc,wow,pivx,dash,firo,bch,doge,eth,btcb2"
           fi
           IFS=','
           for c in $TEST_COINS; do
@@ -147,7 +150,7 @@ jobs:
       run: |
         basicswap-prepare --bindir="$BIN_DIR" --preparebinonly --withcoins="$BASE_COINS"
     - name: Install Foundry
-      if: ${{ contains(matrix.coins_list, 'ethereum') }}
+      if: ${{ contains(matrix.coins_list, 'ethereum') || contains(matrix.coins_list, 'arc') }}
       uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf  # v1.9.2
       with:
         version: v1.7.1
@@ -176,7 +179,7 @@ jobs:
         TEST_COIN_B: ${{ matrix.test_coin_b }}
       run: |
         export PYTHONPATH=$(pwd)
-        if [ "${{ contains(matrix.coins_list, 'ethereum') }}" = "true" ]; then
+        if [ "${{ contains(matrix.coins_list, 'ethereum') || contains(matrix.coins_list, 'arc') }}" = "true" ]; then
           export ANVIL_BINDIR="$(dirname "$(which anvil)")"
         fi
         mkdir -p ${TEST_PATH}/bin

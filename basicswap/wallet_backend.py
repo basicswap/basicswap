@@ -148,6 +148,8 @@ class FullNodeBackend(WalletBackend):
 
 
 class ElectrumBackend(WalletBackend):
+    raw_transaction_details = None
+    header_tip = None
 
     def __init__(
         self,
@@ -176,6 +178,17 @@ class ElectrumBackend(WalletBackend):
             Coins.LTC: "litecoin",
         }
         coin_name = coin_name_map.get(coin_type, "bitcoin")
+
+        if coin_type == Coins.BTCB2:
+            from .interface.btcb2.electrum import BTCB2ElectrumTip, electrum_network
+
+            self.header_tip = BTCB2ElectrumTip(self)
+            coin_name = electrum_network(
+                chain,
+                clearnet_servers,
+                onion_servers,
+                proxy_host is not None and proxy_port is not None,
+            )
 
         self._host = "localhost"
         self._port = 50002
@@ -483,10 +496,16 @@ class ElectrumBackend(WalletBackend):
         try:
             tx_info = self._call("blockchain.transaction.get", [txid, True])
         except Exception:
+            tx_info = None
+        return self._transactionDetails(txid, tx_info)
+
+    def _transactionDetails(self, txid, response):
+        if response and not self._txMatches(txid, response):
             return None
-        if tx_info and not self._txMatches(txid, tx_info):
-            return None
-        return tx_info
+        if isinstance(response, dict) or self.raw_transaction_details is None:
+            return response
+        raw = response or self.getTransactionRaw(txid)
+        return self.raw_transaction_details(txid, raw) if raw else None
 
     def getTransactionRaw(self, txid: str) -> str | None:
         try:
@@ -535,8 +554,7 @@ class ElectrumBackend(WalletBackend):
                 calls = [("blockchain.transaction.get", [txid, True]) for txid in chunk]
                 responses = self._call_batch(calls)
                 for txid, tx_info in zip(chunk, responses):
-                    if tx_info and not self._txMatches(txid, tx_info):
-                        tx_info = None
+                    tx_info = self._transactionDetails(txid, tx_info)
                     result[txid] = tx_info if tx_info else None
                     self._cacheConfirmedTx(txid, tx_info)
             except Exception as e:
@@ -571,6 +589,9 @@ class ElectrumBackend(WalletBackend):
 
     def getBlockHeight(self) -> int:
         import time
+
+        if self.header_tip is not None:
+            return self.header_tip.read()[1]
 
         if hasattr(self._server, "get_subscribed_height"):
             subscribed_height = self._server.get_subscribed_height()
@@ -817,6 +838,9 @@ class ElectrumBackend(WalletBackend):
 
     def getSyncStatus(self) -> dict:
         import time
+
+        if self.header_tip is not None:
+            return self.header_tip.sync_status(self._server.primary_key())
 
         height = 0
         height_time = 0

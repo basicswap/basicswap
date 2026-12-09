@@ -268,6 +268,25 @@ class Test(unittest.TestCase):
         assert wallet_info["immature_balance"] == 0.25
         assert calls.count("getbalances") == 1
 
+    def test_btcb2_refuses_bitcoin_rpc(self):
+        from basicswap.interface.btcb2.btcb2 import BTCB2Interface
+
+        ci = BTCB2Interface(
+            {"rpcport": 0, "rpcauth": "none", **REQUIRED_SETTINGS},
+            "mainnet",
+            swap_client=_FakeSwapClient(),
+        )
+
+        def bitcoin_rpc(method, params=None):
+            self.assertEqual(method, "getdeploymentinfo")
+            return {"height": 1000000, "deployments": {}}
+
+        ci.rpc = bitcoin_rpc
+        with self.assertRaisesRegex(
+            ValueError, "Unexpected Bitcoin Blake2b deployment"
+        ):
+            ci.publishTx(b"")
+
     def test_ltc_hogex(self):
         from basicswap.interface.ltc.ltc import LTCInterface
 

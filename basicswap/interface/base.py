@@ -336,6 +336,9 @@ class AdaptorSigInterface:
     def getLockRefundVout(self, lock_refund_tx_data: bytes, vbkv: bytes) -> int:
         return 0
 
+    def publishRefundTx(self, tx: bytes) -> str:
+        return self.publishTx(tx)
+
     def haveSignedLockRefundTx(self, xmr_swap) -> bool:
         if xmr_swap.a_lock_refund_tx is None:
             return False

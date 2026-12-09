@@ -77,7 +77,7 @@ const CoinPicker = {
         const f = (filter || '').trim().toLowerCase();
         let shown = 0;
 
-        let opts = Array.from(inst.select.options).filter(o => o.value !== '-1');
+        let opts = Array.from(inst.select.options).filter(o => o.value !== '-1' && !o.disabled);
         if (inst.withBalance) {
             opts.sort((a, b) => {
                 const ba = parseFloat(a.getAttribute('data-balance')) || 0;

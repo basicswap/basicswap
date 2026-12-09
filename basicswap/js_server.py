@@ -2342,7 +2342,7 @@ def js_electrum_discover(self, url_split, post_string, is_json) -> bytes:
         except ValueError:
             coin_type = getCoinType(coin_str)
 
-    electrum_supported = ["bitcoin", "litecoin"]
+    electrum_supported = ["bitcoin", "bitcoinblake2b", "litecoin"]
     coin_name = chainparams.get(coin_type, {}).get("name", "").lower()
     if coin_name not in electrum_supported:
         return bytes(
@@ -2376,6 +2376,17 @@ def js_electrum_discover(self, url_split, post_string, is_json) -> bytes:
         try:
             from .interface.electrumx import ElectrumServer
 
+            if coin_type == Coins.BTCB2:
+                settings = swap_client.getChainClientSettings(coin_type)
+                if (
+                    swap_client.chain != "mainnet"
+                    or swap_client.use_tor_proxy
+                    or settings.get("electrum_clearnet_servers")
+                    or settings.get("electrum_onion_servers")
+                ):
+                    raise ValueError(
+                        "Connect the BTCB2 Electrum wallet to discover peers with these settings"
+                    )
             temp_server = ElectrumServer(
                 coin_name,
                 log=swap_client.log,

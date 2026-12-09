@@ -5,7 +5,7 @@
   {% include 'inc_messages.html' %}
   {{ offer_stepper(1) }}
 
-  <form method="post" autocomplete="off" id="form">
+  <form method="post" autocomplete="off" id="form" data-pair-limits='{{ pair_limits|tojson }}'>
   <section class="px-4 py-6">
     <div class="lg:container mx-auto">
       <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
