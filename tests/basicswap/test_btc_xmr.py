@@ -491,31 +491,43 @@ class TestFunctions(BaseTest):
         follower = swap_clients[id_follower]
         ci_from = follower.ci(chain_a_coin)
 
-        wait_for_event(
-            test_delay_event,
-            follower,
-            Concepts.BID,
-            bid_id,
-            event_type=EventLogTypes.LOCK_TX_A_REFUND_SWIPE_TX_PUBLISHED,
-            wait_for=(self.extra_wait_time + 240),
-        )
-
-        bid, xmr_swap = follower.getXmrBid(bid_id)
-        swipe_txid: str = ci_from.getTxid(xmr_swap.a_lock_refund_swipe_tx).hex()
-
-        # The swipe must not carry the keyshare itself any more
-        swipe_raw = self.callnoderpc(
-            "getrawtransaction", [swipe_txid, True], None, id_follower
-        )
-        assert (
-            ci_from.extractMercyKeyshare(swipe_raw) is None
-        ), "Swipe tx still carries the keyshare"
-
         # Hold the swipe unconfirmed.  Without this the swipe confirms sooner
         # than the send action's own delay, so nothing would be observed even
         # with the gate removed.
+        mining_addr = self.getMiningAddr()
         self.pauseMining()
         try:
+            for _i in range(self.extra_wait_time + 240):
+                if test_delay_event.is_set():
+                    raise ValueError("Test stopped.")
+                # The follower publishes the swipe holding its db lock, so it
+                # can't go out between this check and the block
+                cursor = follower.openDB()
+                try:
+                    if self._has_bid_event(
+                        follower,
+                        bid_id,
+                        EventLogTypes.LOCK_TX_A_REFUND_SWIPE_TX_PUBLISHED,
+                    ):
+                        break
+                    self.callnoderpc("generatetoaddress", [1, mining_addr])
+                finally:
+                    follower.closeDB(cursor, commit=False)
+                test_delay_event.wait(1)
+            else:
+                raise ValueError("Swipe tx not published")
+
+            bid, xmr_swap = follower.getXmrBid(bid_id)
+            swipe_txid: str = ci_from.getTxid(xmr_swap.a_lock_refund_swipe_tx).hex()
+
+            # The swipe must not carry the keyshare itself any more
+            swipe_raw = self.callnoderpc(
+                "getrawtransaction", [swipe_txid, True], None, id_follower
+            )
+            assert (
+                ci_from.extractMercyKeyshare(swipe_raw) is None
+            ), "Swipe tx still carries the keyshare"
+
             for _i in range(75):
                 if test_delay_event.is_set():
                     raise ValueError("Test stopped.")
