@@ -12,7 +12,7 @@ import time
 from contextlib import contextmanager
 from enum import IntEnum, auto
 
-CURRENT_DB_VERSION = 46
+CURRENT_DB_VERSION = 47
 CURRENT_DB_DATA_VERSION = 11
 
 
@@ -764,6 +764,9 @@ class SmsgSendQueue(Table):
     message_nets = Column("string")
     smsg = Column("blob")  # Built, without its proof of work
     last_error = Column("string")
+    portal_network_from = Column(
+        "integer"
+    )  # Through a portal into SMSG, reached on this network
 
 
 class CheckedBlock(Table):

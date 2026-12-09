@@ -3333,6 +3333,10 @@ class Test(unittest.TestCase):
         sc._portal_time_valid = 30 * 60
         sc._max_known_portals = 20
         sc._have_smsg_rpc = False
+        sc.chain = "mainnet"
+        sc._smsg_max_send_work = 127
+        sc.smsgWorkAboveLimit = lambda d: BSXNetwork.smsgWorkAboveLimit(sc, d)
+        sc.smsgDifficultyUsable = lambda d: BSXNetwork.smsgDifficultyUsable(sc, d)
 
         cursor = sc.openDB()
         try:
@@ -3360,12 +3364,247 @@ class Test(unittest.TestCase):
                 ).fetchone()[0]
 
             assert offer_portal("portal_1", 0x1EFFFFFF) == 1
-            assert offer_portal("portal_2", 0x1E0FFFFF) == 1
-            assert offer_portal("portal_3", 0x1E3FFFFF) == 2
-            assert offer_portal("portal_4", 0) == 2
-            assert offer_portal("portal_5", 0x1E800000) == 2
+            # About 8 and 2 times the floor's work, within smsg_max_send_work
+            assert offer_portal("portal_2", 0x1E0FFFFF) == 2
+            assert offer_portal("portal_3", 0x1E3FFFFF) == 3
+            assert offer_portal("portal_4", 0) == 3
+            assert offer_portal("portal_5", 0x1E800000) == 3
+            # Just past and at 127 times the floor's work
+            assert offer_portal("portal_6", 0x1E00FFFF) == 3
+            assert offer_portal("portal_7", 0x1E010000) == 4
+
+            def pick(addr_portal: str):
+                return BSXNetwork.pickPortal(
+                    sc,
+                    [
+                        portal
+                        for portal in sc.known_portals[MessageNetworks.SMSG][
+                            MessageNetworks.SIMPLEX
+                        ]
+                        if portal.address_from == addr_portal
+                    ],
+                )
+
+            # A known portal's refresh past the limit is stored, so the stale difficulty is not used
+            assert pick("portal_2") is not None
+            assert offer_portal("portal_2", 0x1E00FFFF) == 4
+            assert (
+                cursor.execute(
+                    "SELECT smsg_difficulty FROM network_portals WHERE address_from = 'portal_2'"
+                ).fetchone()[0]
+                == 0x1E00FFFF
+            )
+            assert pick("portal_2") is None
+            assert pick("portal_7") is not None
         finally:
             sc.closeDB(cursor)
+
+    def test_portal_send_difficulty(self):
+        from types import SimpleNamespace
+        from basicswap.network.bsx_network import BSXNetwork
+
+        sc = BasicSwap.__new__(BasicSwap)
+        sc.chain = "mainnet"
+        sc._smsg_max_send_work = 127
+        own = {"difficulty": 0x1EFFFFFF}
+        sc.callrpc = lambda method, params: own["difficulty"]
+
+        def portal_difficulty(advertised: int) -> int | None:
+            return BSXNetwork.portalSendDifficulty(
+                sc, SimpleNamespace(smsg_difficulty=advertised)
+            )
+
+        sc._have_smsg_rpc = False
+        assert portal_difficulty(0x1E3FFFFF) == 0x1E3FFFFF
+        assert portal_difficulty(0x1E010000) == 0x1E010000
+        assert portal_difficulty(0x1E00FFFF) is None
+        assert portal_difficulty(0) is None
+
+        sc._have_smsg_rpc = True
+        own["difficulty"] = 0x1E200000
+        # Within twice the work of this node's particld either way
+        assert portal_difficulty(0x1E180000) == 0x1E180000
+        assert portal_difficulty(0x1E100000) == 0x1E100000
+        assert portal_difficulty(0x1E400000) == 0x1E400000
+        # Further out either way, this node's particld is used
+        assert portal_difficulty(0x1E0FFFFF) == 0x1E200000
+        assert portal_difficulty(0x1E400001) == 0x1E200000
+        # This node's particld past smsg_max_send_work
+        own["difficulty"] = 0x1E00FFFF
+        assert portal_difficulty(0x1E010000) == 0x1E010000
+        assert portal_difficulty(0x1E3FFFFF) is None
+
+    def test_portal_send_hashes_to_portal_difficulty(self):
+        import hmac as hmac_mod
+        import sqlite3
+        import time
+        from types import SimpleNamespace
+        from unittest import mock
+        from coincurve import PrivateKey
+        from basicswap.basicswap_util import MessageNetworks
+        from basicswap.contrib.test_framework.messages import uint256_from_str
+        from basicswap.network.bsx_network import BSXNetwork
+        from basicswap.util.smsg import (
+            SMSG_VERSION_LEGACY,
+            smsgEncrypt,
+            smsgGetID,
+            smsgSetPOW,
+            smsgTargetFromCompact,
+        )
+
+        k_from, k_to = PrivateKey(), PrivateKey()
+        now = int(time.time())
+
+        def pow_meets(msg: bytes, difficulty: int) -> bool:
+            nonce = msg[4:8]
+            m = hmac_mod.new(nonce * 8, nonce, "SHA256")
+            m.update(msg[8:])
+            pow_hash = m.digest()
+            return pow_hash[:4] == msg[:4] and uint256_from_str(
+                pow_hash
+            ) <= smsgTargetFromCompact(difficulty)
+
+        class Node(DBMethods, BSXNetwork):
+            def __init__(self, sqlite_file):
+                self.sqlite_file = sqlite_file
+                self.mxDB = threading.RLock()
+                self.log = BSXLogger("test")
+                self.chain = "mainnet"
+                self._smsg_max_send_work = 127
+                self._have_smsg_rpc = False
+                self.delay_event = threading.Event()
+                self._smsg_send_event = threading.Event()
+                self.active_networks = [
+                    {"type": "nostr", "bridged": [{"type": "smsg"}]}
+                ]
+                self.known_portals = {}
+                self.portal_sent = []
+
+            def getTime(self):
+                return now
+
+            def logD(self, category, msg):
+                pass
+
+            def logIDM(self, msg_id):
+                return msg_id.hex()
+
+            def usePortal(self, portal, smsg, addr_from, forward_to, cursor):
+                self.portal_sent.append(smsg)
+
+        portal = SimpleNamespace(
+            time_start=now,
+            time_valid=1800,
+            num_issues=0,
+            smsg_difficulty=0x1E3FFFFF,
+            address_from="portal_addr",
+        )
+        sent, rehashed = [], []
+
+        def fake_send_nostr(
+            self, network, addr_from, addr_to, payload, *args, **kwargs
+        ):
+            msg = smsgEncrypt(
+                k_from.secret,
+                k_to.public_key.format(),
+                payload,
+                difficulty_target=kwargs["difficulty_target"],
+            )
+            sent.append(msg)
+            return smsgGetID(msg), msg
+
+        def record_set_pow(smsg_message, difficulty_target, abort=None):
+            rehashed.append(difficulty_target)
+            return smsgSetPOW(smsg_message, difficulty_target, abort)
+
+        patches = (
+            mock.patch("basicswap.network.bsx_network.sendNostrMsg", fake_send_nostr),
+            mock.patch("basicswap.network.bsx_network.smsgSetPOW", record_set_pow),
+        )
+
+        def send(smsg_difficulty) -> bytes:
+            sent.clear()
+            rehashed.clear()
+            node.portal_sent.clear()
+            cursor = node.openDB()
+            try:
+                with patches[0], patches[1]:
+                    return BSXNetwork.sendToNetworks(
+                        node,
+                        "addr_from",
+                        "addr_to",
+                        "00" * 20,
+                        3600,
+                        cursor,
+                        None,
+                        False,
+                        [],
+                        None,
+                        SMSG_VERSION_LEGACY,
+                        smsg_difficulty,
+                    )
+            finally:
+                node.closeDB(cursor)
+
+        def process() -> None:
+            rehashed.clear()
+            node.portal_sent.clear()
+            with patches[0], patches[1]:
+                node.processSmsgSendQueue()
+
+        def rows() -> list:
+            cursor = node.openDB()
+            try:
+                return cursor.execute(
+                    "SELECT portal_network_from, last_error FROM smsg_send_queue"
+                ).fetchall()
+            finally:
+                node.closeDB(cursor, commit=False)
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            sqlite_file = os.path.join(tmp_dir, "portal.sqlite")
+            con = sqlite3.connect(sqlite_file)
+            create_db_(con, logging.getLogger())
+            con.close()
+            node = Node(sqlite_file)
+            node.known_portals = {
+                MessageNetworks.NOSTR: {MessageNetworks.SMSG: [portal]}
+            }
+
+            # Nothing is hashed for the portal or sent to it on the calling thread
+            message_id = send(0x1EFFFFFF)
+            assert len(sent) == 1 and rehashed == [] and node.portal_sent == []
+            assert rows() == [(MessageNetworks.NOSTR, None)]
+
+            # The send queue hashes it to the portal's difficulty under the same id
+            process()
+            assert rehashed == [0x1E3FFFFF] and len(node.portal_sent) == 1
+            assert smsgGetID(node.portal_sent[0]) == message_id == smsgGetID(sent[0])
+            assert node.portal_sent[0][8:] == sent[0][8:]
+            assert pow_meets(node.portal_sent[0], 0x1E3FFFFF)
+            assert rows() == []
+
+            # A portal past smsg_max_send_work holds the message until a usable one is known
+            portal.smsg_difficulty = 0x1E00FFFF
+            send(0x1EFFFFFF)
+            process()
+            assert node.portal_sent == []
+            assert len(rows()) == 1 and "no usable portal" in rows()[0][1]
+            portal.smsg_difficulty = 0x1E3FFFFF
+            process()
+            assert len(node.portal_sent) == 1 and rows() == []
+
+            # A portal to another network takes the envelope as it is, without asking particld
+            node.active_networks = [{"type": "nostr", "bridged": [{"type": "simplex"}]}]
+            node.known_portals = {
+                MessageNetworks.NOSTR: {MessageNetworks.SIMPLEX: [portal]}
+            }
+            node._have_smsg_rpc = True
+            node.callrpc = mock.Mock(side_effect=AssertionError("particld asked"))
+            for smsg_difficulty in (0x1EFFFFFF, None):
+                send(smsg_difficulty)
+                assert rehashed == [] and rows() == []
+                assert len(node.portal_sent) == 1 and node.portal_sent[0] == sent[0]
 
     def test_smsg_send_refusal(self):
         from basicswap.util import TemporaryError
@@ -4716,6 +4955,10 @@ class Test(unittest.TestCase):
         sc._portal_time_valid = 30 * 60
         sc._max_known_portals = 2
         sc._forget_portals_after = 86400 * 7
+        sc.chain = "mainnet"
+        sc._smsg_max_send_work = 127
+        sc.smsgWorkAboveLimit = lambda d: BSXNetwork.smsgWorkAboveLimit(sc, d)
+        sc.smsgDifficultyUsable = lambda d: BSXNetwork.smsgDifficultyUsable(sc, d)
 
         cursor = sc.openDB()
         try:

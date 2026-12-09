@@ -68,7 +68,6 @@ from basicswap.util.smsg import (
     smsgTargetFromCompact,
 )
 
-MAX_PORTAL_SMSG_DIFFICULTY: int = 0x1E3FFFFF  # Compact target
 # particld's smsgsend refusals that a later send can get past, once the difficulty changes
 SMSG_SEND_TEMPORARY_ERRORS = (
     "Difficulty above maxSendWork",
@@ -242,9 +241,6 @@ class BSXNetwork:
                 ro = self.callrpc("smsglocalkeys", ["anon", "-", self.network_addr])
                 ensure(ro["result"] == "Success.", "smsglocalkeys failed")
             self.reconcileSMSGAddresses(local_keys)
-            t = threading.Thread(target=self.threadSmsgSendQueue)
-            self.threads.append(t)
-            t.start()
         else:
             now = self.getTime()
             try:
@@ -269,6 +265,10 @@ class BSXNetwork:
                     )
             finally:
                 self.closeDB(cursor)
+
+        t = threading.Thread(target=self.threadSmsgSendQueue)
+        self.threads.append(t)
+        t.start()
 
         now: int = self.getTime()
 
@@ -755,6 +755,8 @@ class BSXNetwork:
             sign_privkey,
             smsg_version,
             smsg_difficulty,
+            linked_type,
+            linked_id,
         )
 
     def sendsOnActiveNetwork(self, networks_list: list, network_type: int) -> bool:
@@ -779,6 +781,8 @@ class BSXNetwork:
         sign_privkey: bytes,
         smsg_version: bytes,
         smsg_difficulty: int,
+        linked_type=None,
+        linked_id: bytes = None,
         smsg_msg: bytes = None,
         networks_sent_to: set = None,
     ) -> bytes:
@@ -871,6 +875,33 @@ class BSXNetwork:
 
                 if network_type_to not in portals_from:
                     portals_from[network_type_to] = []
+                if network_type_to == MessageNetworks.SMSG:
+                    if smsg_msg is None:
+                        smsg_msg = encryptMsg(
+                            self,
+                            addr_from,
+                            addr_to,
+                            bytes.fromhex(payload_hex),
+                            msg_valid,
+                            cursor,
+                            timestamp,
+                            deterministic,
+                            None,
+                            smsg_version=smsg_version,
+                        )
+                        if not message_id:
+                            message_id = smsgGetID(smsg_msg)
+                    self.queuePortalSmsg(
+                        addr_from,
+                        smsg_msg,
+                        network_type_from,
+                        linked_type,
+                        linked_id,
+                        cursor,
+                    )
+                    networks_sent_to.add(network_type_to)
+                    continue
+                # Only SMSG checks the proof of work, so a portal to another network takes the envelope as it is
                 use_portal = self.pickPortal(portals_from[network_type_to])
                 if use_portal is None:
                     self.log.warning(
@@ -887,7 +918,7 @@ class BSXNetwork:
                             cursor,
                             timestamp,
                             deterministic,
-                            use_portal.smsg_difficulty,
+                            smsg_difficulty,
                             smsg_version=smsg_version,
                         )
                         if not message_id:
@@ -954,6 +985,22 @@ class BSXNetwork:
             chainparams[Coins.PART][self.chain]["smsg_min_difficulty"],
         )
 
+    def smsgDifficultyUsable(self, difficulty_target: int) -> bool:
+        return smsgTargetFromCompact(
+            difficulty_target
+        ) != 0 and not self.smsgWorkAboveLimit(difficulty_target)
+
+    def portalSendDifficulty(self, portal) -> int | None:
+        difficulty: int = portal.smsg_difficulty
+        if self._have_smsg_rpc:
+            own_difficulty: int = self.callrpc("smsggetdifficulty", [-1, True])
+            own_target: int = smsgTargetFromCompact(own_difficulty)
+            portal_target: int = smsgTargetFromCompact(difficulty)
+            # Twice the work covers one block's largest vote step up to the cap
+            if portal_target > own_target * 2 or own_target > portal_target * 2:
+                difficulty = own_difficulty
+        return difficulty if self.smsgDifficultyUsable(difficulty) else None
+
     def queueSmsg(
         self,
         addr_from: str,
@@ -1011,6 +1058,34 @@ class BSXNetwork:
         self._smsg_send_event.set()
         return message_id
 
+    def queuePortalSmsg(
+        self,
+        addr_from: str,
+        smsg: bytes,
+        network_from: int,
+        linked_type,
+        linked_id: bytes,
+        cursor,
+    ) -> None:
+        # Hashed on the send queue thread, to the difficulty of the portal picked when it's sent
+        use_cursor = self.openDB(cursor)
+        try:
+            self.add(
+                SmsgSendQueue(
+                    created_at=self.getTime(),
+                    linked_type=linked_type,
+                    linked_id=smsgGetID(smsg) if linked_id is None else linked_id,
+                    addr_from=addr_from,
+                    smsg=smsg,
+                    portal_network_from=network_from,
+                ),
+                use_cursor,
+            )
+        finally:
+            if cursor is None:
+                self.closeDB(use_cursor)
+        self._smsg_send_event.set()
+
     def threadSmsgSendQueue(self) -> None:
         while not self.delay_event.is_set():
             self._smsg_send_event.clear()
@@ -1055,6 +1130,8 @@ class BSXNetwork:
         if self.getTime() >= smsg_timestamp + smsgGetTTL(smsg):
             self.finishQueuedSmsg(row, message_id, "expired before it was sent")
             return True
+        if row.portal_network_from is not None:
+            return self.sendQueuedPortalSmsg(row, smsg, message_id)
         try:
             difficulty: int = self.getSmsgDifficultyAt(smsg_timestamp)
             if smsgTargetFromCompact(difficulty) == 0:
@@ -1102,6 +1179,39 @@ class BSXNetwork:
         finally:
             self.closeDB(cursor)
         self.logD(LC.NET, f"Sent queued smsg {self.logIDM(message_id)}")
+        return True
+
+    def sendQueuedPortalSmsg(self, row, smsg: bytes, message_id: bytes) -> bool:
+        try:
+            portal = self.pickPortal(
+                self.known_portals.get(row.portal_network_from, {}).get(
+                    MessageNetworks.SMSG, []
+                )
+            )
+            difficulty = None if portal is None else self.portalSendDifficulty(portal)
+            if difficulty is None:
+                raise TemporaryError("no usable portal to SMSG")
+            smsg = smsgSetPOW(smsg, difficulty, self.delay_event)
+        except Exception as e:
+            if not self.delay_event.is_set():
+                self.holdQueuedSmsg(row, message_id, f"{e}, retrying")
+            return False
+
+        cursor = self.openDB()
+        try:
+            self.usePortal(portal, smsg, row.addr_from, None, cursor)
+            cursor.execute(
+                "DELETE FROM smsg_send_queue WHERE record_id = :record_id",
+                {"record_id": row.record_id},
+            )
+        except Exception as e:
+            self.closeDB(cursor, commit=False)
+            self.holdQueuedSmsg(row, message_id, f"{e}, retrying")
+            return False
+        self.closeDB(cursor)
+        self.logD(
+            LC.NET, f"Sent queued smsg {self.logIDM(message_id)} through a portal"
+        )
         return True
 
     def holdQueuedSmsg(self, row, message_id: bytes, error: str) -> None:
@@ -1365,6 +1475,11 @@ class BSXNetwork:
         self.processMsg(msg)
 
     def pickPortal(self, portals: list):
+        portals = [
+            portal
+            for portal in portals
+            if self.smsgDifficultyUsable(portal.smsg_difficulty)
+        ]
         now: int = self.getTime()
         live_portals = [
             portal for portal in portals if portal.time_start + portal.time_valid >= now
@@ -1568,18 +1683,6 @@ class BSXNetwork:
         if portal_data.network_type_from != network_received_on:
             raise RuntimeError("Network from must match network received on.")
         smsg_difficulty: int = portal_data.smsg_difficulty
-        min_target: int = smsgTargetFromCompact(MAX_PORTAL_SMSG_DIFFICULTY)
-        if self._have_smsg_rpc:
-            # Stakers can raise the smsg difficulty past the fixed cap
-            min_target = min(
-                min_target,
-                smsgTargetFromCompact(self.callrpc("smsggetdifficulty", [-1, True])),
-            )
-        if smsgTargetFromCompact(smsg_difficulty) < min_target:
-            self.log.debug(
-                f"Ignoring portal, smsg difficulty {smsg_difficulty:x} is too high."
-            )
-            return
 
         network_from = self.getActiveNetwork(portal_data.network_type_from)
 
@@ -1624,6 +1727,11 @@ class BSXNetwork:
                 },
             )
             if received_portal is None:
+                if not self.smsgDifficultyUsable(smsg_difficulty):
+                    self.log.debug(
+                        f"Ignoring portal, smsg difficulty {smsg_difficulty:x} is out of range."
+                    )
+                    return
                 portals_from_to = self.known_portals.get(
                     portal_data.network_type_from, {}
                 ).get(portal_data.network_type_to, [])
