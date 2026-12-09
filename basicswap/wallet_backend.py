@@ -605,7 +605,14 @@ class ElectrumBackend(WalletBackend):
         if (now - self._cached_fee_time.get(blocks, 0)) < self._fee_cache_ttl:
             return self._cached_fee[blocks]
 
-        fee = self._call("blockchain.estimatefee", [blocks])
+        from basicswap.interface.electrumx import ElectrumError
+
+        try:
+            fee = self._call("blockchain.estimatefee", [blocks])
+        except ElectrumError as e:
+            if blocks in self._cached_fee:
+                return self._cached_fee[blocks]
+            raise TemporaryError(f"No fee estimate for {blocks} blocks: {e}")
         if (
             isinstance(fee, bool)
             or not isinstance(fee, (int, float))

@@ -1602,6 +1602,52 @@ class TestElectrumLockVout(unittest.TestCase):
         self.assertNotIn("value", rv)
 
 
+class TestElectrumErrorReplies(unittest.TestCase):
+    def receive(self, line: bytes):
+        import socket
+        from basicswap.interface.electrumx import ElectrumConnection
+
+        conn = ElectrumConnection("127.0.0.1", 0, use_ssl=False)
+        conn._socket, peer = socket.socketpair()
+        conn._connected = True
+        try:
+            peer.sendall(line + b"\n")
+            return conn._receive_response_sync(1, timeout=2)
+        finally:
+            peer.close()
+            conn._socket.close()
+
+    def test_error_reply_and_unreadable_line_are_electrum_errors(self):
+        from basicswap.interface.electrumx import ElectrumError
+
+        with self.assertRaises(ElectrumError):
+            self.receive(b'{"id": 1, "error": {"code": 1, "message": "daemon down"}}')
+        with self.assertRaises(ElectrumError):
+            self.receive(b"not json")
+        self.assertEqual(self.receive(b'{"id": 1, "result": 0.0002}'), 0.0002)
+
+    def test_fee_estimate_error_uses_cached_rate_or_retries(self):
+        from basicswap.interface.electrumx import ElectrumError
+        from basicswap.util import TemporaryError
+        from basicswap.wallet_backend import ElectrumBackend
+
+        def error_reply(method, params=None, timeout=10):
+            raise ElectrumError("Electrum error: daemon down")
+
+        backend = ElectrumBackend.__new__(ElectrumBackend)
+        backend._background_mode = False
+        backend._server = SimpleNamespace(call=error_reply)
+        backend._cached_fee = {}
+        backend._cached_fee_time = {}
+        backend._fee_cache_ttl = 300
+        with self.assertRaises(TemporaryError):
+            backend.estimateFee(6)
+        # A stale cached rate is still better than failing the redeem
+        backend._cached_fee[6] = 0.0002
+        backend._cached_fee_time[6] = 0
+        self.assertEqual(backend.estimateFee(6), 0.0002)
+
+
 class FindConfirmedStubBackend:
     def __init__(self, server, tx_height, chain_height):
         self._server = server

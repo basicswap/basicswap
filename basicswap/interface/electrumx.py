@@ -103,6 +103,10 @@ def _close_socket_safe(sock):
             pass
 
 
+class ElectrumError(Exception):
+    """An error reply, or a line that is not JSON, from an Electrum server."""
+
+
 class CertPinStore:
     # Fingerprints of servers no CA vouches for, trusted on first use.
     # A corrupt store raises rather than falling back to trusting anything.
@@ -502,10 +506,13 @@ class ElectrumConnection:
                 buffer += data
                 while b"\n" in buffer:
                     line, buffer = buffer.split(b"\n", 1)
-                    response = json.loads(line.decode())
+                    try:
+                        response = json.loads(line.decode())
+                    except ValueError:
+                        raise ElectrumError(f"Unreadable reply: {line[:100]}")
                     if response.get("id") == expected_id:
                         if "error" in response and response["error"]:
-                            raise Exception(f"Electrum error: {response['error']}")
+                            raise ElectrumError(f"Electrum error: {response['error']}")
                         return response.get("result")
                     elif "method" in response:
                         self._handle_notification(response)
@@ -517,7 +524,7 @@ class ElectrumConnection:
         try:
             response = self._response_queues[expected_id].get(timeout=timeout)
             if "error" in response and response["error"]:
-                raise Exception(f"Electrum error: {response['error']}")
+                raise ElectrumError(f"Electrum error: {response['error']}")
             return response.get("result")
         except queue.Empty:
             raise TemporaryError("Request timed out")

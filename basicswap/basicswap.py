@@ -10767,6 +10767,30 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         else:
             self.log.warning(f"checkBidState unknown state {state}")
 
+        if (
+            bid.was_sent
+            and bid.getPTxState() == TxStates.TX_REDEEMED
+            and bid.recovered_secret is not None
+            and bid.initiate_tx is not None
+            and bid.initiate_tx.spend_txid is None
+            and bid.debug_ind != DebugTypes.DONT_SPEND_ITX
+        ):
+            # The participate txn's spend queued the only redeem of the initiate txn once
+            cursor = self.openDB()
+            try:
+                if self.countQueuedActions(cursor, bid_id, ActionTypes.REDEEM_ITX) == 0:
+                    self.log.info(
+                        f"Queuing the initiate txn redeem again for bid {self.log.id(bid_id)}."
+                    )
+                    self.createActionInSession(
+                        self.get_delay_event_seconds(),
+                        ActionTypes.REDEEM_ITX,
+                        bid_id,
+                        cursor,
+                    )
+            finally:
+                self.closeDB(cursor)
+
         if state > BidStates.BID_ACCEPTED:
             redeems_confirmed: bool = self.checkRedeemTxns(bid, offer)
             # Wait for spend of all known swap txns
@@ -12343,6 +12367,9 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                                 )
                                 bid.setState(new_state)
                                 self.saveBidInSession(bid_id, bid, cursor)
+                    elif action_type == ActionTypes.REDEEM_ITX:
+                        # checkBidState queues the redeem again while the initiate txn is unspent
+                        pass
                     else:
                         bid = self.getBid(bid_id, cursor)
                         if bid:
