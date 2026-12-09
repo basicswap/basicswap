@@ -3996,14 +3996,15 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
 
     def _setLockVoutElectrum(
         self, backend, txid: bytes, dest_address: str, bid_amount: int, rv: dict
-    ) -> None:
+    ) -> bool:
+        # False when the tx could not be read, a tx read without an output to dest_address is True with no index
         try:
             tx_info = backend.getTransaction(txid.hex())
             tx_hex = tx_info.get("hex") if isinstance(tx_info, dict) else None
             if not tx_hex:
                 tx_hex = backend.getTransactionRaw(txid.hex())
             if not tx_hex:
-                return
+                return False
             tx = self.loadTx(bytes.fromhex(tx_hex))
             dest_script = self.getDestForAddress(dest_address)
             paying = [
@@ -4012,14 +4013,16 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
                 if txout.scriptPubKey == dest_script
             ]
             if not paying:
-                return
+                return True
             idx = next(
                 (i for i in paying if tx.vout[i].nValue == bid_amount), paying[0]
             )
             rv["index"] = idx
             rv["value"] = tx.vout[idx].nValue
+            return True
         except Exception as e:
             self._log.debug(f"getLockTxHeight electrum index lookup error: {e}")
+            return False
 
     def _getLockTxHeightElectrum(
         self,
@@ -4064,10 +4067,10 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
                 else:
                     confirmations = max(1, chain_height - block_height + 1)
                 rv = {"depth": confirmations, "height": block_height}
-                if find_index:
-                    self._setLockVoutElectrum(
-                        backend, txid, dest_address, bid_amount, rv
-                    )
+                if find_index and not self._setLockVoutElectrum(
+                    backend, txid, dest_address, bid_amount, rv
+                ):
+                    return None
                 if return_txid:
                     rv["txid"] = txid.hex()
                 return rv
@@ -4139,8 +4142,10 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
             )
             return None
 
-        if find_index:
-            self._setLockVoutElectrum(backend, txid, dest_address, bid_amount, rv)
+        if find_index and not self._setLockVoutElectrum(
+            backend, txid, dest_address, bid_amount, rv
+        ):
+            return None
 
         if return_txid:
             rv["txid"] = txid.hex()

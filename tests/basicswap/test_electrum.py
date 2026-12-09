@@ -1540,6 +1540,68 @@ class TestElectrumDepthHeightRace(unittest.TestCase):
         self.assertEqual(rv["depth"], 1)
 
 
+class LockVoutStubBackend(DepthStubBackend):
+    def __init__(self, server, tx_hex):
+        super().__init__(server, confirmations=1, history_height=101)
+        self._tx_hex = tx_hex
+
+    def getTransaction(self, txid):
+        if self._tx_hex is None:
+            return None
+        return {"confirmations": 1, "hex": self._tx_hex}
+
+    def getTransactionRaw(self, txid):
+        return self._tx_hex
+
+
+class TestElectrumLockVout(unittest.TestCase):
+    dest_address = "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4"
+    dest_script = bytes.fromhex("0014751e76e8199196d454941c45d1b3a323f1433bd6")
+    txid = bytes.fromhex(GENESIS_COINBASE_TXID)
+    amount = 1234567
+
+    def lookup(self, tx_hex, cached=None):
+        server = DepthStubServer(valid_height=101, header_hex=GENESIS_HEADER_HEX)
+        ci = make_depth_interface(
+            LockVoutStubBackend(server, tx_hex),
+            StubWalletManager(cached=cached),
+            chain_height=101,
+        )
+        ci.getDestForAddress = lambda addr: self.dest_script
+        return ci._getLockTxHeightElectrum(
+            self.txid, self.dest_address, self.amount, 0, find_index=True
+        )
+
+    def tx_paying(self, script: bytes) -> str:
+        from basicswap.contrib.test_framework.messages import (
+            COutPoint,
+            CTransaction,
+            CTxIn,
+            CTxOut,
+        )
+
+        tx = CTransaction()
+        tx.vin = [CTxIn(COutPoint(1, 0))]
+        tx.vout = [CTxOut(self.amount, script)]
+        return tx.serialize_without_witness().hex()
+
+    def test_unreadable_lock_tx_is_not_found_this_pass(self):
+        # A failed fetch is not a wrong amount: the bid waits for the next pass
+        self.assertIsNone(self.lookup(None))
+        self.assertIsNone(self.lookup(None, cached=(1, 101)))
+
+    def test_lock_tx_output_found(self):
+        rv = self.lookup(self.tx_paying(self.dest_script))
+        self.assertEqual((rv["index"], rv["value"]), (0, self.amount))
+
+    def test_lock_tx_without_output_to_dest_has_no_index(self):
+        # Read but paying elsewhere: checkBidState still refuses it
+        rv = self.lookup(self.tx_paying(bytes.fromhex("0014" + "11" * 20)))
+        self.assertIsNotNone(rv)
+        self.assertNotIn("index", rv)
+        self.assertNotIn("value", rv)
+
+
 class FindConfirmedStubBackend:
     def __init__(self, server, tx_height, chain_height):
         self._server = server
