@@ -652,6 +652,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         self._pending_sweeps = {}
         self._possibly_revoked_offers = collections.deque([], maxlen=1000)
         self._expired_offer_revokes = collections.deque([], maxlen=1000)
+        self._unread_ptx_spends = collections.deque([], maxlen=1000)
         self._expiring_bids = []  # List of bids expiring soon
         self._expiring_offers = []  # List of offers expiring soon
         self._updating_wallets_info = {}
@@ -11108,13 +11109,33 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             bid = self.swaps_in_progress[bid_id][0]
             offer = self.swaps_in_progress[bid_id][1]
 
+            spend_in = spend_txn["vin"][spend_n]
+            coin_to = Coins(offer.coin_to)
+            secret = self.extractSecret(coin_to, bid, spend_in)
+
+            if (
+                secret is None
+                and bid.was_sent
+                and (
+                    bid.participate_txn_refund is None
+                    or self.ci(coin_to).getTxid(bid.participate_txn_refund).hex()
+                    != spend_txid
+                )
+            ):
+                # Only this node's own refund spends it without the secret. The output stays watched: Electrum and spent index nodes read the spend again each pass, a block scanning node after a restart
+                msg: str = (
+                    f"Participate txn spend {spend_txid} shows no secret and is not this node's refund, checking it again"
+                )
+                self.log.warning(f"Bid {self.log.id(bid_id)}: {msg}")
+                if (bid_id, spend_txid) not in self._unread_ptx_spends:
+                    self._unread_ptx_spends.append((bid_id, spend_txid))
+                    self.logBidEvent(
+                        bid.bid_id, EventLogTypes.SYSTEM_WARNING, msg, None
+                    )
+                return
+
             bid.participate_tx.spend_txid = bytes.fromhex(spend_txid)
             bid.participate_tx.spend_n = spend_n
-            spend_in = spend_txn["vin"][spend_n]
-
-            coin_to = Coins(offer.coin_to)
-
-            secret = self.extractSecret(coin_to, bid, spend_in)
             if secret is None:
                 self.log.info(
                     f"Bid {self.log.id(bid_id)} participate txn refunded by {self.logIDT(spend_txid)} {spend_n}."

@@ -3640,6 +3640,75 @@ class Test(unittest.TestCase):
         sc._smsg_pow_without_smsg = False
         assert BSXNetwork.routeSmsgDifficulty(sc) is None
 
+    def test_participate_spend_without_secret(self):
+        import collections
+        from types import SimpleNamespace
+        from basicswap.basicswap_util import (
+            ActionTypes,
+            DebugTypes,
+            EventLogTypes,
+            TxStates,
+        )
+
+        refund = bytes.fromhex("01" * 60)
+        refund_txid = "aa" * 32
+        bid_id = bytes((7,)) * 28
+
+        def run(was_sent: bool, spend_txid: str, secret, sc=None):
+            if sc is None:
+                sc = BasicSwap.__new__(BasicSwap)
+                sc.log = BSXLogger("test")
+                sc._unread_ptx_spends = collections.deque([], maxlen=1000)
+                sc.events, sc.states, sc.actions, sc.unwatched = [], [], [], []
+            bid = SimpleNamespace(
+                bid_id=bid_id,
+                was_sent=was_sent,
+                participate_txn_refund=refund,
+                participate_tx=SimpleNamespace(
+                    txid=bytes((9,)) * 32, spend_txid=None, spend_n=None
+                ),
+                debug_ind=DebugTypes.NONE,
+                recovered_secret=None,
+                setPTxState=sc.states.append,
+            )
+            sc.swaps_in_progress = {
+                bid_id: (bid, SimpleNamespace(coin_to=int(Coins.BTC)))
+            }
+            sc.extractSecret = lambda coin, bid, spend_in: secret
+            sc.ci = lambda coin: SimpleNamespace(
+                getTxid=lambda tx: bytes.fromhex(refund_txid)
+            )
+            sc.logEvent = lambda *args: sc.events.append(args[2])
+            sc.logBidEvent = lambda *args: sc.events.append(args[1])
+            sc.removeWatchedOutput = lambda *args: sc.unwatched.append(args)
+            sc.createAction = lambda delay, action_type, linked_id: sc.actions.append(
+                action_type
+            )
+            sc.get_short_delay_event_seconds = lambda: 1
+            sc.saveBid = lambda bid_id, bid: None
+            BasicSwap.participateTxnSpent(sc, bid_id, spend_txid, 0, {"vin": [{}]})
+            return sc, bid
+
+        # The buyer's own refund
+        sc, bid = run(True, refund_txid, None)
+        assert sc.states == [TxStates.TX_REFUNDED] and len(sc.unwatched) == 1
+        assert bid.participate_tx.spend_txid == bytes.fromhex(refund_txid)
+
+        # Any other spend must show the secret, else it is checked again
+        sc, bid = run(True, "bb" * 32, None)
+        assert sc.states == [] and sc.unwatched == [] and sc.actions == []
+        assert bid.participate_tx.spend_txid is None
+        run(True, "bb" * 32, None, sc)
+        assert sc.events.count(EventLogTypes.SYSTEM_WARNING) == 1
+
+        sc, bid = run(True, "bb" * 32, b"s" * 32)
+        assert sc.states == [TxStates.TX_REDEEMED]
+        assert sc.actions == [ActionTypes.REDEEM_ITX] and len(sc.unwatched) == 1
+
+        # The seller sees the buyer's refund, which carries no secret
+        sc, bid = run(False, "bb" * 32, None)
+        assert sc.states == [TxStates.TX_REFUNDED] and len(sc.unwatched) == 1
+
     def test_smsg_send_refusal(self):
         from basicswap.util import TemporaryError
 
