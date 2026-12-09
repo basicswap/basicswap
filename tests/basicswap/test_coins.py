@@ -89,7 +89,7 @@ def getBalance(js_wallets, coin) -> float:
             + float(coin_wallet.get("staked", 0.0))
         )
     else:
-        coin_ticker: str = coin.name
+        coin_ticker: str = getTickerFromCoinId(coin)
         balance_type: str = "balance"
         unconfirmed_name: str = "unconfirmed"
 
@@ -109,6 +109,12 @@ class Test(TestFunctions):
 
     test_coin_a = getCoinIdFromName(os.getenv("TEST_COIN_A", "bitcoin"), True)
     test_coin_b = getCoinIdFromName(os.getenv("TEST_COIN_B", "monero"), True)
+    # Let the Monero wallet scan and fund its lock before the BTCB2 regtest refund.
+    follower_refund_args = (
+        {"lock_value": 32}
+        if {test_coin_a, test_coin_b} == {Coins.BTCB2, Coins.XMR}
+        else {}
+    )
 
     def isEvmPair(self) -> bool:
         return bool({self.test_coin_a, self.test_coin_b} & set(evm_contract_coins))
@@ -290,7 +296,7 @@ class Test(TestFunctions):
                     node_to = cls.port_node_1
                     node_from = cls.port_node_0
                 if should_wait:
-                    coin_ticker: str = coin_id.name
+                    coin_ticker: str = getTickerFromCoinId(coin_id)
                     if coin_id == Coins.PART_BLIND:
                         balance_type: str = "blind_balance"
                     elif coin_id == Coins.PART_ANON:
@@ -411,7 +417,9 @@ class Test(TestFunctions):
         )
         if self.isEvmPair():
             return self.do_test_evm_claim_after_timeout1()
-        self.do_test_03_follower_recover_a_lock_tx(self.test_coin_a, self.test_coin_b)
+        self.do_test_03_follower_recover_a_lock_tx(
+            self.test_coin_a, self.test_coin_b, **self.follower_refund_args
+        )
 
     def test_04_follower_recover_b_lock_tx(self):
         prepare_balance(
@@ -424,7 +432,9 @@ class Test(TestFunctions):
         )
         if self.isEvmPair():
             return self.do_test_evm_follower_recovers_after_refund()
-        self.do_test_04_follower_recover_b_lock_tx(self.test_coin_a, self.test_coin_b)
+        self.do_test_04_follower_recover_b_lock_tx(
+            self.test_coin_a, self.test_coin_b, **self.follower_refund_args
+        )
 
     def test_set_destination(self):
         self.requireAdaptorPair()

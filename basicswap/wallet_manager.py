@@ -38,16 +38,18 @@ _AEAD_MAC_LEN = 16
 
 class WalletManager:
 
-    SUPPORTED_COINS = {Coins.BTC, Coins.LTC}
+    SUPPORTED_COINS = {Coins.BTC, Coins.LTC, Coins.BTCB2}
 
     BIP84_COIN_TYPES = {
         Coins.BTC: 0,
         Coins.LTC: 2,
+        Coins.BTCB2: 0,  # getWalletKey derives a separate BTCB2 root.
     }
 
     HRP = {
         Coins.BTC: {"mainnet": "bc", "testnet": "tb", "regtest": "bcrt"},
         Coins.LTC: {"mainnet": "ltc", "testnet": "tltc", "regtest": "rltc"},
+        Coins.BTCB2: {"mainnet": "bc", "testnet": "tb", "regtest": "bcrt"},
     }
 
     GAP_LIMIT = 50

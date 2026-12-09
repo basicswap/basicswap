@@ -40,6 +40,7 @@ from basicswap.basicswap_util import (
 )
 from basicswap.chainparams import (
     Coins,
+    btcb2_swap_coins,
 )
 from basicswap.protocols import evm_xmr_swap_1
 from basicswap.offer_tracking import (
@@ -798,6 +799,7 @@ def page_newoffer(self, url_split, post_string, get_string=""):
         {
             "messages": messages,
             "err_messages": err_messages,
+            "pair_limits": {Coins.BTCB2: btcb2_swap_coins},
             "coins_from": coins_from,
             "coins": coins_to,
             "addrs": addrs_from,

@@ -10,6 +10,8 @@ import unittest
 from pathlib import Path
 
 from basicswap.interface.btc.btc import BTCInterface
+from basicswap.interface.btcb2.chainparams import FORK_HEIGHT, BTCB2_FORK_HASH
+from basicswap.interface.btcb2.headers import BTCB2HeaderNet
 from basicswap.interface.electrum_blockchain import (
     CHUNK_SIZE,
     Blockchain,
@@ -22,6 +24,7 @@ from basicswap.interface.electrum_blockchain import (
     LeftSiblingDuplicate,
     MerkleRootMismatch,
     MerkleVerificationFailure,
+    RequestCorrupted,
     hash_decode,
     hash_encode,
     hash_header,
@@ -367,6 +370,85 @@ class TestLitecoinRetarget(unittest.TestCase):
         self.assertEqual(chain.get_target(1), expected)
         self.assertEqual(chain.get_timestamp(CHUNK_SIZE - 1), last_ts)
         self.assertEqual(len(chain.get_checkpoints()[0]), 3)
+
+
+class TestBitcoinBlake2bHeaders(unittest.TestCase):
+    # Knots 29.5.1 accepted each variant at height 1 via submitheader.
+    # getblockheader returned these hashes and the exact submitted bytes.
+    regtest_hashes = {
+        (0, None): "551fea465ad8360145b1a47aebc0270d8aa7c5cd63a453840aca41ad7ed56437",
+        (1, 7): "2c95abd50b9382c941f77b0eeed1a9904de162618d7523398b4bd54861bf9ef7",
+        (2, 8): "382849d6fe5267cdff7c8af1eda3cb7f84a0b0846eae51d25d6403d9da655a88",
+        (3, 0): "3e6df214c6835c0e1adeada2c966545579a64e3af3e07face2fb3fb7621c3589",
+        (0, 255): "4272a18b97c32be78149ce9d0fcbe40b5dec9ea10dbf63144f7a7e116e239bb7",
+    }
+
+    def test_regtest_hash_profiles(self):
+        template = bytes.fromhex(
+            "000000a006226e46111a0b59caaf126043eb5bbf28c34f3a5e332a1fc7b2b73c"
+            "f188910f144d934f2b8506f8bd84f4a0eba8a3085e7f9784d2f32fb8cb01cf4b"
+            "fe8cb18500105e5fffff7f200800000000000000010203040102030405060708"
+            "090a0b0c0d0e0f10010203040100000000000000000000000000000000000000"
+            "010000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c"
+            "1d1e1f20"
+        )
+        net = BTCB2HeaderNet("regtest")
+        for (profile, clear_bits), expected in self.regtest_hashes.items():
+            with self.subTest(profile=profile, clear_bits=clear_bits):
+                raw = bytearray(template)
+                raw[110] = profile
+                if clear_bits is not None:
+                    raw[111] = clear_bits
+                    raw[112:128] = bytes(range(1, 17))
+                self.assertEqual(
+                    hash_header(net.decode_header(bytes(raw), 1)), expected
+                )
+
+    def test_electrum_fork_transition(self):
+        # Mainnet headers immediately before and at the Blake2b activation.
+        previous = bytes.fromhex(
+            "10000a205fca17a6566978303e989d163e1aa9dc6715eef5542e000000000000"
+            "0000000080fe52c98f1c1f8484213dff5a88315f7c334d0705f7d79579b28978"
+            "1868c0dff5c1916a3d350217510c87ed"
+        )
+        first = bytes.fromhex(
+            "000000a0657e02138733654183a2c7320d85ca9d743fe139c4bb010000000000"
+            "00000000c137a8515a0f6b3aaf6049cc7611787c022ad523d51094be0a0363d0"
+            "dc0bc7684dca936a4f8d001a5671798c84daeb494dca936a00000000b1ccf00d"
+            "0300000000000000000000001e03000000000000000000000000000000000000"
+            "68ac0e0000000000000000000000000000000000000000000000000000000000"
+            "00000000"
+        )
+        net = BTCB2HeaderNet("mainnet")
+        h = FORK_HEIGHT
+        batch = {"count": 2, "headers": [previous.hex(), first.hex()]}
+        self.assertEqual(net.unpack_headers(batch, h - 1), [previous, first])
+        self.assertEqual(
+            net.unpack_headers({"count": 2, "hex": (previous + first).hex()}, h - 1),
+            [previous, first],
+        )
+        with self.assertRaises(RequestCorrupted):
+            net.unpack_headers(dict(batch, headers=batch["headers"][::-1]), h - 1)
+        old = net.decode_header(previous, h - 1)
+        new = net.decode_header(first, h)
+        self.assertEqual(hash_header(new), BTCB2_FORK_HASH)
+        self.assertEqual(hash_header(old), new["prev_block_hash"])
+        self.assertEqual(serialize_header(new), first)
+        self.assertEqual(net.height_at_offset(net.offset(h + 1)), h + 1)
+        old_target = Blockchain.bits_to_target(old["bits"])
+        self.assertEqual(
+            Blockchain.target_to_bits(net.expected_target(h, old_target)), new["bits"]
+        )
+        work_at = {h - 1: 100, h: 10}.__getitem__
+        self.assertEqual(net.epoch_work(work_at, h - 1, h + 2), 120)
+        for raw, height in (
+            (previous, h),
+            (first[:-1], h),
+            (first, h + 1),
+            (first[:-1] + bytes([1]), h),
+        ):
+            with self.assertRaises(InvalidHeader):
+                net.decode_header(raw, height)
 
 
 class TimingOutServer(ChainServer):

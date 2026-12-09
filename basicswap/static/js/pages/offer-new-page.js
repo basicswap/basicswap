@@ -730,6 +730,23 @@ const BalanceHint = {
     }
 };
 
+function filterOfferCoins(selected, other) {
+    const limits = JSON.parse(selected.form.dataset.pairLimits);
+    const selectedId = Number(selected.value);
+    for (const option of other.options) {
+        const id = Number(option.value);
+        option.disabled = id > 0 && selectedId > 0 && (
+            (limits[selectedId] && !limits[selectedId].includes(id)) ||
+            (limits[id] && !limits[id].includes(selectedId))
+        );
+    }
+    if (other.selectedOptions[0]?.disabled) {
+        other.value = '-1';
+        CoinPicker.persistValue(other.name, other.value);
+        CoinPicker.refreshAll();
+    }
+}
+
 function swapTradeSides() {
     const coinFrom = DOM.get('coin_from');
     const coinTo = DOM.get('coin_to');
@@ -739,6 +756,8 @@ function swapTradeSides() {
     const ct = coinTo.value;
     coinFrom.value = ct;
     coinTo.value = cf;
+    filterOfferCoins(coinFrom, coinTo);
+    filterOfferCoins(coinTo, coinFrom);
 
     const amtFrom = DOM.get('amt_from');
     const amtTo = DOM.get('amt_to');
@@ -949,11 +968,14 @@ function initializeApp() {
     const swapType = DOM.get('swap_type');
 
     if (coinFrom && coinTo) {
+        filterOfferCoins(coinFrom, coinTo);
+        filterOfferCoins(coinTo, coinFrom);
         if (swapType) {
             SwapTypeManager.setSwapTypeEnabled(coinFrom.value, coinTo.value, swapType);
         }
 
         coinFrom.addEventListener('change', function() {
+            filterOfferCoins(this, coinTo);
             if (swapType) SwapTypeManager.setSwapTypeEnabled(this.value, coinTo.value, swapType);
             RateManager.setRate('coin_from');
             MarketRate.refresh();
@@ -961,6 +983,7 @@ function initializeApp() {
         });
 
         coinTo.addEventListener('change', function() {
+            filterOfferCoins(this, coinFrom);
             if (swapType) SwapTypeManager.setSwapTypeEnabled(coinFrom.value, this.value, swapType);
             RateManager.setRate('coin_to');
             MarketRate.refresh();

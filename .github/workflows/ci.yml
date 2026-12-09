@@ -55,6 +55,8 @@ jobs:
             - 'basicswap/interface/dash/**'
           firo:
             - 'basicswap/interface/firo/**'
+          btcb2:
+            - 'basicswap/interface/btcb2/**'
           bch:
             - 'basicswap/interface/bch/**'
           doge:
@@ -88,6 +90,7 @@ jobs:
         PIVX_CHANGED: ${{ steps.filter.outputs.pivx }}
         DASH_CHANGED: ${{ steps.filter.outputs.dash }}
         FIRO_CHANGED: ${{ steps.filter.outputs.firo }}
+        BTCB2_CHANGED: ${{ steps.filter.outputs.btcb2 }}
         BCH_CHANGED: ${{ steps.filter.outputs.bch }}
         DOGE_CHANGED: ${{ steps.filter.outputs.doge }}
         EVM_CHANGED: ${{ steps.filter.outputs.evm }}
@@ -127,6 +130,10 @@ jobs:
         fi
         if [ "$FIRO_CHANGED" = "true" ]; then
           add_entry test_firo firo
+        fi
+        if [ "$BTCB2_CHANGED" = "true" ]; then
+          add_entry test_btcb2 bitcoinblake2b
+          add_entry test_btcb2_xmr bitcoinblake2b bitcoinblake2b monero
         fi
         if [ "$BCH_CHANGED" = "true" ]; then
           add_entry test_bch bitcoincash
