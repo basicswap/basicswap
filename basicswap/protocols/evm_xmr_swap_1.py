@@ -536,6 +536,7 @@ def postEvmXmrBid(
         we_are_evm: bool = weAreEvmSide(self, offer, bid)
         ci_evm = self.ci(evm_coin)
         ci_xmr = _xmrInterface(self, offer)
+        ci_evm.rpc.base_and_tip()
         if we_are_evm:
             ensureEvmFunds(self, evm_coin, amount_to)
         else:
@@ -764,6 +765,7 @@ def acceptEvmXmrBid(self, bid_id: bytes, cursor=None) -> None:
 
         we_are_evm: bool = weAreEvmSide(self, offer, bid)
         ci_xmr = _xmrInterface(self, offer)
+        self.ci(evm_swap.evm_coin).rpc.base_and_tip()
         # Adaptor-sig funds its lock tx here; the escrow and the follower's lock
         # are sent after the accept
         if we_are_evm:
@@ -1550,6 +1552,13 @@ def sendGasDrip(self, bid_id: bytes, cursor) -> None:
         return
     ci_evm = self.ci(evm_swap.evm_coin)
     rpc = ci_evm.rpc
+    shortfall: int = ci_evm.dripGasCost() - rpc.get_balance(evm_swap.xmr_side_addr)
+    # A drip already signed may be what covers it
+    if shortfall <= 0 and ci_evm.signedHandle(bid_id, "gas_drip") is None:
+        evm_swap.gas_request = 0
+        self.saveBidInSession(bid.bid_id, bid, cursor, evm_swap)
+        self.log.info(f"XMR side holds its claim gas for bid {self.log.id(bid_id)}")
+        return
     try:
         # Signed once, so a retry can't pay twice
         receipt = ci_evm.sendTx(
@@ -1557,7 +1566,7 @@ def sendGasDrip(self, bid_id: bytes, cursor) -> None:
                 ci_evm.account.address,
                 ci_evm.account.key,
                 evm_swap.xmr_side_addr,
-                min(evm_swap.gas_request, ci_evm.dripGasCost()),
+                max(0, shortfall),
                 tx_nonce,
             ),
             "gas_drip",
@@ -1816,9 +1825,9 @@ def refundEvmLock(self, bid_id: bytes, cursor) -> None:
         return
     deadline: int = evm_swap.timeout1 if early else evm_swap.timeout3
     margin: int = self._sc_lock_release_min_margin
-    # The late window closes a margin before timeout3, so in its last margin a
-    # price above the cap must not keep the refund unsigned
-    capped: bool = not early and now < deadline - 2 * margin
+    # Each refund window closes a margin before its deadline, so in its last
+    # margin a price above the cap must not keep the refund unsigned
+    capped: bool = now < deadline - 2 * margin
     try:
         # Unsent by timeout1, the XMR side can claim without having locked
         receipt = ci_evm.sendTx(

@@ -208,8 +208,6 @@ class Test(BaseTest):
         old_check_expired_seconds = sc0.check_expired_seconds
         self._waitXmrWalletsSynced()
         try:
-            # Below the gas price, so the lock fails to sign and stays queued
-            ci_eth.setMaxFeePerGas(1)
             offer_id = sc0.postOffer(
                 Coins.ETH,
                 Coins.XMR,
@@ -218,14 +216,16 @@ class Test(BaseTest):
                 ETH_COIN,
                 SwapTypes.EVM_XMR_SWAP,
                 lock_value=LOCK_SECONDS,
-                auto_accept_bids=True,
             )
             wait_for_offer(test_delay_event, sc1, offer_id)
             offer = sc1.listOffers(filters={"offer_id": offer_id})[0]
             bid_id = sc1.postBid(offer_id, offer.amount_from)
             wait_for_bid(
-                test_delay_event, sc0, bid_id, BidStates.BID_ACCEPTED, wait_for=120
+                test_delay_event, sc0, bid_id, BidStates.BID_RECEIVED, wait_for=120
             )
+            sc0.acceptBid(bid_id)
+            # Below the gas price, so the delayed lock fails to sign and stays queued
+            ci_eth.setMaxFeePerGas(1)
             queued: int = 0
             for _ in range(60):
                 cursor = sc0.openDB()

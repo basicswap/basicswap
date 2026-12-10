@@ -54,6 +54,11 @@ TX_FIELDS = (
 )
 
 
+def gas_limit_for(estimate: int) -> int:
+    # estimate_gas can underestimate calls that transfer value (e.g. claim)
+    return (estimate * 5) // 4
+
+
 class EthRpcError(Exception):
     pass
 
@@ -368,7 +373,7 @@ class EthRpcClient:
     def gas_price(self) -> int:
         return int(self.requestValue("eth_gasPrice"), 16)
 
-    def _baseAndTip(self, capped: bool = True) -> tuple:
+    def base_and_tip(self, capped: bool = True) -> tuple:
         """Raises TemporaryError while the fee needed now is above max_fee_per_gas."""
         tip: int = (
             int(self.request("eth_maxPriorityFeePerGas"), 16)
@@ -392,7 +397,7 @@ class EthRpcClient:
 
     def fee_params(self, capped: bool = True) -> dict:
         """EIP-1559 fees with room for the base fee to double; only base fee plus tip is paid."""
-        base, tip = self._baseAndTip(capped)
+        base, tip = self.base_and_tip(capped)
         return {
             "maxFeePerGas": self._capFee(2 * base + tip) if capped else 2 * base + tip,
             "maxPriorityFeePerGas": tip,
@@ -402,7 +407,7 @@ class EthRpcClient:
         """Fees paid in full, so a transfer of balance minus gas * fee empties the
         account: a tip equal to the cap means no refund. Covers one block of base
         fee rise."""
-        base, tip = self._baseAndTip()
+        base, tip = self.base_and_tip()
         fee: int = self._capFee(base * 9 // 8 + tip)
         return {"maxFeePerGas": fee, "maxPriorityFeePerGas": fee}
 
@@ -410,7 +415,7 @@ class EthRpcClient:
         """Fees to re-sign raw with, uncapped: the price now and at least 1/8 above
         its own on both; None while it still pays the price now."""
         tx = decode_tx(raw)
-        base, tip = self._baseAndTip(capped=False)
+        base, tip = self.base_and_tip(capped=False)
         if tx["maxFeePerGas"] >= base + tip and tx["maxPriorityFeePerGas"] >= tip:
             return None
         return {
@@ -467,8 +472,7 @@ class EthRpcClient:
                 )
             except Exception as e:
                 raise EthRpcError(self._describe_error(e, error_decoder))
-            # estimate_gas can underestimate calls that transfer value (e.g. claim)
-            gas_limit = (estimated * 5) // 4
+            gas_limit = gas_limit_for(estimated)
 
         txn = {
             "chainId": self.chain_id,
