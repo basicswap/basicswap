@@ -328,7 +328,7 @@ def page_settings(self, url_split, post_string):
                 if have_data_entry(form_data, "apply_" + name):
                     active_tab = "coins"
                     data = {"lookups": get_data_entry(form_data, "lookups_" + name)}
-                    if name in ("monero", "wownero"):
+                    if name in ("monero", "wownero", "tecnocoin"):
                         data["fee_priority"] = int(
                             get_data_entry(form_data, "fee_priority_" + name)
                         )
@@ -562,7 +562,7 @@ def page_settings(self, url_split, post_string):
                 ),
             }
         )
-        if name in ("monero", "wownero"):
+        if name in ("monero", "wownero", "tecnocoin"):
             chains_formatted[-1]["fee_priority"] = c.get("fee_priority", 0)
             chains_formatted[-1]["manage_wallet_daemon"] = c.get(
                 "manage_wallet_daemon", "Unknown"

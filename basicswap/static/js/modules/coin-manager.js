@@ -138,6 +138,15 @@ const CoinManager = (function() {
             priceKey: 'wownero',
             historicalDays: 30,
             icon: 'Wownero.png'
+        },
+        {
+            symbol: 'TEC',
+            name: 'tecnocoin',
+            displayName: 'TecnoCoin',
+            aliases: ['tec', 'tecnocoin'],
+            // No market price feed exists for TEC; price lookups return null.
+            priceKey: null,
+            historicalDays: 30
         }
     ];
     const symbolToInfo = {};

@@ -83,7 +83,7 @@ const BidPage = {
       return staticTooltip;
     }
 
-    const scriptlessCoins = ['XMR', 'WOW'];
+    const scriptlessCoins = ['XMR', 'WOW', 'TEC'];
     let scriptCoin, scriptlessCoin;
 
     if (scriptlessCoins.includes(this.coinFrom)) {

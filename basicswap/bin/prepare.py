@@ -73,6 +73,10 @@ from basicswap.interface.wow.core import (
     DEFAULT_WOW_RESTORE_HEIGHT,
     prepare_module as wow_prepare,
 )
+from basicswap.interface.tec.core import (
+    DEFAULT_TEC_RESTORE_HEIGHT,
+    prepare_module as tec_prepare,
+)
 from basicswap.interface.pivx.core import prepare_module as pivx_prepare
 from basicswap.interface.firo.core import prepare_module as firo_prepare
 from basicswap.interface.doge.core import prepare_module as doge_prepare
@@ -91,6 +95,7 @@ coin_prepare_modules = {
     "namecoin": nmc_prepare,
     "monero": xmr_prepare,
     "wownero": wow_prepare,
+    "tecnocoin": tec_prepare,
     "pivx": pivx_prepare,
     "firo": firo_prepare,
 }
@@ -130,6 +135,11 @@ known_coins = {
         wow_prepare.version,
         wow_prepare.version_tag,
         wow_prepare.signers.keys(),
+    ),
+    "tecnocoin": (
+        tec_prepare.version,
+        tec_prepare.version_tag,
+        tec_prepare.signers.keys(),
     ),
     "pivx": (
         pivx_prepare.version,
@@ -683,7 +693,7 @@ def modify_tor_config(
     coin_settings = settings["chainclients"][coin]
     data_dir = coin_settings["datadir"]
 
-    if coin in ("monero", "wownero"):
+    if coin in ("monero", "wownero", "tecnocoin"):
         core_conf_name: str = coin_settings.get("config_filename", coin + "d.conf")
         core_conf_path = os.path.join(data_dir, core_conf_name)
         if not os.path.exists(core_conf_path):
@@ -707,7 +717,7 @@ def modify_tor_config(
                 # Disable tor first
                 for line in fp_in:
                     skip_line: bool = False
-                    if coin in ("wownero", "monero"):
+                    if coin in ("wownero", "monero", "tecnocoin"):
                         for opt_line in monerod_proxy_config:
                             setting: str = opt_line[0 : opt_line.find("=") + 1]
                             if line.startswith(setting):
@@ -716,7 +726,7 @@ def modify_tor_config(
                     if not skip_line:
                         fp.write(line)
             if enable:
-                if coin in ("wownero", "monero"):
+                if coin in ("wownero", "monero", "tecnocoin"):
                     for opt_line in monerod_proxy_config:
                         fp.write(opt_line + "\n")
 
@@ -859,6 +869,11 @@ def printHelp():
     print(
         "--wowrestoreheight=n     Block height to restore Wownero wallet from, default:{}.".format(
             DEFAULT_WOW_RESTORE_HEIGHT
+        )
+    )
+    print(
+        "--tecrestoreheight=n     Block height to restore TecnoCoin wallet from, default:{}.".format(
+            DEFAULT_TEC_RESTORE_HEIGHT
         )
     )
     print(
@@ -1422,6 +1437,7 @@ def main():
     htmlhost = "127.0.0.1"
     xmr_restore_height = DEFAULT_XMR_RESTORE_HEIGHT
     wow_restore_height = DEFAULT_WOW_RESTORE_HEIGHT
+    tec_restore_height = DEFAULT_TEC_RESTORE_HEIGHT
     print_versions = False
     prepare_bin_only = False
     upgrade_cores = False
@@ -1590,6 +1606,9 @@ def main():
                 continue
             if name == "wowrestoreheight":
                 wow_restore_height = int(s[1])
+                continue
+            if name == "tecrestoreheight":
+                tec_restore_height = int(s[1])
                 continue
             if name == "walletrestoretime":
                 extra_opts["walletrestoretime"] = int(s[1])
@@ -1797,6 +1816,7 @@ def main():
         "namecoin": nmc_prepare.getConfigSegment(prepare_ctx),
         "monero": xmr_prepare.getConfigSegment(prepare_ctx),
         "wownero": wow_prepare.getConfigSegment(prepare_ctx),
+        "tecnocoin": tec_prepare.getConfigSegment(prepare_ctx),
         "pivx": pivx_prepare.getConfigSegment(prepare_ctx),
         "dash": dash_prepare.getConfigSegment(prepare_ctx),
         "firo": firo_prepare.getConfigSegment(prepare_ctx),
@@ -1873,6 +1893,10 @@ def main():
     chainclients["monero"]["trusted_daemon"] = extra_opts.get("trust_remote_node", True)
     chainclients["wownero"]["restore_height"] = wow_restore_height
     chainclients["wownero"]["trusted_daemon"] = extra_opts.get(
+        "trust_remote_node", True
+    )
+    chainclients["tecnocoin"]["restore_height"] = tec_restore_height
+    chainclients["tecnocoin"]["trusted_daemon"] = extra_opts.get(
         "trust_remote_node", True
     )
 

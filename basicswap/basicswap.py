@@ -1452,6 +1452,10 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             from .interface.wow.wow import WOWInterface
 
             return WOWInterface(self.coin_clients[coin], self.chain, self)
+        elif coin == Coins.TEC:
+            from .interface.tec.tec import TECInterface
+
+            return TECInterface(self.coin_clients[coin], self.chain, self)
         elif coin == Coins.PIVX:
             from .interface.pivx.pivx import PIVXInterface
 
@@ -1637,6 +1641,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 thread_func = {
                     Coins.XMR: threadPollXMRChainState,
                     Coins.WOW: threadPollXMRChainState,
+                    Coins.TEC: threadPollXMRChainState,
                 }.get(
                     c, threadPollChainState
                 )  # default case
