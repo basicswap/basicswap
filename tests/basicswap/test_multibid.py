@@ -254,7 +254,7 @@ class FakeSwapClient:
             and int(o.coin_to) == filters["coin_to"]
         ]
 
-    def lookupRates(self, coin_from, coin_to):
+    def lookupRates(self, coin_from, coin_to, max_age=None, wait=False):
         if self.market_rate is None:
             raise ValueError("oracle unavailable")
         return {

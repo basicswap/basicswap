@@ -50,9 +50,9 @@ const api = {
         }
     },
 
-    fetchPriceDataXHR: async () => {
+    fetchPriceDataXHR: async (forceRefresh = false) => {
         try {
-            const priceData = await window.PriceManager.getPrices();
+            const priceData = await window.PriceManager.getPrices(forceRefresh);
             const transformedData = {};
 
             const btcPriceUSD = priceData.bitcoin?.usd || 0;
@@ -1120,7 +1120,7 @@ const app = {
     } else {
       try {
         ui.showCoinLoader(coin.symbol);
-        data = await api.fetchPriceDataXHR(coin.symbol);
+        data = await api.fetchPriceDataXHR();
         if (data.error) {
           throw new Error(data.error);
         }
@@ -1303,7 +1303,7 @@ refreshAllData: async function() {
 
     await new Promise(resolve => CleanupManager.setTimeout(resolve, 1000));
 
-    const allCoinData = await api.fetchPriceDataXHR();
+    const allCoinData = await api.fetchPriceDataXHR(true);
     if (allCoinData.error) {
       throw new Error(`Price data error: ${allCoinData.error}`);
     }

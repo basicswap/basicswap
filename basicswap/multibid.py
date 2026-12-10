@@ -13,7 +13,7 @@ import os
 from dataclasses import dataclass, replace
 from typing import Callable, List, Optional
 
-from .basicswap_util import BidStates, SwapTypes
+from .basicswap_util import BidStates, PRICE_TRADING_MAX_AGE, SwapTypes
 from .bidplanner import (
     apply_limit,
     classify_offers,
@@ -486,7 +486,9 @@ def leg_prevouts(swap_client, ci_from, ci_to, offers, legs):
 def getMarketRate(swap_client, coin_from, coin_to) -> Optional[int]:
     ci_to = swap_client.ci(coin_to)
     try:
-        rates = swap_client.lookupRates(coin_from, coin_to)
+        rates = swap_client.lookupRates(
+            coin_from, coin_to, max_age=PRICE_TRADING_MAX_AGE, wait=True
+        )
         return ci_to.make_int(rates["oracle"]["rate_inferred"], r=1)
     except Exception as e:  # noqa: F841
         swap_client.log.debug(f"Market rate unavailable: {e}")

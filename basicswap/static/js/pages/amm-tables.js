@@ -1382,7 +1382,7 @@ const AmmTablesManager = (function() {
 
         const addSaveButton = document.getElementById('add-amm-save');
         if (addSaveButton) {
-            addSaveButton.addEventListener('click', saveNewItem);
+            addSaveButton.addEventListener('click', () => saveTemplate('add'));
         }
 
         const editCancelButton = document.getElementById('edit-amm-cancel');
@@ -1392,8 +1392,18 @@ const AmmTablesManager = (function() {
 
         const editSaveButton = document.getElementById('edit-amm-save');
         if (editSaveButton) {
-            editSaveButton.addEventListener('click', saveEditedItem);
+            editSaveButton.addEventListener('click', () => saveTemplate('edit'));
         }
+
+        AddOfferWizard.bind();
+        EditOfferWizard.bind();
+
+        ['add', 'edit'].forEach(prefix => {
+            const coinFromSelect = document.getElementById(`${prefix}-amm-coin-from`);
+            if (coinFromSelect) {
+                coinFromSelect.addEventListener('change', () => updateCoinMinFields(prefix));
+            }
+        });
 
         document.addEventListener('click', function(e) {
             if (e.target && (e.target.classList.contains('reset-amm-item') || e.target.closest('.reset-amm-item'))) {
@@ -1500,9 +1510,11 @@ const AmmTablesManager = (function() {
             },
             init: function() {
                 const select = document.getElementById(selectId);
-                if (!select || this._bound) return;
-                select.addEventListener('change', () => this.update());
-                this._bound = true;
+                if (!select) return;
+                if (!this._bound) {
+                    select.addEventListener('change', () => this.update());
+                    this._bound = true;
+                }
                 this.update();
             }
         };
@@ -1510,6 +1522,179 @@ const AmmTablesManager = (function() {
 
     const AmmOfferModeToggle = createOfferModeToggle('add-offer-mode', 'add-offer-total-to-sell-wrap');
     const AmmEditOfferModeToggle = createOfferModeToggle('edit-offer-mode', 'edit-offer-total-to-sell-wrap');
+
+    const OFFER_FIELD_STEPS = {
+        name: 1,
+        coin_from: 1,
+        coin_to: 1,
+        amount: 2,
+        min_swap_amount: 2,
+        min_coin_from_amt: 2,
+        amount_step: 2,
+        offer_mode: 2,
+        total_to_sell: 2,
+        revoke_drift_percent: 3,
+        offer_valid_seconds: 4
+    };
+
+    function createOfferWizard(prefix) {
+        const lastStep = 4;
+        let step = 1;
+        let active = false;
+
+        function el(suffix) {
+            return document.getElementById(`${prefix}-${suffix}`);
+        }
+
+        function selectedText(suffix) {
+            const select = el(suffix);
+            return select && select.selectedIndex >= 0 ? select.options[select.selectedIndex].text : '';
+        }
+
+        function setClasses(node, onClasses, offClasses, on) {
+            onClasses.forEach(c => node.classList.toggle(c, on));
+            offClasses.forEach(c => node.classList.toggle(c, !on));
+        }
+
+        function renderSummary() {
+            const summary = el('offer-summary');
+            if (!summary) return;
+
+            const coinFrom = el('amm-coin-from').value;
+            const coinTo = el('amm-coin-to').value;
+            const revokeDrift = el('offer-revoke-drift-percent').value.trim();
+            const rows = [
+                ['Name', el('amm-name').value.trim() || 'Unnamed'],
+                ['Sells', `${el('amm-amount').value.trim()} ${coinFrom} for ${coinTo}`],
+                ['Offer type', selectedText('offer-mode').split(' — ')[0]]
+            ];
+            if (el('offer-mode').value === 'fixed_total') {
+                rows.push(['Total to sell', `${el('offer-total-to-sell').value.trim()} ${coinFrom}`]);
+            }
+            rows.push(
+                ['Rate source', selectedText('offer-adjust-rates').split(' - ')[0]],
+                ['Minimum rate', `${el('amm-rate').value.trim()} ${coinTo}/${coinFrom}`],
+                ['Rate tweak', `${el('offer-ratetweakpercent').value.trim() || '0'}%`],
+                ['Revoke on rate drift', revokeDrift === '' ? 'auto' : `${revokeDrift}%`],
+                ['Offer size increment', el('offer-amount-step').value.trim()],
+                ['Min swap amount', el('offer-min-swap-amount').value.trim()],
+                ['Minimum balance', `${el('offer-min-coin-from-amt').value.trim() || '0'} ${coinFrom}`],
+                ['Valid for', `${el('offer-valid-seconds').value.trim()} seconds`],
+                ['Contract lock', selectedText('offer-lock-hours')],
+                ['Swap type', selectedText('offer-swap-type')],
+                ['Address', el('offer-address').value.trim() || 'auto'],
+                ['Enabled', el('amm-enabled').checked ? 'Yes' : 'No']
+            );
+
+            summary.replaceChildren(...rows.map(([label, value]) => {
+                const row = document.createElement('div');
+                row.className = 'flex justify-between gap-4';
+                const labelEl = document.createElement('span');
+                labelEl.className = 'text-gray-500 dark:text-gray-400';
+                labelEl.textContent = label;
+                const valueEl = document.createElement('span');
+                valueEl.className = 'text-right break-all text-gray-900 dark:text-white';
+                valueEl.textContent = value;
+                row.append(labelEl, valueEl);
+                return row;
+            }));
+        }
+
+        function render() {
+            const modal = el('amm-modal');
+            if (!modal) return;
+
+            modal.querySelectorAll('[data-offer-step]').forEach(node => {
+                const steps = node.getAttribute('data-offer-step').split(' ');
+                node.classList.toggle('hidden', active ? !steps.includes(String(step)) : node.hasAttribute('data-offer-only'));
+            });
+
+            el('offer-steps').classList.toggle('hidden', !active);
+            modal.querySelectorAll('[data-offer-step-tab]').forEach(tab => {
+                const n = parseInt(tab.getAttribute('data-offer-step-tab'));
+                const [title, bar] = tab.children;
+                setClasses(title, ['font-semibold', 'text-gray-900', 'dark:text-white'], ['text-gray-500', 'dark:text-gray-400'], n === step);
+                setClasses(bar, ['bg-blue-500'], ['bg-gray-200', 'dark:bg-gray-600'], n <= step);
+                tab.disabled = prefix === 'add' && n > step;
+            });
+
+            el('offer-back').classList.toggle('hidden', !active || step === 1);
+            el('offer-next').classList.toggle('hidden', !active || step === lastStep);
+            el('amm-save').classList.toggle('hidden', prefix === 'add' && active && step < lastStep);
+
+            if (active && step === lastStep) {
+                renderSummary();
+            }
+        }
+
+        function go(n) {
+            step = Math.min(Math.max(n, 1), lastStep);
+            render();
+            el('amm-modal').scrollTop = 0;
+        }
+
+        function next() {
+            const result = window.AmmTemplateValidation.validateOffer(readTemplateForm(prefix, 'offer', {}));
+            const issue = result.issues.find(i => OFFER_FIELD_STEPS[i.field] <= step);
+            if (issue) {
+                notify(issue.message, 'error');
+                go(OFFER_FIELD_STEPS[issue.field]);
+                return;
+            }
+            go(step + 1);
+        }
+
+        return {
+            bind: function() {
+                el('offer-back').addEventListener('click', () => go(step - 1));
+                el('offer-next').addEventListener('click', next);
+                el('offer-steps').querySelectorAll('[data-offer-step-tab]').forEach(tab => {
+                    tab.addEventListener('click', () => go(parseInt(tab.getAttribute('data-offer-step-tab'))));
+                });
+                ['input', 'change'].forEach(eventType => {
+                    el('amm-form').addEventListener(eventType, () => {
+                        if (active && step === lastStep) {
+                            renderSummary();
+                        }
+                    });
+                });
+            },
+            start: function(type) {
+                active = type === 'offer';
+                go(1);
+            },
+            showIssue: function(issue) {
+                if (active && OFFER_FIELD_STEPS[issue.field]) {
+                    go(OFFER_FIELD_STEPS[issue.field]);
+                }
+            }
+        };
+    }
+
+    const AddOfferWizard = createOfferWizard('add');
+    const EditOfferWizard = createOfferWizard('edit');
+
+    const COIN_MIN_FIELDS = ['offer-amount-step', 'offer-min-swap-amount', 'bid-min-swap-amount'];
+
+    function updateCoinMinFields(prefix) {
+        const coinFrom = document.getElementById(`${prefix}-amm-coin-from`).value;
+        const minAmount = window.AmmTemplateValidation.coinMinAmount(coinFrom);
+        if (minAmount === null) return;
+
+        const hint = document.getElementById(`${prefix}-offer-amount-step-min`);
+        if (hint) {
+            hint.textContent = `${minAmount} ${coinFrom}`;
+        }
+
+        if (prefix !== 'add') return;
+        COIN_MIN_FIELDS.forEach(suffix => {
+            const input = document.getElementById(`add-${suffix}`);
+            if (input.value === input.dataset.coinMin) {
+                input.value = minAmount;
+            }
+            input.dataset.coinMin = minAmount;
+        });
+    }
 
     function openAddModal(type) {
         debugLog(`Opening add modal for ${type}`);
@@ -1603,11 +1788,10 @@ const AmmTablesManager = (function() {
             document.getElementById('add-amm-rate-label').textContent = 'Minimum Rate';
             document.getElementById('add-amm-rate').value = '0.0001';
             document.getElementById('add-offer-ratetweakpercent').value = '0';
+            document.getElementById('add-offer-revoke-drift-percent').value = '';
             document.getElementById('add-offer-min-coin-from-amt').value = '';
             document.getElementById('add-offer-valid-seconds').value = '3600';
             document.getElementById('add-offer-address').value = 'auto';
-            document.getElementById('add-offer-min-swap-amount').value = '0.001';
-            document.getElementById('add-offer-amount-step').value = '0.001';
             document.getElementById('add-offer-lock-hours').value = '24';
 
             const offerModeSelect = document.getElementById('add-offer-mode');
@@ -1642,7 +1826,6 @@ const AmmTablesManager = (function() {
                 document.getElementById('add-bid-min-coin-to-balance').value = '1.0';
                 document.getElementById('add-bid-max-concurrent').value = '1';
                 document.getElementById('add-bid-address').value = 'auto';
-                document.getElementById('add-bid-min-swap-amount').value = '0.001';
             }
         }
 
@@ -1663,6 +1846,15 @@ const AmmTablesManager = (function() {
         if (type === 'offer') {
             setupBiddingControls('add');
         }
+
+        COIN_MIN_FIELDS.forEach(suffix => {
+            const input = document.getElementById(`add-${suffix}`);
+            input.value = '';
+            input.dataset.coinMin = '';
+        });
+        updateCoinMinFields('add');
+
+        AddOfferWizard.start(type);
     }
 
     function closeAddModal() {
@@ -1673,10 +1865,110 @@ const AmmTablesManager = (function() {
         }
     }
 
-    function saveNewItem() {
-        const type = document.getElementById('add-amm-type').value;
+    function readTemplateForm(prefix, type, base) {
+        const field = suffix => document.getElementById(`${prefix}-${suffix}`);
+        const value = suffix => {
+            const el = field(suffix);
+            return el ? el.value.trim() : '';
+        };
 
-        debugLog(`Saving new ${type}`);
+        const item = Object.assign({}, base, {
+            name: value('amm-name'),
+            enabled: field('amm-enabled').checked,
+            coin_from: value('amm-coin-from'),
+            coin_to: value('amm-coin-to'),
+            amount: parseFloat(value('amm-amount')),
+            amount_variable: true
+        });
+
+        const address = value(`${type}-address`);
+        if (address) {
+            item.address = address;
+        }
+        const minSwapAmount = value(`${type}-min-swap-amount`);
+        if (minSwapAmount) {
+            item.min_swap_amount = parseFloat(minSwapAmount);
+        }
+
+        if (type === 'offer') {
+            item.minrate = parseFloat(value('amm-rate'));
+            item.ratetweakpercent = parseFloat(value('offer-ratetweakpercent') || '0');
+            const revokeDriftPercent = value('offer-revoke-drift-percent');
+            if (revokeDriftPercent !== '') {
+                item.revoke_drift_percent = parseFloat(revokeDriftPercent);
+            } else {
+                delete item.revoke_drift_percent;
+            }
+            item.adjust_rates_based_on_market = value('offer-adjust-rates');
+            item.swap_type = value('offer-swap-type') || 'adaptor_sig';
+            item.lock_hours = parseInt(value('offer-lock-hours')) || 24;
+            const automationStrategy = field('offer-automation-strategy');
+            item.automation_strategy = automationStrategy ? automationStrategy.value : 'accept_all';
+            item.offer_mode = value('offer-mode') || 'standing';
+
+            const minCoinFromAmt = value('offer-min-coin-from-amt');
+            if (minCoinFromAmt !== '') {
+                item.min_coin_from_amt = parseFloat(minCoinFromAmt);
+            } else if (item.offer_mode === 'standing' || item.offer_mode === 'legacy') {
+                item.min_coin_from_amt = 0;
+            }
+            if (item.offer_mode === 'fixed_total') {
+                item.total_to_sell = parseFloat(value('offer-total-to-sell'));
+            }
+            const validSeconds = value('offer-valid-seconds');
+            if (validSeconds) {
+                item.offer_valid_seconds = parseInt(validSeconds);
+            }
+            item.amount_step = parseFloat(value('offer-amount-step'));
+
+            const attemptBidsFirst = field('offer-attempt-bids-first');
+            if (attemptBidsFirst && attemptBidsFirst.checked) {
+                item.attempt_bids_first = true;
+                const bidStrategy = value('offer-bid-strategy');
+                if (bidStrategy) {
+                    item.bid_strategy = bidStrategy;
+                }
+                const maxBidPercentage = value('offer-max-bid-percentage');
+                if (maxBidPercentage) {
+                    item.max_bid_percentage = parseInt(maxBidPercentage);
+                }
+                const bidRateTolerance = value('offer-bid-rate-tolerance');
+                if (bidRateTolerance) {
+                    item.bid_rate_tolerance = parseFloat(bidRateTolerance);
+                }
+                const minRemainingOffer = value('offer-min-remaining-offer');
+                if (minRemainingOffer) {
+                    item.min_remaining_offer = parseFloat(minRemainingOffer);
+                }
+            } else {
+                delete item.attempt_bids_first;
+            }
+        } else {
+            item.max_rate = parseFloat(value('amm-rate'));
+            item.offers_to_bid_on = value('bid-offers-to-bid-on') || 'all';
+            const minCoinToBalance = value('bid-min-coin-to-balance');
+            if (minCoinToBalance) {
+                item.min_coin_to_balance = parseFloat(minCoinToBalance);
+            }
+            const maxConcurrent = value('bid-max-concurrent');
+            if (maxConcurrent) {
+                item.max_concurrent = parseInt(maxConcurrent);
+            }
+            if (field('bid-use-balance-bidding').checked) {
+                item.use_balance_bidding = true;
+            } else {
+                delete item.use_balance_bidding;
+            }
+        }
+
+        return item;
+    }
+
+    function saveTemplate(prefix) {
+        const isNew = prefix === 'add';
+        const type = document.getElementById(`${prefix}-amm-type`).value;
+
+        debugLog(`Saving ${isNew ? 'new' : 'edited'} ${type}`);
 
         const configTextarea = document.querySelector('textarea[name="config_content"]');
         if (!configTextarea) {
@@ -1692,246 +1984,42 @@ const AmmTablesManager = (function() {
             }
 
             const config = JSON.parse(configText);
-
-            const uniqueId = `${type}_${Date.now()}`;
-
-            const name = document.getElementById('add-amm-name').value.trim();
-
-            if (!name || name === '') {
-                if (window.showErrorModal) {
-                    window.showErrorModal('Validation Error', 'Name is required and cannot be empty.');
-                } else {
-                    alert('Name is required and cannot be empty.');
-                }
+            const listKey = { offer: 'offers', bid: 'bids' }[type];
+            if (!listKey) {
+                notify(`Invalid type ${type}`, 'error');
                 return;
             }
-
-            const coinFrom = document.getElementById('add-amm-coin-from').value;
-            const coinTo = document.getElementById('add-amm-coin-to').value;
-
-            if (!coinFrom || !coinTo) {
-                if (window.showErrorModal) {
-                    window.showErrorModal('Validation Error', 'Please select both Coin From and Coin To.');
-                } else {
-                    alert('Please select both Coin From and Coin To.');
-                }
-                return;
+            if (!Array.isArray(config[listKey])) {
+                config[listKey] = [];
             }
+            const list = config[listKey];
 
-            if (coinFrom === coinTo) {
-                if (window.showErrorModal) {
-                    window.showErrorModal('Validation Error', 'Coin From and Coin To must be different.');
-                } else {
-                    alert('Coin From and Coin To must be different.');
-                }
-                return;
-            }
-
-            const newItem = {
-                id: uniqueId,
-                name: name,
-                enabled: document.getElementById('add-amm-enabled').checked,
-                coin_from: document.getElementById('add-amm-coin-from').value,
-                coin_to: document.getElementById('add-amm-coin-to').value,
-                amount: parseFloat(document.getElementById('add-amm-amount').value),
-                amount_variable: true
-            };
-
-            if (type === 'offer') {
-                newItem.minrate = parseFloat(document.getElementById('add-amm-rate').value);
-                newItem.ratetweakpercent = parseFloat(document.getElementById('add-offer-ratetweakpercent').value || '0');
-                newItem.adjust_rates_based_on_market = document.getElementById('add-offer-adjust-rates').value;
-                newItem.swap_type = document.getElementById('add-offer-swap-type').value || 'adaptor_sig';
-                newItem.lock_hours = parseInt(document.getElementById('add-offer-lock-hours').value) || 24;
-                const automationStrategyElement = document.getElementById('add-offer-automation-strategy');
-                newItem.automation_strategy = automationStrategyElement ? automationStrategyElement.value : 'accept_all';
-
-                const offerModeEl = document.getElementById('add-offer-mode');
-                const offerMode = offerModeEl ? (offerModeEl.value || 'standing') : 'standing';
-                newItem.offer_mode = offerMode;
-
-                const minCoinFromAmt = document.getElementById('add-offer-min-coin-from-amt').value;
-                if (minCoinFromAmt !== '' && minCoinFromAmt !== null) {
-                    const minCoinFromAmtValue = parseFloat(minCoinFromAmt);
-                    if (isNaN(minCoinFromAmtValue) || minCoinFromAmtValue < 0) {
-                        if (window.showErrorModal) {
-                            window.showErrorModal('Validation Error', 'Minimum Balance must be zero or greater.');
-                        } else {
-                            alert('Minimum Balance must be zero or greater.');
-                        }
-                        return;
-                    }
-                    newItem.min_coin_from_amt = minCoinFromAmtValue;
-                } else if (offerMode === 'standing' || offerMode === 'legacy') {
-                    newItem.min_coin_from_amt = 0;
-                }
-
-                const offerAmountForMode = parseFloat(document.getElementById('add-amm-amount').value);
-                if (offerMode === 'fixed_total') {
-                    const totalToSell = parseFloat(document.getElementById('add-offer-total-to-sell').value);
-                    if (!totalToSell || totalToSell < offerAmountForMode) {
-                        if (window.showErrorModal) {
-                            window.showErrorModal('Validation Error', 'Total to Sell must be at least the offer amount.');
-                        } else {
-                            alert('Total to Sell must be at least the offer amount.');
-                        }
-                        return;
-                    }
-                    newItem.total_to_sell = totalToSell;
-                }
-
-                const validSeconds = document.getElementById('add-offer-valid-seconds').value;
-                if (validSeconds) {
-                    const seconds = parseInt(validSeconds);
-                    if (seconds < 600) {
-                        if (window.showErrorModal) {
-                            window.showErrorModal('Validation Error', 'Offer valid seconds must be at least 600 (10 minutes)');
-                        } else {
-                            alert('Offer valid seconds must be at least 600 (10 minutes)');
-                        }
-                        return;
-                    }
-                    newItem.offer_valid_seconds = seconds;
-                }
-
-                const address = document.getElementById('add-offer-address').value;
-                if (address) {
-                    newItem.address = address;
-                }
-
-                const minSwapAmount = document.getElementById('add-offer-min-swap-amount').value;
-                if (minSwapAmount) {
-                    newItem.min_swap_amount = parseFloat(minSwapAmount);
-                }
-
-                const amountStep = parseFloat(document.getElementById('add-offer-amount-step').value);
-                const offerAmount = parseFloat(document.getElementById('add-amm-amount').value);
-
-                if (!amountStep) {
-                    if (window.showErrorModal) {
-                        window.showErrorModal('Validation Error', 'Offer Size Increment is required. This privacy feature prevents revealing your exact wallet balance.');
-                    } else {
-                        alert('Offer Size Increment is required. This privacy feature prevents revealing your exact wallet balance.');
-                    }
-                    return;
-                }
-
-                if (/^[0-9]*\.?[0-9]*$/.test(amountStep)) {
-                    if (amountStep <= 0) {
-                        if (window.showErrorModal) {
-                            window.showErrorModal('Validation Error', 'Offer Size Increment must be greater than zero.');
-                        } else {
-                            alert('Offer Size Increment must be greater than zero.');
-                        }
-                        return;
-                    }
-                    if (amountStep < 0.001) {
-                        if (window.showErrorModal) {
-                            window.showErrorModal('Validation Error', 'Offer Size Increment must be at least 0.001.');
-                        } else {
-                            alert('Offer Size Increment must be at least 0.001.');
-                        }
-                        return;
-                    }
-                    if (amountStep > offerAmount) {
-                        if (window.showErrorModal) {
-                            window.showErrorModal('Validation Error', `Offer Size Increment (${amountStep}) cannot be greater than the offer amount (${offerAmount}).`);
-                        } else {
-                            alert(`Offer Size Increment (${amountStep}) cannot be greater than the offer amount (${offerAmount}).`);
-                        }
-                        return;
-                    }
-                    newItem.amount_step = amountStep;
-                } else {
-                    if (window.showErrorModal) {
-                        window.showErrorModal('Validation Error', 'Invalid Offer Size Increment value. Please enter a valid decimal number.');
-                    } else {
-                        alert('Invalid Offer Size Increment value. Please enter a valid decimal number.');
-                    }
-                    return;
-                }
-
-                const attemptBidsFirst = document.getElementById('add-offer-attempt-bids-first');
-                if (attemptBidsFirst && attemptBidsFirst.checked) {
-                    newItem.attempt_bids_first = true;
-
-                    const bidStrategy = document.getElementById('add-offer-bid-strategy').value;
-                    if (bidStrategy) {
-                        newItem.bid_strategy = bidStrategy;
-                    }
-
-                    const maxBidPercentage = document.getElementById('add-offer-max-bid-percentage').value;
-                    if (maxBidPercentage) {
-                        newItem.max_bid_percentage = parseInt(maxBidPercentage);
-                    }
-
-                    const bidRateTolerance = document.getElementById('add-offer-bid-rate-tolerance').value;
-                    if (bidRateTolerance) {
-                        newItem.bid_rate_tolerance = parseFloat(bidRateTolerance);
-                    }
-
-                    const minRemainingOffer = document.getElementById('add-offer-min-remaining-offer').value;
-                    if (minRemainingOffer) {
-                        newItem.min_remaining_offer = parseFloat(minRemainingOffer);
-                    }
-                }
-            } else if (type === 'bid') {
-                newItem.max_rate = parseFloat(document.getElementById('add-amm-rate').value);
-                newItem.offers_to_bid_on = document.getElementById('add-bid-offers-to-bid-on').value || 'all';
-
-                const minCoinToBalance = document.getElementById('add-bid-min-coin-to-balance').value;
-                if (minCoinToBalance) {
-                    newItem.min_coin_to_balance = parseFloat(minCoinToBalance);
-                }
-
-                const maxConcurrent = document.getElementById('add-bid-max-concurrent').value;
-                if (maxConcurrent) {
-                    newItem.max_concurrent = parseInt(maxConcurrent);
-                }
-
-                const address = document.getElementById('add-bid-address').value;
-                if (address) {
-                    newItem.address = address;
-                }
-
-                const minSwapAmount = document.getElementById('add-bid-min-swap-amount').value;
-                if (minSwapAmount) {
-                    newItem.min_swap_amount = parseFloat(minSwapAmount);
-                }
-
-                const useBalanceBidding = document.getElementById('add-bid-use-balance-bidding').checked;
-                if (useBalanceBidding) {
-                    newItem.use_balance_bidding = true;
-                }
-            }
-
-            if (window.AmmTemplateValidation) {
-                const result = type === 'offer'
-                    ? window.AmmTemplateValidation.validateOffer(newItem)
-                    : window.AmmTemplateValidation.validateBid(newItem);
-                if (!result.valid) {
-                    notify(result.errors[0], 'error');
+            let index = -1;
+            if (!isNew) {
+                const id = document.getElementById('edit-amm-id').value;
+                const originalName = document.getElementById('edit-amm-original-name').value;
+                index = list.findIndex(item => (id && item.id === id) || (!id && item.name === originalName));
+                if (index === -1) {
+                    notify(`Could not find the ${type} to update.`, 'error');
                     return;
                 }
             }
 
-            if (type === 'offer') {
-                if (!Array.isArray(config.offers)) {
-                    config.offers = [];
-                }
-                config.offers.push(newItem);
-            } else if (type === 'bid') {
-                if (!Array.isArray(config.bids)) {
-                    config.bids = [];
-                }
-                config.bids.push(newItem);
+            const item = readTemplateForm(prefix, type, isNew ? { id: `${type}_${Date.now()}` } : list[index]);
+
+            const result = type === 'offer'
+                ? window.AmmTemplateValidation.validateOffer(item)
+                : window.AmmTemplateValidation.validateBid(item);
+            if (!result.valid) {
+                notify(result.issues[0].message, 'error');
+                (isNew ? AddOfferWizard : EditOfferWizard).showIssue(result.issues[0]);
+                return;
+            }
+
+            if (isNew) {
+                list.push(item);
             } else {
-                if (window.showErrorModal) {
-                    window.showErrorModal('Error', `Invalid type ${type}`);
-                } else {
-                    alert(`Error: Invalid type ${type}`);
-                }
-                return;
+                list[index] = item;
             }
 
             const previousConfigText = configTextarea.value;
@@ -1942,14 +2030,19 @@ const AmmTablesManager = (function() {
                     if (window.ammTablesConfig) {
                         window.ammTablesConfig.configData = data.config_data || config;
                     }
-                    closeAddModal();
+                    if (isNew) {
+                        closeAddModal();
+                    } else {
+                        closeEditModal();
+                    }
                     updateTables();
                     refreshAfterSave();
-                    notify(`${type.charAt(0).toUpperCase() + type.slice(1)} "${name}" added.`, 'success');
+                    notify(isNew
+                        ? `${type.charAt(0).toUpperCase() + type.slice(1)} "${item.name}" added.`
+                        : 'Configuration updated.', 'success');
                 } else {
                     setConfigTextarea(configTextarea, previousConfigText);
-                    const errMsg = (data && data.error) || 'Failed to save the configuration.';
-                    notify(errMsg, 'error');
+                    notify((data && data.error) || 'Failed to save the configuration.', 'error');
                 }
             }).catch(function(error) {
                 setConfigTextarea(configTextarea, previousConfigText);
@@ -1957,7 +2050,7 @@ const AmmTablesManager = (function() {
             });
         } catch (error) {
             notify(`Error processing the configuration: ${error.message}`, 'error');
-            debugLog('Error saving new item:', error);
+            debugLog('Error saving item:', error);
         }
     }
 
@@ -2082,6 +2175,10 @@ const AmmTablesManager = (function() {
                 AmmEditOfferModeToggle.init();
 
                 document.getElementById('edit-offer-ratetweakpercent').value = item.ratetweakpercent || '0';
+                document.getElementById('edit-offer-revoke-drift-percent').value =
+                    (item.revoke_drift_percent !== undefined && item.revoke_drift_percent !== null)
+                        ? String(item.revoke_drift_percent)
+                        : '';
                 document.getElementById('edit-offer-min-coin-from-amt').value =
                     (item.min_coin_from_amt !== undefined && item.min_coin_from_amt !== null)
                         ? String(item.min_coin_from_amt)
@@ -2093,8 +2190,9 @@ const AmmTablesManager = (function() {
                 editSwapTypeEl.disabled = false;
                 editSwapTypeEl.value = item.swap_type || 'adaptor_sig';
                 editSwapTypeEl.dispatchEvent(new Event('change'));
-                document.getElementById('edit-offer-min-swap-amount').value = item.min_swap_amount || '0.001';
-                document.getElementById('edit-offer-amount-step').value = item.amount_step || '0.001';
+                const coinMin = window.AmmTemplateValidation.coinMinAmount(item.coin_from) || '';
+                document.getElementById('edit-offer-min-swap-amount').value = item.min_swap_amount || coinMin;
+                document.getElementById('edit-offer-amount-step').value = item.amount_step || coinMin;
                 document.getElementById('edit-offer-lock-hours').value = item.lock_hours || '24';
                 const editAutomationStrategyElement = document.getElementById('edit-offer-automation-strategy');
                 if (editAutomationStrategyElement) {
@@ -2154,6 +2252,8 @@ const AmmTablesManager = (function() {
                 setupBiddingControls('edit');
                 populateBiddingControls('edit', item);
             }
+
+            EditOfferWizard.start(type);
         } catch (error) {
             alert(`Error processing the configuration: ${error.message}`);
             debugLog('Error opening edit modal:', error);
@@ -2172,322 +2272,6 @@ const AmmTablesManager = (function() {
         if (modal) {
             modal.classList.add('hidden');
             closeAllDropdowns();
-        }
-    }
-
-    function saveEditedItem() {
-        const type = document.getElementById('edit-amm-type').value;
-        const id = document.getElementById('edit-amm-id').value;
-        const originalName = document.getElementById('edit-amm-original-name').value;
-
-        debugLog(`Saving edited ${type} with id: ${id}, original name: ${originalName}`);
-
-        const configTextarea = document.querySelector('textarea[name="config_content"]');
-        if (!configTextarea) {
-            alert('Error: Could not find the configuration textarea.');
-            return;
-        }
-
-        try {
-            const configText = configTextarea.value.trim();
-            if (!configText) {
-                alert('Error: Configuration is empty.');
-                return;
-            }
-
-            const config = JSON.parse(configText);
-
-            const name = document.getElementById('edit-amm-name').value.trim();
-
-            if (!name || name === '') {
-                if (window.showErrorModal) {
-                    window.showErrorModal('Validation Error', 'Name is required and cannot be empty.');
-                } else {
-                    alert('Name is required and cannot be empty.');
-                }
-                return;
-            }
-
-            const coinFrom = document.getElementById('edit-amm-coin-from').value;
-            const coinTo = document.getElementById('edit-amm-coin-to').value;
-
-            if (!coinFrom || !coinTo) {
-                if (window.showErrorModal) {
-                    window.showErrorModal('Validation Error', 'Please select both Coin From and Coin To.');
-                } else {
-                    alert('Please select both Coin From and Coin To.');
-                }
-                return;
-            }
-
-            if (coinFrom === coinTo) {
-                if (window.showErrorModal) {
-                    window.showErrorModal('Validation Error', 'Coin From and Coin To must be different.');
-                } else {
-                    alert('Coin From and Coin To must be different.');
-                }
-                return;
-            }
-
-            let originalItem = null;
-            if (type === 'offer' && Array.isArray(config.offers)) {
-                originalItem = config.offers.find(item =>
-                    (id && item.id === id) || (!id && item.name === originalName)
-                );
-            } else if (type === 'bid' && Array.isArray(config.bids)) {
-                originalItem = config.bids.find(item =>
-                    (id && item.id === id) || (!id && item.name === originalName)
-                );
-            }
-
-            const updatedItem = Object.assign({}, originalItem || {}, {
-                name: name,
-                enabled: document.getElementById('edit-amm-enabled').checked,
-                coin_from: document.getElementById('edit-amm-coin-from').value,
-                coin_to: document.getElementById('edit-amm-coin-to').value,
-                amount: parseFloat(document.getElementById('edit-amm-amount').value),
-                amount_variable: true
-            });
-
-            if (id) {
-                updatedItem.id = id;
-            }
-
-            if (type === 'offer') {
-                updatedItem.minrate = parseFloat(document.getElementById('edit-amm-rate').value);
-                updatedItem.ratetweakpercent = parseFloat(document.getElementById('edit-offer-ratetweakpercent').value || '0');
-                updatedItem.adjust_rates_based_on_market = document.getElementById('edit-offer-adjust-rates').value;
-                updatedItem.swap_type = document.getElementById('edit-offer-swap-type').value || 'adaptor_sig';
-                updatedItem.lock_hours = parseInt(document.getElementById('edit-offer-lock-hours').value) || 24;
-                const editAutomationStrategyElement = document.getElementById('edit-offer-automation-strategy');
-                updatedItem.automation_strategy = editAutomationStrategyElement ? editAutomationStrategyElement.value : 'accept_all';
-
-                const editOfferModeEl = document.getElementById('edit-offer-mode');
-                const editOfferMode = editOfferModeEl ? (editOfferModeEl.value || 'standing') : 'standing';
-                updatedItem.offer_mode = editOfferMode;
-
-                const minCoinFromAmt = document.getElementById('edit-offer-min-coin-from-amt').value;
-                if (minCoinFromAmt !== '' && minCoinFromAmt !== null) {
-                    const minCoinFromAmtValue = parseFloat(minCoinFromAmt);
-                    if (isNaN(minCoinFromAmtValue) || minCoinFromAmtValue < 0) {
-                        if (window.showErrorModal) {
-                            window.showErrorModal('Validation Error', 'Minimum Balance must be zero or greater.');
-                        } else {
-                            alert('Minimum Balance must be zero or greater.');
-                        }
-                        return;
-                    }
-                    updatedItem.min_coin_from_amt = minCoinFromAmtValue;
-                } else if (editOfferMode === 'standing' || editOfferMode === 'legacy') {
-                    updatedItem.min_coin_from_amt = 0;
-                }
-
-                const editOfferAmountForMode = parseFloat(document.getElementById('edit-amm-amount').value);
-                if (editOfferMode === 'fixed_total') {
-                    const editTotalToSell = parseFloat(document.getElementById('edit-offer-total-to-sell').value);
-                    if (!editTotalToSell || editTotalToSell < editOfferAmountForMode) {
-                        if (window.showErrorModal) {
-                            window.showErrorModal('Validation Error', 'Total to Sell must be at least the offer amount.');
-                        } else {
-                            alert('Total to Sell must be at least the offer amount.');
-                        }
-                        return;
-                    }
-                    updatedItem.total_to_sell = editTotalToSell;
-                }
-
-                const validSeconds = document.getElementById('edit-offer-valid-seconds').value;
-                if (validSeconds) {
-                    const seconds = parseInt(validSeconds);
-                    if (seconds < 600) {
-                        if (window.showErrorModal) {
-                            window.showErrorModal('Validation Error', 'Offer valid seconds must be at least 600 (10 minutes)');
-                        } else {
-                            alert('Offer valid seconds must be at least 600 (10 minutes)');
-                        }
-                        return;
-                    }
-                    updatedItem.offer_valid_seconds = seconds;
-                }
-
-                const address = document.getElementById('edit-offer-address').value;
-                if (address) {
-                    updatedItem.address = address;
-                }
-
-                const minSwapAmount = document.getElementById('edit-offer-min-swap-amount').value;
-                if (minSwapAmount) {
-                    updatedItem.min_swap_amount = parseFloat(minSwapAmount);
-                }
-
-                const amountStep = parseFloat(document.getElementById('edit-offer-amount-step').value);
-                const offerAmount = parseFloat(document.getElementById('edit-amm-amount').value);
-
-                if (!amountStep) {
-                    if (window.showErrorModal) {
-                        window.showErrorModal('Validation Error', 'Offer Size Increment is required. This privacy feature prevents revealing your exact wallet balance.');
-                    } else {
-                        alert('Offer Size Increment is required. This privacy feature prevents revealing your exact wallet balance.');
-                    }
-                    return;
-                }
-
-                if (/^[0-9]*\.?[0-9]*$/.test(amountStep)) {
-                    if (amountStep <= 0) {
-                        if (window.showErrorModal) {
-                            window.showErrorModal('Validation Error', 'Offer Size Increment must be greater than zero.');
-                        } else {
-                            alert('Offer Size Increment must be greater than zero.');
-                        }
-                        return;
-                    }
-                    if (amountStep < 0.001) {
-                        if (window.showErrorModal) {
-                            window.showErrorModal('Validation Error', 'Offer Size Increment must be at least 0.001.');
-                        } else {
-                            alert('Offer Size Increment must be at least 0.001.');
-                        }
-                        return;
-                    }
-                    if (amountStep > offerAmount) {
-                        if (window.showErrorModal) {
-                            window.showErrorModal('Validation Error', `Offer Size Increment (${amountStep}) cannot be greater than the offer amount (${offerAmount}).`);
-                        } else {
-                            alert(`Offer Size Increment (${amountStep}) cannot be greater than the offer amount (${offerAmount}).`);
-                        }
-                        return;
-                    }
-                    updatedItem.amount_step = amountStep;
-                } else {
-                    if (window.showErrorModal) {
-                        window.showErrorModal('Validation Error', 'Invalid Offer Size Increment value. Please enter a valid decimal number.');
-                    } else {
-                        alert('Invalid Offer Size Increment value. Please enter a valid decimal number.');
-                    }
-                    return;
-                }
-
-                const attemptBidsFirst = document.getElementById('edit-offer-attempt-bids-first');
-                if (attemptBidsFirst && attemptBidsFirst.checked) {
-                    updatedItem.attempt_bids_first = true;
-
-                    const bidStrategy = document.getElementById('edit-offer-bid-strategy').value;
-                    if (bidStrategy) {
-                        updatedItem.bid_strategy = bidStrategy;
-                    }
-
-                    const maxBidPercentage = document.getElementById('edit-offer-max-bid-percentage').value;
-                    if (maxBidPercentage) {
-                        updatedItem.max_bid_percentage = parseInt(maxBidPercentage);
-                    }
-
-                    const bidRateTolerance = document.getElementById('edit-offer-bid-rate-tolerance').value;
-                    if (bidRateTolerance) {
-                        updatedItem.bid_rate_tolerance = parseFloat(bidRateTolerance);
-                    }
-
-                    const minRemainingOffer = document.getElementById('edit-offer-min-remaining-offer').value;
-                    if (minRemainingOffer) {
-                        updatedItem.min_remaining_offer = parseFloat(minRemainingOffer);
-                    }
-                } else {
-                    updatedItem.attempt_bids_first = false;
-                }
-            } else if (type === 'bid') {
-                updatedItem.max_rate = parseFloat(document.getElementById('edit-amm-rate').value);
-                updatedItem.offers_to_bid_on = document.getElementById('edit-bid-offers-to-bid-on').value || 'all';
-
-                const minCoinToBalance = document.getElementById('edit-bid-min-coin-to-balance').value;
-                if (minCoinToBalance) {
-                    updatedItem.min_coin_to_balance = parseFloat(minCoinToBalance);
-                }
-
-                const maxConcurrent = document.getElementById('edit-bid-max-concurrent').value;
-                if (maxConcurrent) {
-                    updatedItem.max_concurrent = parseInt(maxConcurrent);
-                }
-
-                const address = document.getElementById('edit-bid-address').value;
-                if (address) {
-                    updatedItem.address = address;
-                }
-
-                const minSwapAmount = document.getElementById('edit-bid-min-swap-amount').value;
-                if (minSwapAmount) {
-                    updatedItem.min_swap_amount = parseFloat(minSwapAmount);
-                }
-
-                const useBalanceBidding = document.getElementById('edit-bid-use-balance-bidding').checked;
-                if (useBalanceBidding) {
-                    updatedItem.use_balance_bidding = true;
-                } else {
-                    delete updatedItem.use_balance_bidding;
-                }
-            }
-
-            if (window.AmmTemplateValidation) {
-                const result = type === 'offer'
-                    ? window.AmmTemplateValidation.validateOffer(updatedItem)
-                    : window.AmmTemplateValidation.validateBid(updatedItem);
-                if (!result.valid) {
-                    notify(result.errors[0], 'error');
-                    return;
-                }
-            }
-
-            if (type === 'offer' && Array.isArray(config.offers)) {
-                const index = config.offers.findIndex(item =>
-                    (id && item.id === id) || (!id && item.name === originalName)
-                );
-
-                if (index !== -1) {
-                    config.offers[index] = updatedItem;
-                    debugLog(`Updated offer at index ${index}`);
-                } else {
-                    alert(`Could not find the offer to update.`);
-                    return;
-                }
-            } else if (type === 'bid' && Array.isArray(config.bids)) {
-                const index = config.bids.findIndex(item =>
-                    (id && item.id === id) || (!id && item.name === originalName)
-                );
-
-                if (index !== -1) {
-                    config.bids[index] = updatedItem;
-                    debugLog(`Updated bid at index ${index}`);
-                } else {
-                    alert(`Could not find the bid to update.`);
-                    return;
-                }
-            } else {
-                alert(`Error: Invalid type or no ${type}s found in config.`);
-                return;
-            }
-
-            const previousConfigText = configTextarea.value;
-            setConfigTextarea(configTextarea, JSON.stringify(config, null, 4));
-
-            persistConfig(config).then(function(data) {
-                if (data && data.success) {
-                    if (window.ammTablesConfig) {
-                        window.ammTablesConfig.configData = data.config_data || config;
-                    }
-                    closeEditModal();
-                    updateTables();
-                    refreshAfterSave();
-                    notify('Configuration updated.', 'success');
-                } else {
-                    setConfigTextarea(configTextarea, previousConfigText);
-                    const errMsg = (data && data.error) || 'Failed to save the configuration.';
-                    notify(errMsg, 'error');
-                }
-            }).catch(function(error) {
-                setConfigTextarea(configTextarea, previousConfigText);
-                notify(`Failed to save the configuration: ${error.message}`, 'error');
-            });
-        } catch (error) {
-            notify(`Error processing the configuration: ${error.message}`, 'error');
-            debugLog('Error saving edited item:', error);
         }
     }
 
@@ -3021,7 +2805,7 @@ const AmmTablesManager = (function() {
             }
         };
 
-        const params = `coin_from=${encodeURIComponent(coinFromSymbol)}&coin_to=${encodeURIComponent(coinToSymbol)}`;
+        const params = `coin_from=${encodeURIComponent(coinFromSymbol)}&coin_to=${encodeURIComponent(coinToSymbol)}&max_age=60`;
         debugLog('Sending rate request with params:', params);
         xhr.send(params);
     }

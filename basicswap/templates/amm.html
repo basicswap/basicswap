@@ -6,7 +6,8 @@
   window.ammTablesConfig = {
     stateData: {{ state_data|tojson|safe }},
     configData: {{ config_data|tojson|safe }},
-    configContent: {{ config_content|tojson|safe }}
+    configContent: {{ config_content|tojson|safe }},
+    coinMinAmounts: {{ coin_min_amounts|tojson|safe }}
   };
 </script>
 
@@ -378,6 +379,10 @@
                       <input type="number" id="max_seconds_between_offers" name="max_seconds_between_offers" min="1" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500">
                     </div>
                     <div>
+                      <label for="rate_max_age_seconds" class="block mb-2 text-sm font-medium text-gray-700 dark:text-gray-300">Max Price Age (seconds)</label>
+                      <input type="number" id="rate_max_age_seconds" name="rate_max_age_seconds" min="60" max="3600" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500">
+                    </div>
+                    <div>
                       <label for="main_loop_delay" class="block mb-2 text-sm font-medium text-gray-700 dark:text-gray-300">Main Loop Delay (seconds)</label>
                       <input type="number" id="main_loop_delay" name="main_loop_delay" min="1" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500">
                     </div>
@@ -447,6 +452,7 @@
                     <p class="text-sm font-medium text-gray-700 dark:text-gray-300"><strong>Script Behavior</strong></p>
                     <ul class="mt-2 space-y-2 text-sm text-gray-600 dark:text-gray-400">
                       <li class="break-words"><span class="font-semibold">main_loop_delay:</span> Seconds between main loop iterations (10-1000)</li>
+                      <li class="break-words"><span class="font-semibold">rate_max_age_seconds:</span> Oldest oracle price in seconds the AMM uses (60-3600, default 120). Lower reacts faster to market moves but makes the node fetch prices more often</li>
                       <li class="break-words"><span class="font-semibold">auth:</span> Basicswap API auth string, e.g., "admin:password", for running createoffers.py standalone. Ignored when the AMM is started by BasicSwap (it uses a temporary token) or if client auth is not enabled.</li>
                       <li class="break-words"><span class="font-semibold">wallet_port_override:</span> If needed, uncomment and set to override wallet API port (for testing only)</li>
                     </ul>
@@ -502,12 +508,13 @@
                     <p class="text-sm font-medium text-gray-700 dark:text-gray-300"><strong>Optional Settings</strong></p>
                     <ul class="mt-2 space-y-2 text-sm text-gray-600 dark:text-gray-400">
                       <li class="break-words"><span class="font-semibold">ratetweakpercent:</span> Modify the offer rate from the fetched value (can be negative)</li>
+                      <li class="break-words"><span class="font-semibold">revoke_drift_percent:</span> Revoke and repost a live offer when its rate differs from the current rate by more than this percent, minimum 0.5. Default: the larger of ratetweakpercent and 1, or 0 (off) for "static", "only" and "minrate" modes. 0 disables</li>
                       <li class="break-words"><span class="font-semibold">amount_variable:</span> Whether bidder can set a different amount</li>
                       <li class="break-words"><span class="font-semibold">address:</span> Address offer is sent from (auto = generate new address per offer)</li>
                       <li class="break-words"><span class="font-semibold">offer_valid_seconds:</span> How long generated offers will be valid for (minimum 600 seconds)</li>
                       <li class="break-words"><span class="font-semibold">swap_type:</span> Type of swap, defaults to "adaptor_sig"</li>
                       <li class="break-words"><span class="font-semibold">min_swap_amount:</span> Minimum purchase quantity when offer amount is variable</li>
-                      <li class="break-words"><span class="font-semibold">amount_step:</span> <strong>Mandatory privacy feature</strong> that sets the offer size increment. Prevents revealing exact wallet balance by creating stepped offers. Must be >= 0.001 and <= your offer amount. Default: 0.001</li>
+                      <li class="break-words"><span class="font-semibold">amount_step:</span> <strong>Mandatory privacy feature</strong> that sets the offer size increment. Prevents revealing exact wallet balance by creating stepped offers. Must be >= the maker coin's minimum swap amount and <= your offer amount. Default: the maker coin's minimum</li>
                       <li class="break-words"><span class="font-semibold">offer_mode:</span> Offer lifecycle/tracking mode: <strong>"standing"</strong> (default), <strong>"one_time"</strong>, or <strong>"fixed_total"</strong> (plus <strong>"legacy"</strong>, config file only). See detailed explanation below.</li>
                       <li class="break-words"><span class="font-semibold">total_to_sell:</span> Only used when <span class="font-semibold">offer_mode</span> is "fixed_total". Cumulative amount to sell across repeated offers before this template stops (must be >= amount)</li>
                     </ul>
@@ -841,21 +848,39 @@
         <div class="sm:flex sm:items-start">
           <div class="mt-3 text-center sm:mt-0 sm:text-left w-full">
             <h3 class="text-lg leading-6 font-medium text-gray-900 dark:text-white" id="add-modal-title">Add New Item</h3>
+            <div id="add-offer-steps" class="hidden mt-4 grid grid-cols-4 gap-2">
+              <button type="button" data-offer-step-tab="1" class="text-left focus:outline-none">
+                <span class="block text-sm">Pair</span>
+                <span class="block mt-1 h-1 rounded"></span>
+              </button>
+              <button type="button" data-offer-step-tab="2" class="text-left focus:outline-none">
+                <span class="block text-sm">Amount</span>
+                <span class="block mt-1 h-1 rounded"></span>
+              </button>
+              <button type="button" data-offer-step-tab="3" class="text-left focus:outline-none">
+                <span class="block text-sm">Pricing</span>
+                <span class="block mt-1 h-1 rounded"></span>
+              </button>
+              <button type="button" data-offer-step-tab="4" class="text-left focus:outline-none">
+                <span class="block text-sm">Schedule</span>
+                <span class="block mt-1 h-1 rounded"></span>
+              </button>
+            </div>
             <div class="mt-4">
               <form id="add-amm-form" class="space-y-4">
                 <input type="hidden" id="add-amm-type">
 
-                <div>
+                <div data-offer-step="1">
                   <label for="add-amm-name" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Name <span class="text-red-500">*</span></label>
                   <input type="text" id="add-amm-name" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500" placeholder="e.g., Offer 1" required>
                 </div>
 
-                <div class="flex items-center">
+                <div data-offer-step="4" class="flex items-center">
                   <input type="checkbox" id="add-amm-enabled" class="h-4 w-4 text-blue-600 focus:ring-blue-500 border-gray-300 rounded dark:bg-gray-700 dark:border-gray-600" checked>
                   <label for="add-amm-enabled" class="ml-2 block text-sm text-gray-900 dark:text-gray-300">Enabled</label>
                 </div>
 
-                <div class="grid grid-cols-2 gap-4">
+                <div data-offer-step="1" class="grid grid-cols-2 gap-4">
                   <div class="min-h-[80px]">
                     <label for="add-amm-coin-from" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Maker</label>
                     <div class="relative">
@@ -887,8 +912,8 @@
                   </div>
                 </div>
 
-                <div class="grid grid-cols-2 gap-4">
-                  <div>
+                <div data-offer-step="2 3" class="grid grid-cols-2 gap-4">
+                  <div data-offer-step="2">
                     <label for="add-amm-amount" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Offer Amount <span class="text-red-500">*</span></label>
                     <input type="text" id="add-amm-amount" pattern="[0-9]*\.?[0-9]*" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500" placeholder="0.0">
                     <div class="mt-2 flex space-x-2">
@@ -898,112 +923,139 @@
                     </div>
                   </div>
 
-                  <div>
+                  <div data-offer-step="3">
                     <label id="add-amm-rate-label" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Minimum Rate <span class="text-red-500">*</span></label>
                     <input type="text" id="add-amm-rate" pattern="[0-9]*\.?[0-9]*" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500" placeholder="0.0">
                     <div class="mt-2">
                       <button type="button" id="add-get-rate-button" class="py-1 px-2 bg-blue-500 hover:bg-blue-600 text-white text-xs rounded-md focus:outline-none">Get Rate</button>
                     </div>
                   </div>
+
+                  <div data-offer-step="2" data-offer-only>
+                    <label for="add-offer-min-swap-amount" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Min Swap Amount</label>
+                    <input type="text" id="add-offer-min-swap-amount" pattern="[0-9]*\.?[0-9]*" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500" value="0.001" placeholder="0.001">
+                  </div>
                 </div>
 
                 <div id="add-offer-fields" class="hidden space-y-4">
-                  <div class="grid grid-cols-2 gap-4">
-                    <div>
-                      <label for="add-offer-mode" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Offer Type</label>
-                      <div class="relative">
-                        <svg class="absolute top-1/2 right-3 transform -translate-y-1/2 w-4 h-4 text-gray-400 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
-                        </svg>
-                        <select id="add-offer-mode" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500 appearance-none">
-                          <option value="one_time">One-time — fill once, then close</option>
-                          <option value="fixed_total">Fixed total — sell up to a set total, then close</option>
-                          <option value="standing" selected>Standing — repeat until a wallet floor</option>
-                        </select>
+                  <div data-offer-step="2" class="space-y-4">
+                    <div class="grid grid-cols-2 gap-4">
+                      <div>
+                        <label for="add-offer-min-coin-from-amt" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Minimum Balance</label>
+                        <input type="text" id="add-offer-min-coin-from-amt" pattern="[0-9]*\.?[0-9]*" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500" placeholder="0.0">
                       </div>
-                      <small class="text-xs text-gray-500 dark:text-gray-400 mt-1 block">One-time posts a single offer and stops once it is filled. Fixed total keeps reposting until the cumulative sold amount reaches Total to Sell. Standing repeats indefinitely, skipping new offers when the wallet balance would drop below the Minimum Balance floor (0 = no floor, sell everything).</small>
-                    </div>
 
-                    <div id="add-offer-total-to-sell-wrap" class="hidden">
-                      <label for="add-offer-total-to-sell" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Total to Sell</label>
-                      <input type="text" id="add-offer-total-to-sell" pattern="[0-9]*\.?[0-9]*" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500" placeholder="0.0">
-                      <small class="text-xs text-gray-500 dark:text-gray-400">Must be at least the offer amount. The offer closes once this total is reached.</small>
-                    </div>
-                  </div>
-
-                  <div class="grid grid-cols-2 gap-4">
-
-                    <div>
-                      <label for="add-offer-ratetweakpercent" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Rate Tweak Percent</label>
-                      <input type="text" id="add-offer-ratetweakpercent" pattern="-?[0-9]*\.?[0-9]*" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500" value="0" placeholder="0">
-                    </div>
-
-                    <div>
-                      <label for="add-offer-min-coin-from-amt" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Minimum Balance</label>
-                      <input type="text" id="add-offer-min-coin-from-amt" pattern="[0-9]*\.?[0-9]*" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500" placeholder="0.0">
-                    </div>
-                  </div>
-
-                  <div class="grid grid-cols-2 gap-4">
-                    <div>
-                      <label for="add-offer-valid-seconds" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Offer Valid Seconds <span class="text-red-500">*</span></label>
-                      <input type="text" id="add-offer-valid-seconds" pattern="[0-9]+" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500" value="3600" placeholder="3600">
-                      <small class="text-xs text-gray-500 dark:text-gray-400">Minimum 600 seconds (10 minutes).</small>
-                    </div>
-
-                    <div>
-                      <label for="add-offer-address" class="block text-sm font-medium text-gray-700 dark:text-gray-300">SMSG Address / Identity</label>
-                      <input type="text" id="add-offer-address" class="font-mono bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500" placeholder="auto" value="auto">
-                    </div>
-                  </div>
-
-                  <div class="grid grid-cols-2 gap-4">
-                    <div>
-                      <label for="add-offer-swap-type" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Swap Type</label>
-                      <div class="relative">
-                        <svg class="absolute top-1/2 right-3 transform -translate-y-1/2 w-4 h-4 text-gray-400 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
-                        </svg>
-                        <select id="add-offer-swap-type" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500 appearance-none">
-                          <option value="adaptor_sig" data-desc="Adaptor Sig">Adaptor Sig (default)</option>
-                          <option value="seller_first" data-desc="Secret Hash">Secret Hash</option>
-                        </select>
+                      <div>
+                        <label for="add-offer-amount-step" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Offer Size Increment <span class="text-red-500">*</span></label>
+                        <input type="text" id="add-offer-amount-step" pattern="[0-9]*\.?[0-9]*" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500" placeholder="e.g., 5.0" required>
+                        <small class="text-xs text-gray-500 dark:text-gray-400">
+                          How much to adjust offer size when partially filled. Must be between <span id="add-offer-amount-step-min">the maker coin's minimum</span> and your offer amount.
+                        </small>
                       </div>
                     </div>
 
-                    <div>
-                      <label for="add-offer-lock-hours" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Contract Lock Period</label>
-                      <div class="relative">
-                        <svg class="absolute top-1/2 right-3 transform -translate-y-1/2 w-4 h-4 text-gray-400 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
-                        </svg>
-                        <select id="add-offer-lock-hours" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500 appearance-none">
-                          <option value="4">4 hours</option>
-                          <option value="8">8 hours</option>
-                          <option value="12">12 hours</option>
-                          <option value="24" selected>24 hours (default)</option>
-                        </select>
+                    <div class="grid grid-cols-2 gap-4">
+                      <div>
+                        <label for="add-offer-mode" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Offer Type</label>
+                        <div class="relative">
+                          <svg class="absolute top-1/2 right-3 transform -translate-y-1/2 w-4 h-4 text-gray-400 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
+                          </svg>
+                          <select id="add-offer-mode" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500 appearance-none">
+                            <option value="one_time">One-time — fill once, then close</option>
+                            <option value="fixed_total">Fixed total — sell up to a set total, then close</option>
+                            <option value="standing" selected>Standing — repeat until a wallet floor</option>
+                          </select>
+                        </div>
+                        <small class="text-xs text-gray-500 dark:text-gray-400 mt-1 block">One-time posts a single offer and stops once it is filled. Fixed total keeps reposting until the cumulative sold amount reaches Total to Sell. Standing repeats indefinitely, skipping new offers when the wallet balance would drop below the Minimum Balance floor (0 = no floor, sell everything).</small>
+                      </div>
+
+                      <div id="add-offer-total-to-sell-wrap" class="hidden">
+                        <label for="add-offer-total-to-sell" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Total to Sell</label>
+                        <input type="text" id="add-offer-total-to-sell" pattern="[0-9]*\.?[0-9]*" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500" placeholder="0.0">
+                        <small class="text-xs text-gray-500 dark:text-gray-400">Must be at least the offer amount. The offer closes once this total is reached.</small>
                       </div>
                     </div>
                   </div>
 
-                  <div class="grid grid-cols-2 gap-4">
+                  <div data-offer-step="3" class="space-y-4">
                     <div>
-                      <label for="add-offer-min-swap-amount" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Min Swap Amount</label>
-                      <input type="text" id="add-offer-min-swap-amount" pattern="[0-9]*\.?[0-9]*" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500" value="0.001" placeholder="0.001">
+                      <label for="add-offer-adjust-rates" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Adjust Rates Based on Market</label>
+                      <div class="relative">
+                        <svg class="absolute top-1/2 right-3 transform -translate-y-1/2 w-4 h-4 text-gray-400 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
+                        </svg>
+                        <select id="add-offer-adjust-rates" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500 appearance-none">
+                          <option value="false">Oracle - Use the oracle rate, fail if rates not found</option>
+                          <option value="only">Orderbook - Use Orderbook auto-accept offers only, fail if rates not found</option>
+                          <option value="true">Either - Use greater of Oracle + Orderbook, fail if BOTH unavailable</option>
+                          <option value="all">Both - Use greater of Oracle + Orderbook, fail if EITHER unavailable</option>
+                          <option value="minrate">Orderbook (Fallback) - Fallback to Minimum Rate</option>
+                          <option value="static">Static - Exclusively use Minimum Rate + Tweak</option>
+                        </select>
+                      </div>
                     </div>
 
-                    <div>
-                      <label for="add-offer-amount-step" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Offer Size Increment <span class="text-red-500">*</span></label>
-                      <input type="text" id="add-offer-amount-step" pattern="[0-9]*\.?[0-9]*" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500" placeholder="e.g., 5.0" required>
-                      <small class="text-xs text-gray-500 dark:text-gray-400">
-                        How much to adjust offer size when partially filled. Must be between 0.001 and your offer amount.
-                      </small>
+                    <div class="grid grid-cols-2 gap-4">
+                      <div>
+                        <label for="add-offer-ratetweakpercent" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Rate Tweak Percent</label>
+                        <input type="text" id="add-offer-ratetweakpercent" pattern="-?[0-9]*\.?[0-9]*" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500" value="0" placeholder="0">
+                      </div>
+
+                      <div>
+                        <label for="add-offer-revoke-drift-percent" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Revoke on Rate Drift Percent</label>
+                        <input type="text" id="add-offer-revoke-drift-percent" pattern="[0-9]*\.?[0-9]*" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500" placeholder="auto">
+                        <small class="text-xs text-gray-500 dark:text-gray-400">Empty: the larger of Rate Tweak Percent and 1, or off for static and orderbook-only rates. 0 disables.</small>
+                      </div>
                     </div>
                   </div>
 
-                  {% if debug_ui_mode %}
-                  <div class="grid grid-cols-2 gap-4">
+                  <div data-offer-step="4" class="space-y-4">
+                    <div class="grid grid-cols-2 gap-4">
+                      <div>
+                        <label for="add-offer-valid-seconds" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Offer Valid Seconds <span class="text-red-500">*</span></label>
+                        <input type="text" id="add-offer-valid-seconds" pattern="[0-9]+" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500" value="3600" placeholder="3600">
+                        <small class="text-xs text-gray-500 dark:text-gray-400">Minimum 600 seconds (10 minutes).</small>
+                      </div>
+
+                      <div>
+                        <label for="add-offer-address" class="block text-sm font-medium text-gray-700 dark:text-gray-300">SMSG Address / Identity</label>
+                        <input type="text" id="add-offer-address" class="font-mono bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500" placeholder="auto" value="auto">
+                      </div>
+                    </div>
+
+                    <div class="grid grid-cols-2 gap-4">
+                      <div>
+                        <label for="add-offer-swap-type" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Swap Type</label>
+                        <div class="relative">
+                          <svg class="absolute top-1/2 right-3 transform -translate-y-1/2 w-4 h-4 text-gray-400 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
+                          </svg>
+                          <select id="add-offer-swap-type" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500 appearance-none">
+                            <option value="adaptor_sig" data-desc="Adaptor Sig">Adaptor Sig (default)</option>
+                            <option value="seller_first" data-desc="Secret Hash">Secret Hash</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      <div>
+                        <label for="add-offer-lock-hours" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Contract Lock Period</label>
+                        <div class="relative">
+                          <svg class="absolute top-1/2 right-3 transform -translate-y-1/2 w-4 h-4 text-gray-400 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
+                          </svg>
+                          <select id="add-offer-lock-hours" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500 appearance-none">
+                            <option value="4">4 hours</option>
+                            <option value="8">8 hours</option>
+                            <option value="12">12 hours</option>
+                            <option value="24" selected>24 hours (default)</option>
+                          </select>
+                        </div>
+                      </div>
+                    </div>
+
+                    {% if debug_ui_mode %}
+                    <div class="grid grid-cols-2 gap-4">
                     <div>
                       <label for="add-offer-automation-strategy" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Auto Accept Bids</label>
                       <div class="relative">
@@ -1017,33 +1069,16 @@
                         </select>
                       </div>
                     </div>
-                  </div>
-                  {% endif %}
-
-                  <div>
-                    <label for="add-offer-adjust-rates" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Adjust Rates Based on Market</label>
-                    <div class="relative">
-                      <svg class="absolute top-1/2 right-3 transform -translate-y-1/2 w-4 h-4 text-gray-400 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
-                      </svg>
-                      <select id="add-offer-adjust-rates" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500 appearance-none">
-                        <option value="false">Oracle - Use the oracle rate, fail if rates not found</option>
-                        <option value="only">Orderbook - Use Orderbook auto-accept offers only, fail if rates not found</option>
-                        <option value="true">Either - Use greater of Oracle + Orderbook, fail if BOTH unavailable</option>
-                        <option value="all">Both - Use greater of Oracle + Orderbook, fail if EITHER unavailable</option>
-                        <option value="minrate">Orderbook (Fallback) - Fallback to Minimum Rate</option>
-                        <option value="static">Static - Exclusively use Minimum Rate + Tweak</option>
-                      </select>
                     </div>
-                  </div>
+                    {% endif %}
 
-                  {% if debug_ui_mode %}
-                  <div class="border-t border-gray-200 dark:border-gray-600 pt-4">
+                    {% if debug_ui_mode %}
+                    <div class="border-t border-gray-200 dark:border-gray-600 pt-4">
                     <div class="flex items-center mb-3">
                       <input type="checkbox" id="add-offer-attempt-bids-first" class="w-4 h-4 text-blue-600 bg-gray-100 border-gray-300 rounded focus:ring-blue-500 dark:focus:ring-blue-600 dark:ring-offset-gray-800 focus:ring-2 dark:bg-gray-700 dark:border-gray-600">
                       <label for="add-offer-attempt-bids-first" class="ml-2 block text-sm font-medium text-gray-900 dark:text-gray-300">Attempt Bids First</label>
                     </div>
-                    <p class="text-xs text-gray-500 dark:text-gray-400 mb-4">Before creating an AMM offer, attempt to fill existing offers by placing bids, then create offer for remainder.</p>
+                      <p class="text-xs text-gray-500 dark:text-gray-400 mb-4">Before creating an AMM offer, attempt to fill existing offers by placing bids, then create offer for remainder.</p>
 
                     <div id="add-offer-bidding-options" class="hidden space-y-4">
                       <div class="grid grid-cols-2 gap-4">
@@ -1083,8 +1118,11 @@
                         </div>
                       </div>
                     </div>
+                    </div>
+                    {% endif %}
+
+                    <div id="add-offer-summary" class="border-t border-gray-200 dark:border-gray-600 pt-4 space-y-1 text-sm"></div>
                   </div>
-                  {% endif %}
                 </div>
 
                 <div id="add-bid-fields" class="hidden space-y-4">
@@ -1147,6 +1185,12 @@
         <button type="button" id="add-amm-save" class="w-full inline-flex justify-center rounded-md border border-transparent shadow-sm px-4 py-2 bg-blue-600 text-base font-medium text-white hover:bg-blue-700 focus:ring-0 focus:outline-none sm:ml-3 sm:w-auto sm:text-sm">
           Add
         </button>
+        <button type="button" id="add-offer-next" class="hidden w-full inline-flex justify-center rounded-md border border-transparent shadow-sm px-4 py-2 bg-blue-600 text-base font-medium text-white hover:bg-blue-700 focus:ring-0 focus:outline-none sm:ml-3 sm:w-auto sm:text-sm">
+          Next
+        </button>
+        <button type="button" id="add-offer-back" class="hidden mt-3 w-full inline-flex justify-center rounded-md border border-gray-300 shadow-sm px-4 py-2 bg-white text-base font-medium text-gray-700 hover:bg-gray-50 focus:ring-0 focus:outline-none sm:mt-0 sm:ml-3 sm:w-auto sm:text-sm dark:bg-gray-600 dark:text-white dark:hover:bg-gray-500 dark:border-gray-500">
+          Back
+        </button>
         <button type="button" id="add-amm-cancel" class="mt-3 w-full inline-flex justify-center rounded-md border border-gray-300 shadow-sm px-4 py-2 bg-white text-base font-medium text-gray-700 hover:bg-gray-50 focus:ring-0 focus:outline-none sm:mt-0 sm:ml-3 sm:w-auto sm:text-sm dark:bg-gray-600 dark:text-white dark:hover:bg-gray-500 dark:border-gray-500">
           Cancel
         </button>
@@ -1166,23 +1210,41 @@
         <div class="sm:flex sm:items-start">
           <div class="mt-3 text-center sm:mt-0 sm:text-left w-full">
             <h3 class="text-lg leading-6 font-medium text-gray-900 dark:text-white" id="edit-modal-title">Edit Item</h3>
+            <div id="edit-offer-steps" class="hidden mt-4 grid grid-cols-4 gap-2">
+              <button type="button" data-offer-step-tab="1" class="text-left focus:outline-none">
+                <span class="block text-sm">Pair</span>
+                <span class="block mt-1 h-1 rounded"></span>
+              </button>
+              <button type="button" data-offer-step-tab="2" class="text-left focus:outline-none">
+                <span class="block text-sm">Amount</span>
+                <span class="block mt-1 h-1 rounded"></span>
+              </button>
+              <button type="button" data-offer-step-tab="3" class="text-left focus:outline-none">
+                <span class="block text-sm">Pricing</span>
+                <span class="block mt-1 h-1 rounded"></span>
+              </button>
+              <button type="button" data-offer-step-tab="4" class="text-left focus:outline-none">
+                <span class="block text-sm">Schedule</span>
+                <span class="block mt-1 h-1 rounded"></span>
+              </button>
+            </div>
             <div class="mt-4">
               <form id="edit-amm-form" class="space-y-4">
                 <input type="hidden" id="edit-amm-type">
                 <input type="hidden" id="edit-amm-id">
                 <input type="hidden" id="edit-amm-original-name">
 
-                <div>
+                <div data-offer-step="1">
                   <label for="edit-amm-name" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Name <span class="text-red-500">*</span></label>
                   <input type="text" id="edit-amm-name" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500" required>
                 </div>
 
-                <div class="flex items-center">
+                <div data-offer-step="4" class="flex items-center">
                   <input type="checkbox" id="edit-amm-enabled" class="w-4 h-4 text-blue-600 bg-gray-100 border-gray-300 rounded focus:ring-blue-500 dark:focus:ring-blue-600 dark:ring-offset-gray-800 focus:ring-2 dark:bg-gray-700 dark:border-gray-600" checked>
                   <label for="edit-amm-enabled" class="ml-2 block text-sm text-gray-900 dark:text-gray-300">Enabled</label>
                 </div>
 
-                <div class="grid grid-cols-2 gap-4">
+                <div data-offer-step="1" class="grid grid-cols-2 gap-4">
                   <div class="min-h-[80px]">
                     <label for="edit-amm-coin-from" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Maker</label>
                     <div class="relative">
@@ -1214,8 +1276,8 @@
                   </div>
                 </div>
 
-                <div class="grid grid-cols-2 gap-4">
-                  <div>
+                <div data-offer-step="2 3" class="grid grid-cols-2 gap-4">
+                  <div data-offer-step="2">
                     <label for="edit-amm-amount" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Offer Amount <span class="text-red-500">*</span></label>
                     <input type="text" id="edit-amm-amount" pattern="[0-9]*\.?[0-9]*" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500" placeholder="0.0">
                     <div class="mt-2 flex space-x-2">
@@ -1225,111 +1287,139 @@
                     </div>
                   </div>
 
-                  <div>
+                  <div data-offer-step="3">
                     <label id="edit-amm-rate-label" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Minimum Rate <span class="text-red-500">*</span></label>
                     <input type="text" id="edit-amm-rate" pattern="[0-9]*\.?[0-9]*" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500" placeholder="0.0">
                     <div class="mt-2">
                       <button type="button" id="edit-get-rate-button" class="py-1 px-2 bg-blue-500 hover:bg-blue-600 text-white text-xs rounded-md focus:outline-none">Get Rate</button>
                     </div>
                   </div>
+
+                  <div data-offer-step="2" data-offer-only>
+                    <label for="edit-offer-min-swap-amount" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Minimum Swap Amount</label>
+                    <input type="text" id="edit-offer-min-swap-amount" pattern="[0-9]*\.?[0-9]*" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500" placeholder="0.001">
+                  </div>
                 </div>
 
                 <div id="edit-offer-fields" class="hidden space-y-4">
-                  <div class="grid grid-cols-2 gap-4">
-                    <div>
-                      <label for="edit-offer-mode" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Offer Type</label>
-                      <div class="relative">
-                        <svg class="absolute top-1/2 right-3 transform -translate-y-1/2 w-4 h-4 text-gray-400 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
-                        </svg>
-                        <select id="edit-offer-mode" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500 appearance-none">
-                          <option value="one_time">One-time — fill once, then close</option>
-                          <option value="fixed_total">Fixed total — sell up to a set total, then close</option>
-                          <option value="standing">Standing — repeat until a wallet floor</option>
-                        </select>
+                  <div data-offer-step="2" class="space-y-4">
+                    <div class="grid grid-cols-2 gap-4">
+                      <div>
+                        <label for="edit-offer-min-coin-from-amt" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Minimum Balance</label>
+                        <input type="text" id="edit-offer-min-coin-from-amt" pattern="[0-9]*\.?[0-9]*" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500" placeholder="0.0">
                       </div>
-                      <small class="text-xs text-gray-500 dark:text-gray-400 mt-1 block">One-time posts a single offer and stops once it is filled. Fixed total keeps reposting until the cumulative sold amount reaches Total to Sell. Standing repeats indefinitely, skipping new offers when the wallet balance would drop below the Minimum Balance floor (0 = no floor, sell everything).</small>
-                    </div>
 
-                    <div id="edit-offer-total-to-sell-wrap" class="hidden">
-                      <label for="edit-offer-total-to-sell" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Total to Sell</label>
-                      <input type="text" id="edit-offer-total-to-sell" pattern="[0-9]*\.?[0-9]*" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500" placeholder="0.0">
-                      <small class="text-xs text-gray-500 dark:text-gray-400">Must be at least the offer amount. The offer closes once this total is reached.</small>
-                    </div>
-                  </div>
-
-                  <div class="grid grid-cols-2 gap-4">
-                    <div>
-                      <label for="edit-offer-ratetweakpercent" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Rate Tweak Percent</label>
-                      <input type="text" id="edit-offer-ratetweakpercent" pattern="-?[0-9]*\.?[0-9]*" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500" placeholder="0">
-                    </div>
-
-                    <div>
-                      <label for="edit-offer-min-coin-from-amt" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Minimum Balance</label>
-                      <input type="text" id="edit-offer-min-coin-from-amt" pattern="[0-9]*\.?[0-9]*" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500" placeholder="0.0">
-                    </div>
-                  </div>
-
-                  <div class="grid grid-cols-2 gap-4">
-                    <div>
-                      <label for="edit-offer-valid-seconds" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Offer Valid Seconds <span class="text-red-500">*</span></label>
-                      <input type="text" id="edit-offer-valid-seconds" pattern="[0-9]+" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500" placeholder="3600">
-                      <small class="text-xs text-gray-500 dark:text-gray-400">Minimum 600 seconds (10 minutes).</small>
-                    </div>
-
-                    <div>
-                      <label for="edit-offer-address" class="block text-sm font-medium text-gray-700 dark:text-gray-300">SMSG Address / Identity</label>
-                      <input type="text" id="edit-offer-address" class="font-mono bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500" placeholder="auto">
-                    </div>
-                  </div>
-
-                  <div class="grid grid-cols-2 gap-4">
-                    <div>
-                      <label for="edit-offer-swap-type" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Swap Type</label>
-                      <div class="relative">
-                        <svg class="absolute top-1/2 right-3 transform -translate-y-1/2 w-4 h-4 text-gray-400 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
-                        </svg>
-                        <select id="edit-offer-swap-type" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500 appearance-none">
-                          <option value="adaptor_sig" data-desc="Adaptor Sig">Adaptor Sig</option>
-                          <option value="seller_first" data-desc="Secret Hash">Secret Hash</option>
-                        </select>
+                      <div>
+                        <label for="edit-offer-amount-step" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Offer Size Increment <span class="text-red-500">*</span></label>
+                        <input type="text" id="edit-offer-amount-step" pattern="[0-9]*\.?[0-9]*" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500" placeholder="e.g., 5.0" required>
+                        <small class="text-xs text-gray-500 dark:text-gray-400">
+                          How much to adjust offer size when partially filled. Must be between <span id="edit-offer-amount-step-min">the maker coin's minimum</span> and your offer amount.
+                        </small>
                       </div>
                     </div>
 
-                    <div>
-                      <label for="edit-offer-lock-hours" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Contract Lock Period</label>
-                      <div class="relative">
-                        <svg class="absolute top-1/2 right-3 transform -translate-y-1/2 w-4 h-4 text-gray-400 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
-                        </svg>
-                        <select id="edit-offer-lock-hours" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500 appearance-none">
-                          <option value="4">4 hours</option>
-                          <option value="8">8 hours</option>
-                          <option value="12">12 hours</option>
-                          <option value="24">24 hours (default)</option>
-                        </select>
+                    <div class="grid grid-cols-2 gap-4">
+                      <div>
+                        <label for="edit-offer-mode" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Offer Type</label>
+                        <div class="relative">
+                          <svg class="absolute top-1/2 right-3 transform -translate-y-1/2 w-4 h-4 text-gray-400 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
+                          </svg>
+                          <select id="edit-offer-mode" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500 appearance-none">
+                            <option value="one_time">One-time — fill once, then close</option>
+                            <option value="fixed_total">Fixed total — sell up to a set total, then close</option>
+                            <option value="standing">Standing — repeat until a wallet floor</option>
+                          </select>
+                        </div>
+                        <small class="text-xs text-gray-500 dark:text-gray-400 mt-1 block">One-time posts a single offer and stops once it is filled. Fixed total keeps reposting until the cumulative sold amount reaches Total to Sell. Standing repeats indefinitely, skipping new offers when the wallet balance would drop below the Minimum Balance floor (0 = no floor, sell everything).</small>
+                      </div>
+
+                      <div id="edit-offer-total-to-sell-wrap" class="hidden">
+                        <label for="edit-offer-total-to-sell" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Total to Sell</label>
+                        <input type="text" id="edit-offer-total-to-sell" pattern="[0-9]*\.?[0-9]*" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500" placeholder="0.0">
+                        <small class="text-xs text-gray-500 dark:text-gray-400">Must be at least the offer amount. The offer closes once this total is reached.</small>
                       </div>
                     </div>
                   </div>
 
-                  <div class="grid grid-cols-2 gap-4">
+                  <div data-offer-step="3" class="space-y-4">
                     <div>
-                      <label for="edit-offer-min-swap-amount" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Minimum Swap Amount</label>
-                      <input type="text" id="edit-offer-min-swap-amount" pattern="[0-9]*\.?[0-9]*" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500" placeholder="0.001">
+                      <label for="edit-offer-adjust-rates" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Adjust Rates Based on Market</label>
+                      <div class="relative">
+                        <svg class="absolute top-1/2 right-3 transform -translate-y-1/2 w-4 h-4 text-gray-400 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
+                        </svg>
+                        <select id="edit-offer-adjust-rates" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500 appearance-none">
+                          <option value="false">Oracle - Use the oracle rate, fail if rates not found</option>
+                          <option value="only">Orderbook - Use Orderbook auto-accept offers only, fail if rates not found</option>
+                          <option value="true">Either - Use greater of Oracle + Orderbook, fail if BOTH unavailable</option>
+                          <option value="all">Both - Use greater of Oracle + Orderbook, fail if EITHER unavailable</option>
+                          <option value="minrate">Orderbook (Fallback) - Fallback to Minimum Rate</option>
+                          <option value="static">Static - Exclusively use Minimum Rate + Tweak</option>
+                        </select>
+                      </div>
                     </div>
 
-                    <div>
-                      <label for="edit-offer-amount-step" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Offer Size Increment <span class="text-red-500">*</span></label>
-                      <input type="text" id="edit-offer-amount-step" pattern="[0-9]*\.?[0-9]*" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500" placeholder="e.g., 5.0" required>
-                      <small class="text-xs text-gray-500 dark:text-gray-400">
-                        How much to adjust offer size when partially filled. Must be between 0.001 and your offer amount.
-                      </small>
+                    <div class="grid grid-cols-2 gap-4">
+                      <div>
+                        <label for="edit-offer-ratetweakpercent" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Rate Tweak Percent</label>
+                        <input type="text" id="edit-offer-ratetweakpercent" pattern="-?[0-9]*\.?[0-9]*" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500" placeholder="0">
+                      </div>
+
+                      <div>
+                        <label for="edit-offer-revoke-drift-percent" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Revoke on Rate Drift Percent</label>
+                        <input type="text" id="edit-offer-revoke-drift-percent" pattern="[0-9]*\.?[0-9]*" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500" placeholder="auto">
+                        <small class="text-xs text-gray-500 dark:text-gray-400">Empty: the larger of Rate Tweak Percent and 1, or off for static and orderbook-only rates. 0 disables.</small>
+                      </div>
                     </div>
                   </div>
 
-                  {% if debug_ui_mode %}
-                  <div class="grid grid-cols-2 gap-4">
+                  <div data-offer-step="4" class="space-y-4">
+                    <div class="grid grid-cols-2 gap-4">
+                      <div>
+                        <label for="edit-offer-valid-seconds" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Offer Valid Seconds <span class="text-red-500">*</span></label>
+                        <input type="text" id="edit-offer-valid-seconds" pattern="[0-9]+" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500" placeholder="3600">
+                        <small class="text-xs text-gray-500 dark:text-gray-400">Minimum 600 seconds (10 minutes).</small>
+                      </div>
+
+                      <div>
+                        <label for="edit-offer-address" class="block text-sm font-medium text-gray-700 dark:text-gray-300">SMSG Address / Identity</label>
+                        <input type="text" id="edit-offer-address" class="font-mono bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500" placeholder="auto">
+                      </div>
+                    </div>
+
+                    <div class="grid grid-cols-2 gap-4">
+                      <div>
+                        <label for="edit-offer-swap-type" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Swap Type</label>
+                        <div class="relative">
+                          <svg class="absolute top-1/2 right-3 transform -translate-y-1/2 w-4 h-4 text-gray-400 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
+                          </svg>
+                          <select id="edit-offer-swap-type" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500 appearance-none">
+                            <option value="adaptor_sig" data-desc="Adaptor Sig">Adaptor Sig</option>
+                            <option value="seller_first" data-desc="Secret Hash">Secret Hash</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      <div>
+                        <label for="edit-offer-lock-hours" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Contract Lock Period</label>
+                        <div class="relative">
+                          <svg class="absolute top-1/2 right-3 transform -translate-y-1/2 w-4 h-4 text-gray-400 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
+                          </svg>
+                          <select id="edit-offer-lock-hours" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500 appearance-none">
+                            <option value="4">4 hours</option>
+                            <option value="8">8 hours</option>
+                            <option value="12">12 hours</option>
+                            <option value="24">24 hours (default)</option>
+                          </select>
+                        </div>
+                      </div>
+                    </div>
+
+                    {% if debug_ui_mode %}
+                    <div class="grid grid-cols-2 gap-4">
                     <div>
                       <label for="edit-offer-automation-strategy" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Auto Accept Bids</label>
                       <div class="relative">
@@ -1343,33 +1433,16 @@
                         </select>
                       </div>
                     </div>
-                  </div>
-                  {% endif %}
-
-                  <div>
-                    <label for="edit-offer-adjust-rates" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Adjust Rates Based on Market</label>
-                    <div class="relative">
-                      <svg class="absolute top-1/2 right-3 transform -translate-y-1/2 w-4 h-4 text-gray-400 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
-                      </svg>
-                      <select id="edit-offer-adjust-rates" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500 appearance-none">
-                        <option value="false">Oracle - Use the oracle rate, fail if rates not found</option>
-                        <option value="only">Orderbook - Use Orderbook auto-accept offers only, fail if rates not found</option>
-                        <option value="true">Either - Use greater of Oracle + Orderbook, fail if BOTH unavailable</option>
-                        <option value="all">Both - Use greater of Oracle + Orderbook, fail if EITHER unavailable</option>
-                        <option value="minrate">Orderbook (Fallback) - Fallback to Minimum Rate</option>
-                        <option value="static">Static - Exclusively use Minimum Rate + Tweak</option>
-                      </select>
                     </div>
-                  </div>
+                    {% endif %}
 
-                  {% if debug_ui_mode %}
-                  <div class="border-t border-gray-200 dark:border-gray-600 pt-4">
+                    {% if debug_ui_mode %}
+                    <div class="border-t border-gray-200 dark:border-gray-600 pt-4">
                     <div class="flex items-center mb-3">
                       <input type="checkbox" id="edit-offer-attempt-bids-first" class="w-4 h-4 text-blue-600 bg-gray-100 border-gray-300 rounded focus:ring-blue-500 dark:focus:ring-blue-600 dark:ring-offset-gray-800 focus:ring-2 dark:bg-gray-700 dark:border-gray-600">
                       <label for="edit-offer-attempt-bids-first" class="ml-2 block text-sm font-medium text-gray-900 dark:text-gray-300">Attempt Bids First</label>
                     </div>
-                    <p class="text-xs text-gray-500 dark:text-gray-400 mb-4">Before creating an AMM offer, attempt to fill existing offers by placing bids, then create offer for remainder.</p>
+                      <p class="text-xs text-gray-500 dark:text-gray-400 mb-4">Before creating an AMM offer, attempt to fill existing offers by placing bids, then create offer for remainder.</p>
 
                     <div id="edit-offer-bidding-options" class="hidden space-y-4">
                       <div class="grid grid-cols-2 gap-4">
@@ -1409,8 +1482,11 @@
                         </div>
                       </div>
                     </div>
+                    </div>
+                    {% endif %}
+
+                    <div id="edit-offer-summary" class="border-t border-gray-200 dark:border-gray-600 pt-4 space-y-1 text-sm"></div>
                   </div>
-                  {% endif %}
                 </div>
 
                 <div id="edit-bid-fields" class="hidden space-y-4">
@@ -1472,6 +1548,12 @@
       <div class="bg-gray-50 dark:bg-gray-700 px-4 py-3 sm:px-6 sm:flex sm:flex-row-reverse">
         <button type="button" id="edit-amm-save" class="w-full inline-flex justify-center rounded-md border border-transparent shadow-sm px-4 py-2 bg-blue-600 text-base font-medium text-white hover:bg-blue-700 focus:ring-0 focus:outline-none sm:ml-3 sm:w-auto sm:text-sm">
           Save Changes
+        </button>
+        <button type="button" id="edit-offer-next" class="hidden w-full inline-flex justify-center rounded-md border border-transparent shadow-sm px-4 py-2 bg-blue-600 text-base font-medium text-white hover:bg-blue-700 focus:ring-0 focus:outline-none sm:ml-3 sm:w-auto sm:text-sm">
+          Next
+        </button>
+        <button type="button" id="edit-offer-back" class="hidden mt-3 w-full inline-flex justify-center rounded-md border border-gray-300 shadow-sm px-4 py-2 bg-white text-base font-medium text-gray-700 hover:bg-gray-50 focus:ring-0 focus:outline-none sm:mt-0 sm:ml-3 sm:w-auto sm:text-sm dark:bg-gray-600 dark:text-white dark:hover:bg-gray-500 dark:border-gray-500">
+          Back
         </button>
         <button type="button" id="edit-amm-cancel" class="mt-3 w-full inline-flex justify-center rounded-md border border-gray-300 shadow-sm px-4 py-2 bg-white text-base font-medium text-gray-700 hover:bg-gray-50 focus:ring-0 focus:outline-none sm:mt-0 sm:ml-3 sm:w-auto sm:text-sm dark:bg-gray-600 dark:text-white dark:hover:bg-gray-500 dark:border-gray-500">
           Cancel

@@ -1174,7 +1174,13 @@ def js_rates(self, url_split, post_string, is_json) -> bytes:
     sc = self.server.swap_client
     coin_from = get_data_entry(post_data, "coin_from")
     coin_to = get_data_entry(post_data, "coin_to")
-    return bytes(json.dumps(sc.lookupRates(coin_from, coin_to)), "UTF-8")
+    max_age = get_data_entry_or(post_data, "max_age", None)
+    rates = (
+        sc.lookupRates(coin_from, coin_to)
+        if max_age is None
+        else sc.lookupRates(coin_from, coin_to, max_age=int(max_age), wait=True)
+    )
+    return bytes(json.dumps(rates), "UTF-8")
 
 
 def js_rates_list(self, url_split, query_string, is_json) -> bytes:
@@ -1922,7 +1928,9 @@ def js_coinprices(self, url_split, post_string, is_json) -> bytes:
     match_input_key: bool = toBool(
         get_data_entry_or(post_data, "match_input_key", "true")
     )
-    ttl: int = int(get_data_entry_or(post_data, "ttl", 300))
+    ttl = get_data_entry_or(post_data, "ttl", None)
+    if toBool(get_data_entry_or(post_data, "refresh", "false")):
+        swap_client.requestPriceRefresh(wait=True)
 
     coins = get_data_entry(post_data, "coins")
     coins_list = coins.split(",")
@@ -1946,7 +1954,10 @@ def js_coinprices(self, url_split, post_string, is_json) -> bytes:
         input_id_map[coin_id] = coin
 
     coinprices = swap_client.lookupFiatRates(
-        coin_ids, currency_to=currency_to, rate_source=rate_source, saved_ttl=ttl
+        coin_ids,
+        currency_to=currency_to,
+        rate_source=rate_source,
+        saved_ttl=None if ttl is None else int(ttl),
     )
 
     rv = {}

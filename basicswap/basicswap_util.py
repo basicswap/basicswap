@@ -24,6 +24,8 @@ from .chainparams import (
 # which lowered the incremental relay fee to 100 sat/kvB
 ADAPTOR_SIG_LOCK_SPEND_FEE_BUFFER = 12  # sats
 
+PRICE_TRADING_MAX_AGE = 60  # >= PRICE_REFRESH_MIN_GAP, or trading reads can't refresh
+
 
 class TxLockTypes(IntEnum):
     SEQUENCE_LOCK_BLOCKS = 1

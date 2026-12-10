@@ -315,7 +315,7 @@ const RateManager = {
             priceJsonElement.classList.remove("hidden");
         }
 
-        const params = 'coin_from=' + selectedCoin + '&coin_to=' + coinTo;
+        const params = 'coin_from=' + selectedCoin + '&coin_to=' + coinTo + '&max_age=60';
 
         Ajax.post('/json/rates', params,
             (response) => {
@@ -345,7 +345,7 @@ const RateManager = {
         }
 
         const params = 'coin_from=' + encodeURIComponent(coinFrom) +
-                      '&coin_to=' + encodeURIComponent(coinTo);
+                      '&coin_to=' + encodeURIComponent(coinTo) + '&max_age=60';
 
         DOM.setValue('rate', 'Loading...');
 
