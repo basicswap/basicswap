@@ -588,6 +588,8 @@ const AmmTablesManager = (function() {
             'nmc': 'NMC',
             'wownero': 'WOW',
             'wow': 'WOW',
+            'tecnocoin': 'TEC',
+            'tec': 'TEC',
             'dash': 'DASH',
             'pivx': 'PIVX',
             'firo': 'FIRO',
@@ -605,6 +607,7 @@ const AmmTablesManager = (function() {
             'USDC_ARC': 'USDC_ARC',
             'PART': 'PART',
             'WOW': 'WOW',
+            'TEC': 'TEC',
             'FIRO': 'FIRO',
             'DASH': 'DASH',
             'PIVX': 'PIVX'
@@ -668,7 +671,7 @@ const AmmTablesManager = (function() {
 
     async function fetchLatestPrices() {
         try {
-            const coins = 'BTC,BCH,DCR,DOGE,LTC,NMC,XMR,PART,WOW,FIRO,DASH,PIVX';
+            const coins = 'BTC,BCH,DCR,DOGE,LTC,NMC,XMR,PART,WOW,TEC,FIRO,DASH,PIVX';
 
             const response = await fetch('/json/coinprices', {
                 method: 'POST',
