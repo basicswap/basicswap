@@ -96,9 +96,7 @@ class TestTecChainParams(unittest.TestCase):
         mainnet = chainparams[Coins.TEC]["mainnet"]
         self.assertEqual(TEC_MAINNET_RPC_PORT, mainnet["rpcport"])
         self.assertEqual(TEC_MAINNET_PREFIX, mainnet["address_prefix"])
-        self.assertEqual(
-            TEC_MAINNET_SUBADDRESS_PREFIX, mainnet["subaddress_prefix"]
-        )
+        self.assertEqual(TEC_MAINNET_SUBADDRESS_PREFIX, mainnet["subaddress_prefix"])
         # P2P and ZMQ ports, checked against TecnoCoin's config so a typo in
         # either the params or the prepare module shows up here.
         self.assertEqual(TEC_MAINNET_P2P_PORT, 22580)
@@ -107,9 +105,7 @@ class TestTecChainParams(unittest.TestCase):
     def test_testnet_params_match_upstream(self):
         testnet = chainparams[Coins.TEC]["testnet"]
         self.assertEqual(TEC_TESTNET_PREFIX, testnet["address_prefix"])
-        self.assertEqual(
-            TEC_TESTNET_SUBADDRESS_PREFIX, testnet["subaddress_prefix"]
-        )
+        self.assertEqual(TEC_TESTNET_SUBADDRESS_PREFIX, testnet["subaddress_prefix"])
 
     def test_amount_bounds(self):
         for network in ("mainnet", "testnet", "regtest"):
@@ -137,9 +133,7 @@ class TestTecInterface(unittest.TestCase):
     def test_decimals_match_coin_definition(self):
         params = chainparams[Coins.TEC]
         self.assertEqual(params["decimal_places"], TECInterface.exp())
-        self.assertEqual(
-            tec_chainparams.TEC_COIN, 10 ** params["decimal_places"]
-        )
+        self.assertEqual(tec_chainparams.TEC_COIN, 10 ** params["decimal_places"])
 
 
 class TestTecPrepare(unittest.TestCase):
