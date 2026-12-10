@@ -15,6 +15,7 @@ from basicswap.interface.dcr.chainparams import params as dcr_params
 from basicswap.interface.nmc.chainparams import params as nmc_params
 from basicswap.interface.xmr.chainparams import params as xmr_params
 from basicswap.interface.wow.chainparams import params as wow_params
+from basicswap.interface.tec.chainparams import params as tec_params
 from basicswap.interface.pivx.chainparams import params as pivx_params
 from basicswap.interface.dash.chainparams import params as dash_params
 from basicswap.interface.firo.chainparams import params as firo_params
@@ -46,6 +47,7 @@ class Coins(IntEnum):
     ETH = 19
     STABLE = 20
     ARC = 21
+    TEC = 22
 
 
 class Fiat(IntEnum):
@@ -58,11 +60,12 @@ coins_without_segwit = (Coins.PIVX, Coins.DASH)
 scriptless_coins = (
     Coins.XMR,
     Coins.WOW,
+    Coins.TEC,
     Coins.PART_ANON,
     Coins.FIRO,
     Coins.DOGE,
 )
-xmr_based_coins = (Coins.XMR, Coins.WOW)
+xmr_based_coins = (Coins.XMR, Coins.WOW, Coins.TEC)
 
 evm_contract_coins = (Coins.ETH, Coins.STABLE, Coins.ARC)
 
@@ -75,6 +78,7 @@ chainparams = {
     Coins.NMC: nmc_params,
     Coins.XMR: xmr_params,
     Coins.WOW: wow_params,
+    Coins.TEC: tec_params,
     Coins.PIVX: pivx_params,
     Coins.DASH: dash_params,
     Coins.FIRO: firo_params,
