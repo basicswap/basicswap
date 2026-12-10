@@ -69,6 +69,7 @@ from tests.basicswap.util.harness import (
     FIRO_RPC_PORT_BASE,
     NMC_BASE_RPC_PORT,
     PIVX_RPC_PORT_BASE,
+    SHBC_BASE_RPC_PORT,
     TEST_PATH,
     XMR_BASE_RPC_PORT,
     prepare_nodes,
@@ -86,6 +87,7 @@ DECRED_WALLET_RPC_PORT_BASE = int(
     os.getenv("DECRED_WALLET_RPC_PORT_BASE", DECRED_WALLET_RPC_PORT_BASE)
 )
 NAMECOIN_RPC_PORT_BASE = int(os.getenv("NAMECOIN_RPC_PORT_BASE", NMC_BASE_RPC_PORT))
+SHBEEB_RPC_PORT_BASE = int(os.getenv("SHBEEB_RPC_PORT_BASE", SHBC_BASE_RPC_PORT))
 XMR_BASE_RPC_PORT = int(os.getenv("XMR_BASE_RPC_PORT", XMR_BASE_RPC_PORT))
 BITCOINCASH_RPC_PORT_BASE = int(
     os.getenv("BITCOINCASH_RPC_PORT_BASE", BCH_BASE_RPC_PORT)
@@ -151,6 +153,8 @@ def updateThread(cls):
                 cls.callltcrpc(0, "generatetoaddress", [1, cls.ltc_addr])
             if cls.nmc_addr is not None:
                 cls.callnmcrpc(0, "generatetoaddress", [1, cls.nmc_addr])
+            if cls.shbc_addr is not None:
+                cls.callshbcrpc(0, "generatetoaddress", [1, cls.shbc_addr])
             if cls.pivx_addr is not None:
                 cls.callpivxrpc(0, "generatetoaddress", [1, cls.pivx_addr])
             if cls.dash_addr is not None:
@@ -498,6 +502,23 @@ def start_processes(self):
                 0, "generatetoaddress", [num_blocks - have_blocks, self.nmc_addr]
             )
 
+    if "shbeeb" in self.test_coins_list:
+        self.callshbcrpc = make_rpc_func(
+            SHBEEB_RPC_PORT_BASE + PORT_OFS,
+            "test_shbc_{0}:test_shbc_pwd_{0}",
+            default_wallet="bsx_wallet",
+        )
+        self.shbc_addr = self.callshbcrpc(0, "getnewaddress", ["mining_addr", "bech32"])
+        num_blocks: int = 500
+        have_blocks: int = self.callshbcrpc(0, "getblockcount")
+        if have_blocks < num_blocks:
+            logging.info(
+                f"Mining {num_blocks - have_blocks} Shbeeb Coin blocks to {self.shbc_addr}"
+            )
+            self.callshbcrpc(
+                0, "generatetoaddress", [num_blocks - have_blocks, self.shbc_addr]
+            )
+
     if RESET_TEST:
         # Lower output split threshold for more stakeable outputs
         for i in range(NUM_NODES):
@@ -629,6 +650,7 @@ class BaseTestWithPrepare(unittest.TestCase):
     dcr_addr = "SsppG7KLiH52NC7iJmUVGVq89FLS83E5vho"
     dcr_acc = None
     nmc_addr = None
+    shbc_addr = None
     xmr_addr = None
     pivx_addr = None
     dash_addr = None

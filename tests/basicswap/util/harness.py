@@ -39,6 +39,11 @@ from tests.basicswap.extended.test_nmc import (
     NMC_BASE_RPC_PORT,
     NMC_BASE_TOR_PORT,
 )
+from tests.basicswap.extended.test_shbc import (
+    SHBC_BASE_PORT,
+    SHBC_BASE_RPC_PORT,
+    SHBC_BASE_TOR_PORT,
+)
 from tests.basicswap.extended.test_dcr import (
     DCR_BASE_PORT,
     DCR_BASE_RPC_PORT,
@@ -75,6 +80,10 @@ DECRED_WALLET_RPC_PORT_BASE = int(
 NAMECOIN_PORT_BASE = int(os.getenv("NAMECOIN_PORT_BASE", NMC_BASE_PORT))
 NAMECOIN_RPC_PORT_BASE = int(os.getenv("NAMECOIN_RPC_PORT_BASE", NMC_BASE_RPC_PORT))
 NAMECOIN_TOR_PORT_BASE = int(os.getenv("NAMECOIN_TOR_PORT_BASE", NMC_BASE_TOR_PORT))
+
+SHBEEB_PORT_BASE = int(os.getenv("SHBEEB_PORT_BASE", SHBC_BASE_PORT))
+SHBEEB_RPC_PORT_BASE = int(os.getenv("SHBEEB_RPC_PORT_BASE", SHBC_BASE_RPC_PORT))
+SHBEEB_TOR_PORT_BASE = int(os.getenv("SHBEEB_TOR_PORT_BASE", SHBC_BASE_TOR_PORT))
 
 XMR_BASE_P2P_PORT = 17792
 XMR_BASE_RPC_PORT = 29798
@@ -167,6 +176,9 @@ def run_prepare(
     os.environ["NMC_RPC_PORT"] = str(NAMECOIN_RPC_PORT_BASE)
     os.environ["NMC_PORT"] = str(NMC_BASE_PORT)
     os.environ["NMC_ONION_PORT"] = str(NAMECOIN_TOR_PORT_BASE)
+    os.environ["SHBC_RPC_PORT"] = str(SHBEEB_RPC_PORT_BASE)
+    os.environ["SHBC_PORT"] = str(SHBEEB_PORT_BASE)
+    os.environ["SHBC_ONION_PORT"] = str(SHBEEB_TOR_PORT_BASE)
     os.environ["XMR_RPC_USER"] = "xmr_user"
     os.environ["XMR_RPC_PWD"] = "xmr_pwd"
     os.environ["PIVX_RPC_PORT"] = str(PIVX_RPC_PORT_BASE)
@@ -384,6 +396,48 @@ def run_prepare(
                         )
                     )
             for opt in EXTRA_CONFIG_JSON.get(f"ncm{node_id}", []):
+                fp.write(opt + "\n")
+
+    if "shbeeb" in coins_array:
+        # Pruned nodes don't provide blocks
+        config_filename = os.path.join(datadir_path, "shbeeb", "shbeeb.conf")
+        with open(config_filename, "r") as fp:
+            lines = fp.readlines()
+        with open(config_filename, "w") as fp:
+            for line in lines:
+                if not line.startswith("prune"):
+                    fp.write(line)
+            # fp.write("bind=127.0.0.1\n")  # Causes BTC v28 to try and bind to bind=127.0.0.1:8444, even with a bind...=onion present
+            # listenonion=0 does not stop the node from trying to bind to the tor port
+            # https://github.com/bitcoin/bitcoin/issues/22726
+            fp.write(
+                "bind=127.0.0.1:{}=onion\n".format(
+                    SHBEEB_TOR_PORT_BASE + node_id + port_ofs
+                )
+            )
+            fp.write("dnsseed=0\n")
+            fp.write("discover=0\n")
+            fp.write("listenonion=0\n")
+            fp.write("natpmp=0\n")
+            if use_rpcauth:
+                salt = generate_salt(16)
+                rpc_user = "test_shbc_" + str(node_id)
+                rpc_pass = "test_shbc_pwd_" + str(node_id)
+                fp.write(
+                    "rpcauth={}:{}${}\n".format(
+                        rpc_user, salt, password_to_hmac(salt, rpc_pass)
+                    )
+                )
+                settings["chainclients"]["shbeeb"]["rpcuser"] = rpc_user
+                settings["chainclients"]["shbeeb"]["rpcpassword"] = rpc_pass
+            for ip in range(num_nodes):
+                if ip != node_id:
+                    fp.write(
+                        "connect=127.0.0.1:{}\n".format(
+                            SHBEEB_PORT_BASE + ip + port_ofs
+                        )
+                    )
+            for opt in EXTRA_CONFIG_JSON.get(f"shbc{node_id}", []):
                 fp.write(opt + "\n")
 
     if "monero" in coins_array:
