@@ -264,6 +264,7 @@ class EventLogTypes(IntEnum):
     LOCK_TX_B_SPEND_TX_MISSING = auto()
     LOCK_TX_B_SPEND_TX_CONFIRMED = auto()
     LOCK_TX_A_REFUND_SPEND_TX_CONFIRMED = auto()
+    AUTOMATION_RATE_CHECK = auto()
 
     EVM_LOCK_TX_PUBLISHED = auto()
     EVM_LOCK_TX_SEEN = auto()
@@ -644,6 +645,8 @@ def describeEventEntry(event_type, event_msg):
         return "Failed auto accepting"
     if event_type == EventLogTypes.AUTOMATION_ACCEPTING_BID:
         return "Auto accepting"
+    if event_type == EventLogTypes.AUTOMATION_RATE_CHECK:
+        return "Rate check: " + event_msg
     if event_type == EventLogTypes.ITX_PUBLISHED:
         return "Initiate tx published"
     if event_type == EventLogTypes.ITX_REDEEM_PUBLISHED:

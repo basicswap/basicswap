@@ -51,6 +51,7 @@ from .basicswap_util import (
     MessageTypes,
     NotificationTypes as NT,
     OfferStates,
+    PRICE_TRADING_MAX_AGE,
     strBidState,
     SwapTypes,
     TxLockTypes,
@@ -4897,11 +4898,17 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 # Use default strategy
                 automation_id = 1
             if automation_id != -1:
+                rate_check = extra_options.get("rate_check")
                 auto_link = AutomationLink(
                     active_ind=1,
                     linked_type=Concepts.OFFER,
                     linked_id=offer_id,
                     strategy_id=automation_id,
+                    data=(
+                        json.dumps({"rate_check": rate_check}).encode("UTF-8")
+                        if rate_check
+                        else None
+                    ),
                     created_at=offer_created_at,
                     repeat_limit=1,
                     repeat_count=0,
@@ -13031,6 +13038,79 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 raise AutomationConstraint("Bidder has too many failed swaps")
         return True
 
+    def checkAutoAcceptRate(self, offer, bid, link_data: bytes, cursor) -> None:
+        try:
+            rate_check = json.loads(link_data.decode("UTF-8")).get("rate_check")
+            if not rate_check:
+                return
+            # A reverse bid's amounts are stored from the bidder's side.
+            reverse_bid: bool = offer.bid_reversed
+            try:
+                drift = self.marketDriftPercent(
+                    offer.coin_from,
+                    bid.amount_to if reverse_bid else bid.amount,
+                    offer.coin_to,
+                    bid.amount if reverse_bid else bid.amount_to,
+                    PRICE_TRADING_MAX_AGE,
+                )
+            except TemporaryError as e:
+                outcome = "Retrying"
+                result = f"{e}. {outcome}"
+            else:
+                outcome = "Accepting"
+                if drift is None:
+                    result = f"no price to judge by. {outcome}"
+                else:
+                    tweak = float(rate_check["tweak"])
+                    limit = float(rate_check["drift"])
+                    offer_vs_market = 100 / (1 + drift / 100) - 100
+                    offer_vs_ask = 100 / (1 + drift / 100) / (1 + tweak / 100) - 100
+                    prices = (
+                        f"Offer is {abs(offer_vs_market):.2f}% "
+                        f"{'above' if offer_vs_market >= 0 else 'below'} market, "
+                        f"your ask is {abs(tweak)}% "
+                        f"{'above' if tweak >= 0 else 'below'} market"
+                    )
+                    if offer_vs_ask < 0:
+                        if -offer_vs_ask > limit:
+                            outcome = "Holding"
+                        result = (
+                            f"market moved against you. {prices}, "
+                            f"{-offer_vs_ask:.2f}% short of your ask "
+                            f"(max drift {limit}%). {outcome}"
+                        )
+                    else:
+                        result = (
+                            f"market moved in your favour. {prices}, "
+                            f"{offer_vs_ask:.2f}% over your ask. {outcome}"
+                        )
+        except Exception as e:
+            self.log.warning(
+                f"Rate check for bid {self.log.id(bid.bid_id)} failed: {e}"
+            )
+            return
+
+        last_event = cursor.execute(
+            "SELECT event_msg FROM eventlog WHERE linked_type = :linked_type AND linked_id = :linked_id "
+            "AND event_type = :event_type ORDER BY event_id DESC LIMIT 1",
+            {
+                "linked_type": int(Concepts.BID),
+                "linked_id": bid.bid_id,
+                "event_type": int(EventLogTypes.AUTOMATION_RATE_CHECK),
+            },
+        ).fetchone()
+        if last_event is None or not last_event[0].endswith(outcome):
+            self.logEvent(
+                Concepts.BID,
+                bid.bid_id,
+                EventLogTypes.AUTOMATION_RATE_CHECK,
+                result,
+                cursor,
+            )
+        if outcome != "Accepting":
+            raise AutomationConstraintTemporary(f"rate check: {result}")
+        self.log.info(f"Rate check for bid {self.log.id(bid.bid_id)}: {result}.")
+
     def shouldAutoAcceptBid(self, offer, bid, cursor=None) -> bool:
         try:
             use_cursor = self.openDB(cursor)
@@ -13164,6 +13244,9 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 ci_from.ensureFunds(amount_not_completed + bid_amount)
             except Exception as e:  # noqa: F841
                 raise AutomationConstraintTemporary("Balance too low")
+
+            if link.data:
+                self.checkAutoAcceptRate(offer, bid, link.data, use_cursor)
 
             self.logEvent(
                 Concepts.BID,

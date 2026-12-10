@@ -219,6 +219,14 @@ def parseOfferFormData(swap_client, form_data, page_data, options={}):
         get_data_entry_or(form_data, "automation_strat_id", -1)
     )
     parsed_data["automation_strat_id"] = page_data["automation_strat_id"]
+    if have_data_entry(form_data, "rate_check_drift"):
+        rate_check_drift = float(get_data_entry(form_data, "rate_check_drift"))
+        if rate_check_drift <= 0:
+            errors.append("Rate check drift must be greater than zero")
+        parsed_data["rate_check"] = {
+            "tweak": float(get_data_entry_or(form_data, "rate_check_tweak", 0)),
+            "drift": rate_check_drift,
+        }
     swap_type = -1
 
     if have_data_entry(form_data, "subfee"):
@@ -427,6 +435,8 @@ def postNewOfferFromParsed(swap_client, parsed_data):
 
     if parsed_data.get("automation_strat_id", None) is not None:
         extra_options["automation_id"] = parsed_data["automation_strat_id"]
+    if parsed_data.get("rate_check", None) is not None:
+        extra_options["rate_check"] = parsed_data["rate_check"]
 
     if parsed_data.get("offer_mode", None) is not None:
         extra_options["offer_mode"] = int(parsed_data["offer_mode"])
