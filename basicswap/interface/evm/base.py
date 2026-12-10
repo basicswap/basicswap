@@ -120,7 +120,7 @@ class EVMInterface(CoinInterface):
         return 32
 
     def __init__(self, coin_settings, network, swap_client=None, **kwargs):
-        super().__init__(network, **kwargs)
+        super().__init__(network, coin_settings=coin_settings, **kwargs)
         self._swap_client = swap_client
         self._log = swap_client.log if swap_client and swap_client.log else logging
 

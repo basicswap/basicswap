@@ -1133,6 +1133,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             "remote_daemon_urls",
             "automatically_select_daemon",
             "account",
+            "min_amount",
         ):
             if setting_name in chain_client_settings:
                 self.coin_clients[coin][setting_name] = chain_client_settings[

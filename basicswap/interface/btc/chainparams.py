@@ -29,7 +29,7 @@ params = {
         "key_prefix": 128,
         "hrp": "bc",
         "bip44": 0,
-        "min_amount": 100000,
+        "min_amount": COIN // 2000,  # 0.0005
         "max_amount": 10000000 * COIN,
         "ext_public_key_prefix": 0x0488B21E,
         "ext_secret_key_prefix": 0x0488ADE4,
@@ -42,7 +42,7 @@ params = {
         "key_prefix": 239,
         "hrp": "tb",
         "bip44": 1,
-        "min_amount": 100000,
+        "min_amount": COIN // 2000,
         "max_amount": 10000000 * COIN,
         "name": "testnet3",
         "ext_public_key_prefix": 0x043587CF,

@@ -29,7 +29,7 @@ params = {
         "script_address": 0x071A,
         "key_prefix": 0x22DE,
         "bip44": 42,
-        "min_amount": 100000,
+        "min_amount": COIN // 100,  # 0.01
         "max_amount": 10000000 * COIN,
     },
     "testnet": {
@@ -38,7 +38,7 @@ params = {
         "script_address": 0x0EFC,
         "key_prefix": 0x230E,
         "bip44": 1,
-        "min_amount": 100000,
+        "min_amount": COIN // 100,
         "max_amount": 10000000 * COIN,
         "name": "testnet3",
     },

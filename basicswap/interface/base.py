@@ -84,6 +84,7 @@ class CoinInterface:
             swap_client.getBaseAltruistic() if swap_client else DEFAULT_ALTRUISTIC
         )
         self._altruistic = coin_settings.get("altruistic", base_altruistic)
+        self._min_amount_setting = coin_settings.get("min_amount")
         self._core_version = None  # Set in getDaemonVersion()
 
     def interface_type(self) -> int:
@@ -175,6 +176,8 @@ class CoinInterface:
         )
 
     def min_amount(self) -> int:
+        if self._min_amount_setting is not None:
+            return self.make_int(self._min_amount_setting)
         return chainparams[self.coin_type()][self._network]["min_amount"]
 
     def max_amount(self) -> int:

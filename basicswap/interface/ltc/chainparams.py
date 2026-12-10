@@ -30,7 +30,7 @@ params = {
         "key_prefix": 176,
         "hrp": "ltc",
         "bip44": 2,
-        "min_amount": 100000,
+        "min_amount": COIN // 100,  # 0.01
         "max_amount": 10000000 * COIN,
         "genesis_hash": "12a765e31ffd4059bada1e25190f6e98c99d9714d334efa41a195a7e7e04bfe2",
     },
@@ -42,7 +42,7 @@ params = {
         "key_prefix": 239,
         "hrp": "tltc",
         "bip44": 1,
-        "min_amount": 100000,
+        "min_amount": COIN // 100,
         "max_amount": 10000000 * COIN,
         "name": "testnet4",
         "genesis_hash": "4966625a4b2851d9fdee139e56211a0d88575f59ed816ff5e6a63deb4e3e29a0",

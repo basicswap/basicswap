@@ -314,6 +314,12 @@ class TestFunctions(BaseTestWithPrepare):
     port_node_1 = 12702
     port_node_2 = 12703
 
+    def randomAmountStr(self, port: int, coin) -> str:
+        # Never below the coin's minimum, which test_coins raises to mainnet's
+        coins = read_json_api(port, "coins")
+        min_amount = float(next(c["min_amount"] for c in coins if c["id"] == int(coin)))
+        return f"{random.uniform(max(0.5, min_amount), 10.0):.{8}f}"
+
     def do_test_01_full_swap(
         self,
         coin_from: Coins,
@@ -328,8 +334,8 @@ class TestFunctions(BaseTestWithPrepare):
         ticker_from: str = getTickerFromCoinId(coin_from)
         ticker_to: str = getTickerFromCoinId(coin_to)
 
-        amt_from_str = f"{random.uniform(0.5, 10.0):.{8}f}"
-        amt_to_str = f"{random.uniform(0.5, 10.0):.{8}f}"
+        amt_from_str = self.randomAmountStr(port_node_from, coin_from)
+        amt_to_str = self.randomAmountStr(port_node_from, coin_to)
         data = {
             "addr_from": "-1",
             "coin_from": ticker_from,
@@ -397,8 +403,8 @@ class TestFunctions(BaseTestWithPrepare):
             f"Offerer, bidder, leader, follower: {port_offerer}, {port_bidder}, {port_leader}, {port_follower}"
         )
 
-        amt_from_str = f"{random.uniform(0.5, 10.0):.{8}f}"
-        amt_to_str = f"{random.uniform(0.5, 10.0):.{8}f}"
+        amt_from_str = self.randomAmountStr(port_node_from, coin_from)
+        amt_to_str = self.randomAmountStr(port_node_from, coin_to)
         data = {
             "addr_from": "-1",
             "coin_from": ticker_from,
@@ -487,8 +493,8 @@ class TestFunctions(BaseTestWithPrepare):
             f"Offerer, bidder, leader, follower: {port_offerer}, {port_bidder}, {port_leader}, {port_follower}"
         )
 
-        amt_from_str = f"{random.uniform(0.5, 10.0):.{8}f}"
-        amt_to_str = f"{random.uniform(0.5, 10.0):.{8}f}"
+        amt_from_str = self.randomAmountStr(port_node_from, coin_from)
+        amt_to_str = self.randomAmountStr(port_node_from, coin_to)
         data = {
             "addr_from": "-1",
             "coin_from": ticker_from,
@@ -616,8 +622,8 @@ class TestFunctions(BaseTestWithPrepare):
             f"Offerer, bidder, leader, follower: {port_offerer}, {port_bidder}, {port_leader}, {port_follower}"
         )
 
-        amt_from_str = f"{random.uniform(0.5, 10.0):.{8}f}"
-        amt_to_str = f"{random.uniform(0.5, 10.0):.{8}f}"
+        amt_from_str = self.randomAmountStr(port_node_from, coin_from)
+        amt_to_str = self.randomAmountStr(port_node_from, coin_to)
         data = {
             "addr_from": "-1",
             "coin_from": ticker_from,
@@ -1064,8 +1070,8 @@ class Test(TestFunctions):
             f"Offerer, bidder, leader, follower: {port_offerer}, {port_bidder}, {port_leader}, {port_follower}"
         )
 
-        amt_from_str = f"{random.uniform(0.5, 10.0):.{8}f}"
-        amt_to_str = f"{random.uniform(0.5, 10.0):.{8}f}"
+        amt_from_str = self.randomAmountStr(port_node_from, coin_from)
+        amt_to_str = self.randomAmountStr(port_node_from, coin_to)
         data = {
             "addr_from": "-1",
             "coin_from": ticker_from,

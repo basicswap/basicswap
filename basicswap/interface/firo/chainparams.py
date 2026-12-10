@@ -33,7 +33,7 @@ params = {
         "key_prefix": 210,
         "hrp": "",
         "bip44": 136,
-        "min_amount": 100000,
+        "min_amount": COIN,
         "max_amount": 10000000 * COIN,
     },
     "testnet": {
@@ -43,7 +43,7 @@ params = {
         "key_prefix": 185,
         "hrp": "",
         "bip44": 1,
-        "min_amount": 100000,
+        "min_amount": COIN,
         "max_amount": 10000000 * COIN,
     },
     "regtest": {
