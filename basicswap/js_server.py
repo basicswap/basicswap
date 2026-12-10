@@ -826,8 +826,6 @@ def js_bids_bulk(self, post_string: str, is_json: bool) -> bytes:
     addr_from = None
     if have_data_entry(post_data, "addr_from"):
         addr_from = get_data_entry(post_data, "addr_from")
-        if addr_from == "-1":
-            addr_from = None
 
     plan_id = None
     if have_data_entry(post_data, "plan_id"):
