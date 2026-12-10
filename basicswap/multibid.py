@@ -39,6 +39,8 @@ ANCHOR_BEST: str = "best"
 DEFAULT_SLIP_PERCENT: float = 5.0
 DEFAULT_MAX_BIDS: int = 15
 DEFAULT_BID_VALID_SECONDS: int = 10 * 60
+# An addr_from asking for a new address rather than the one last used with the maker
+NEW_ADDRESS: str = "-1"
 PLAN_ID_LENGTH: int = 16
 # Block intervals allowed for a straggler's coin A lock, to cover the tail.
 CONFIRM_INTERVAL_MULTIPLE: int = 3
@@ -749,10 +751,16 @@ def placeMultiBid(
             extra_options = {"valid_for_seconds": valid_for_seconds}
             if assigned is not None:
                 extra_options["reserved_prevouts"] = assigned[leg_n]
+            if addr_from == NEW_ADDRESS:
+                addr_send_from = None
+            elif addr_from is None:
+                addr_send_from = swap_client.getBidAddressForMaker(offer.addr_from)
+            else:
+                addr_send_from = addr_from
             bid_id = post_bid(
                 offer_id,
                 amount,
-                addr_send_from=addr_from,
+                addr_send_from=addr_send_from,
                 extra_options=extra_options,
             )
             # The bid is already placed, so failing to mark it is not worth losing it over.

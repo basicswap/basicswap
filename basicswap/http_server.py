@@ -81,7 +81,7 @@ from .ui.page_tor import page_tor, get_tor_established_state
 from .ui.page_wallet import page_wallets, page_wallet
 from .ui.page_settings import page_settings
 from .ui.page_encryption import page_changepassword, page_unlock, page_lock
-from .ui.page_identity import page_identity
+from .ui.page_identity import page_identities, page_identity
 from .ui.page_smsgaddresses import page_smsgaddresses
 from .ui.page_debug import page_debug
 
@@ -220,6 +220,7 @@ AMM_API_REQUESTS = frozenset(
         ("POST", "rates"),
         ("POST", "offerfeeestimate"),
         ("POST", "validateamount"),
+        ("POST", "smsgaddresses/new"),
     }
 )
 
@@ -1394,6 +1395,8 @@ class HttpHandler(BaseHTTPRequestHandler):
                     return page_smsgaddresses(self, url_split, post_string)
                 if page == "identity":
                     return page_identity(self, url_split, post_string)
+                if page == "identities":
+                    return page_identities(self, url_split, post_string)
                 if page == "tor":
                     return page_tor(self, url_split, post_string)
                 if page == "automation":

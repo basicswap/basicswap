@@ -293,6 +293,14 @@
               </a>
             </li>
             <li>
+              <a href="/identities" class="flex items-center block py-4 px-4 hover:bg-gray-100
+                dark:hover:bg-gray-700 dark:text-white">
+                <span class="sr-only">Identities</span>
+                {{ smsg_svg | safe }}
+                Identities
+              </a>
+            </li>
+            <li>
              <a href="/watched" class="flex items-center block py-4 px-4 hover:bg-gray-100 dark:hover:bg-gray-700
                 dark:text-white">
                 <span class="sr-only">Watch Outputs</span>
@@ -806,6 +814,13 @@
             href="/smsgaddresses">
             {{ smsg_svg | safe }}
             <span>SMSG Addresses</span>
+          </a>
+        </li>
+        <li>
+          <a class="flex items-center pl-3 py-3 pr-4 text-gray-50 hover:bg-gray-900 rounded"
+            href="/identities">
+            {{ smsg_svg | safe }}
+            <span>Identities</span>
           </a>
         </li>
 

@@ -13,9 +13,11 @@ from basicswap.util import (
     zeroIfNone,
 )
 from .util import (
+    PAGE_LIMIT,
     get_data_entry,
     get_data_entry_or,
     have_data_entry,
+    set_pagination_filters,
 )
 
 
@@ -85,11 +87,57 @@ def page_identity(self, url_split, post_string):
             "messages": messages,
             "err_messages": err_messages,
             "data": page_data,
+            "interactions": swap_client.listIdentityInteractions(identity_address),
             "automation_override_options": [
                 (int(opt), strAutomationOverrideOption(opt))
                 for opt in AutomationOverrideOptions
                 if opt > 0
             ],
+            "summary": summary,
+        },
+    )
+
+
+def page_identities(self, url_split, post_string):
+    swap_client = self.server.swap_client
+    swap_client.checkSystemStatus()
+    summary = swap_client.getSummary()
+    show_own: bool = len(url_split) > 2 and url_split[2] == "mine"
+
+    filters = {
+        "page_no": 1,
+        "limit": PAGE_LIMIT,
+        "sort_by": "num_successful",
+        "own": show_own,
+    }
+    err_messages = []
+    form_data = self.checkForm(post_string, "identities", err_messages)
+    set_pagination_filters(form_data, filters)
+
+    identities = swap_client.listIdentities(filters)
+    for identity in identities:
+        identity["num_successful"] = (
+            identity["num_sent_bids_successful"] + identity["num_recv_bids_successful"]
+        )
+        identity["num_failed"] = (
+            identity["num_sent_bids_failed"] + identity["num_recv_bids_failed"]
+        )
+        identity["num_rejected"] = (
+            identity["num_sent_bids_rejected"] + identity["num_recv_bids_rejected"]
+        )
+        identity["str_automation_override"] = strAutomationOverrideOption(
+            identity["automation_override"]
+        )
+
+    template = self.server.env.get_template("identities.html")
+    return self.render_template(
+        template,
+        {
+            "messages": [],
+            "err_messages": err_messages,
+            "filters": filters,
+            "show_own": show_own,
+            "identities": identities,
             "summary": summary,
         },
     )

@@ -4373,7 +4373,28 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 query_str += " AND address = :address "
                 query_data["address"] = address
 
-            query_str += getOrderByStr(filters)
+            own = filters.get("own", None)
+            if own is not None:
+                query_str += (
+                    f" AND address {'' if own else 'NOT '}IN (SELECT addr FROM smsgaddresses"
+                    + " WHERE use_type IN (:offer_type, :bid_type, :recv_offer_type, :portal_local_type)) "
+                )
+                query_data.update(
+                    {
+                        "offer_type": int(AddressTypes.OFFER),
+                        "bid_type": int(AddressTypes.BID),
+                        "recv_offer_type": int(AddressTypes.RECV_OFFER),
+                        "portal_local_type": int(AddressTypes.PORTAL_LOCAL),
+                    }
+                )
+
+            if filters.get("sort_by") == "num_successful":
+                query_str += (
+                    " ORDER BY COALESCE(num_sent_bids_successful, 0)"
+                    + " + COALESCE(num_recv_bids_successful, 0) DESC, created_at DESC"
+                )
+            else:
+                query_str += getOrderByStr(filters)
 
             limit = filters.get("limit", None)
             if limit is not None:
@@ -18945,6 +18966,54 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         finally:
             if cursor is None:
                 self.closeDB(use_cursor, commit=False)
+
+    def listIdentityInteractions(self, address: str) -> list:
+        cursor = self.openDB()
+        try:
+            rows = cursor.execute(
+                """SELECT i.other, ki.label, GROUP_CONCAT(DISTINCT i.role), COUNT(*),
+                          SUM(i.state = :completed), MAX(i.created_at)
+                   FROM (
+                       SELECT b.bid_addr AS other, 'Bidder' AS role, b.state, b.created_at
+                       FROM bids AS b JOIN offers AS o ON o.offer_id = b.offer_id
+                       WHERE o.addr_from = :address
+                       UNION ALL
+                       SELECT o.addr_from AS other, 'Maker' AS role, b.state, b.created_at
+                       FROM bids AS b JOIN offers AS o ON o.offer_id = b.offer_id
+                       WHERE b.bid_addr = :address
+                   ) AS i
+                   LEFT JOIN knownidentities AS ki ON ki.address = i.other
+                   GROUP BY i.other
+                   ORDER BY 5 DESC, 6 DESC""",
+                {"address": address, "completed": int(BidStates.SWAP_COMPLETED)},
+            ).fetchall()
+            return [
+                {
+                    "address": row[0],
+                    "label": row[1] or "",
+                    "roles": row[2],
+                    "num_bids": row[3],
+                    "num_successful": row[4],
+                    "last_bid_at": row[5],
+                }
+                for row in rows
+            ]
+        finally:
+            self.closeDB(cursor, commit=False)
+
+    def getBidAddressForMaker(self, offer_addr: str) -> str | None:
+        cursor = self.openDB()
+        try:
+            row = cursor.execute(
+                """SELECT b.bid_addr FROM bids AS b
+                   JOIN offers AS o ON o.offer_id = b.offer_id
+                   WHERE b.was_sent = 1 AND o.addr_from = :offer_addr
+                   ORDER BY b.created_at DESC LIMIT 1""",
+                {"offer_addr": offer_addr},
+            ).fetchone()
+            return None if row is None else row[0]
+        finally:
+            self.closeDB(cursor, commit=False)
 
     def listSMSGAddresses(self, use_type_str: str):
         if use_type_str == "offer_send_from":

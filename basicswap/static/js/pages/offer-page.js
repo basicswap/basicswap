@@ -382,6 +382,7 @@
       if (!selectElement) return;
 
       const loadInitialAddress = () => {
+        if (selectElement.querySelector('option[selected]')) return;
         const savedAddressJSON = localStorage.getItem(STORAGE_KEY);
         if (savedAddressJSON) {
           try {
