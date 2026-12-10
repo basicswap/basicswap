@@ -128,7 +128,7 @@ def parseOfferFormData(swap_client, form_data, page_data, options={}):
     try:
         if have_data_entry(form_data, "amt_bid_min") is False:
             if options.get("add_min_bid_amt", False) is True:
-                parsed_data["amt_bid_min"] = ci_from.chainparams_network()["min_amount"]
+                parsed_data["amt_bid_min"] = ci_from.min_amount()
             else:
                 raise ValueError("missing")
         else:

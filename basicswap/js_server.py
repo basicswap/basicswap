@@ -137,7 +137,14 @@ def js_coins(self, url_split, post_string, is_json) -> bytes:
             "name": getCoinName(coin),
             "active": coin_active,
             "decimal_places": decimal_places,
-            "min_amount": format_amount(network_params["min_amount"], decimal_places),
+            "min_amount": format_amount(
+                (
+                    swap_client.ci(coin).min_amount()
+                    if coin_active
+                    else network_params["min_amount"]
+                ),
+                decimal_places,
+            ),
             "max_amount": format_amount(network_params["max_amount"], decimal_places),
         }
         if coin == Coins.PART_ANON:

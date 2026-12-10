@@ -28,9 +28,9 @@ cp -r ${TEST_PATH}/bin/* ~/tmp/basicswap_bin/
 
 """
 
+import json
 import logging
 import os
-import random
 import shutil
 import sys
 import unittest
@@ -39,12 +39,15 @@ from basicswap.basicswap_util import (
     BidStates,
     DebugTypes,
 )
+import basicswap.config as cfg
 from basicswap.chainparams import (
+    chainparams,
     Coins,
     evm_contract_coins,
     getCoinIdFromName,
 )
 
+from basicswap.util import format_amount
 from tests.basicswap.util.common import (
     prepare_balance,
     wait_for_balance,
@@ -260,6 +263,26 @@ class Test(TestFunctions):
         assert spent < max_fee, f"{follower_coin.name} spent {spent}"
 
     @classmethod
+    def modifyConfig(cls, test_path, i):
+        super().modifyConfig(test_path, i)
+        # Regtest's minimums are lower, test_coins holds offers to mainnet's
+        config_path = os.path.join(test_path, f"client{i}", cfg.CONFIG_FILENAME)
+        with open(config_path) as fp:
+            settings = json.load(fp)
+        for coin_id in (cls.test_coin_a, cls.test_coin_b):
+            base_coin = {
+                Coins.PART_BLIND: Coins.PART,
+                Coins.PART_ANON: Coins.PART,
+                Coins.LTC_MWEB: Coins.LTC,
+            }.get(coin_id, coin_id)
+            params = chainparams[base_coin]
+            settings["chainclients"][params["name"]]["min_amount"] = format_amount(
+                params["mainnet"]["min_amount"], params["decimal_places"]
+            )
+        with open(config_path, "w") as fp:
+            json.dump(settings, fp, indent=4)
+
+    @classmethod
     def setUpClass(cls):
         super().setUpClass()
         if Coins.PART in (cls.test_coin_a, cls.test_coin_b):
@@ -445,8 +468,8 @@ class Test(TestFunctions):
         ticker_from: str = coin_from.name
         ticker_to: str = coin_to.name
 
-        amt_from_str = f"{random.uniform(0.5, 10.0):.{8}f}"
-        amt_to_str = f"{random.uniform(0.5, 10.0):.{8}f}"
+        amt_from_str = self.randomAmountStr(port_node_from, coin_from)
+        amt_to_str = self.randomAmountStr(port_node_from, coin_to)
         data = {
             "addr_from": "-1",
             "coin_from": ticker_from,
@@ -530,8 +553,8 @@ class Test(TestFunctions):
             f"Offerer, bidder, leader, follower: {port_offerer}, {port_bidder}, {port_leader}, {port_follower}"
         )
 
-        amt_from_str = f"{random.uniform(0.5, 10.0):.{8}f}"
-        amt_to_str = f"{random.uniform(0.5, 10.0):.{8}f}"
+        amt_from_str = self.randomAmountStr(port_node_from, coin_from)
+        amt_to_str = self.randomAmountStr(port_node_from, coin_to)
         data = {
             "addr_from": "-1",
             "coin_from": ticker_from,
