@@ -220,6 +220,7 @@ AMM_API_REQUESTS = frozenset(
         ("POST", "rates"),
         ("POST", "offerfeeestimate"),
         ("POST", "validateamount"),
+        ("POST", "smsgaddresses/new"),
     }
 )
 

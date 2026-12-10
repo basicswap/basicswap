@@ -29,7 +29,7 @@ Create offers
             "minrate": Rate below which the offer won't drop.
             "ratetweakpercent": modify the offer rate from the fetched value, can be negative.
             "amount_variable": bool, bidder can set a different amount
-            "address": Address offer is sent from, default will generate a new address per offer.
+            "address": Address offer is sent from. "static" (default) creates one address on the first post and saves it to the template, "auto" generates a new address per offer.
             "min_coin_from_amt": Won't generate offers if the wallet would drop below min_coin_from_amt.
             "offer_valid_seconds": Seconds that the generated offers will be valid for.
             "automation_strategy": Auto accept bids setting - "accept_all", "accept_known", or "none" (default: "accept_all")
@@ -417,8 +417,8 @@ def readConfig(args, known_coins):
             offer_template["min_coin_from_amt"] = 0
             num_changes += 1
         if "address" not in offer_template:
-            print("Setting address to auto for offer", offer_template["name"])
-            offer_template["address"] = "auto"
+            print("Setting address to static for offer", offer_template["name"])
+            offer_template["address"] = "static"
             num_changes += 1
         if "ratetweakpercent" not in offer_template:
             print("Setting ratetweakpercent to 0 for offer", offer_template["name"])
@@ -567,11 +567,24 @@ def readConfig(args, known_coins):
         num_changes += 1
 
     if num_changes > 0:
-        shutil.copyfile(config_path, config_path + ".last")
-        with open(config_path, "w") as fp:
-            json.dump(config, fp, indent=4)
+        writeConfig(config_path, config)
 
     return config
+
+
+def writeConfig(config_path: str, config) -> None:
+    shutil.copyfile(config_path, config_path + ".last")
+    with open(config_path, "w") as fp:
+        json.dump(config, fp, indent=4)
+
+
+def saveTemplateAddress(config_path: str, template_id: str, address: str) -> None:
+    with open(config_path) as fs:
+        config = json.load(fs)
+    for offer_template in config["offers"]:
+        if offer_template.get("id") == template_id:
+            offer_template["address"] = address
+    writeConfig(config_path, config)
 
 
 def write_state(statefile, script_state):
@@ -1499,6 +1512,16 @@ def process_offers(args, config, script_state) -> None:
                     coin_to_data["ticker"],
                     use_rate,
                 )
+            )
+        if offer_template["address"] == "static":
+            offer_template["address"] = read_json_api(
+                "smsgaddresses/new", {"addressnote": f"AMM {offer_template['name']}"}
+            )["new_address"]
+            print(
+                f"Created static address {offer_template['address']} for {offer_template['name']}"
+            )
+            saveTemplateAddress(
+                args.configfile, offer_template["id"], offer_template["address"]
             )
         template_from_addr = offer_template["address"]
 

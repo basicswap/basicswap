@@ -1582,7 +1582,7 @@ const AmmTablesManager = (function() {
                 ['Valid for', `${el('offer-valid-seconds').value.trim()} seconds`],
                 ['Contract lock', selectedText('offer-lock-hours')],
                 ['Swap type', selectedText('offer-swap-type')],
-                ['Address', el('offer-address').value.trim() || 'auto'],
+                ['Address', el('offer-address').value.trim() || 'static'],
                 ['Enabled', el('amm-enabled').checked ? 'Yes' : 'No']
             );
 
@@ -1791,7 +1791,7 @@ const AmmTablesManager = (function() {
             document.getElementById('add-offer-revoke-drift-percent').value = '';
             document.getElementById('add-offer-min-coin-from-amt').value = '';
             document.getElementById('add-offer-valid-seconds').value = '3600';
-            document.getElementById('add-offer-address').value = 'auto';
+            document.getElementById('add-offer-address').value = 'static';
             document.getElementById('add-offer-lock-hours').value = '24';
 
             const offerModeSelect = document.getElementById('add-offer-mode');
@@ -2184,7 +2184,7 @@ const AmmTablesManager = (function() {
                         ? String(item.min_coin_from_amt)
                         : '';
                 document.getElementById('edit-offer-valid-seconds').value = item.offer_valid_seconds || '3600';
-                document.getElementById('edit-offer-address').value = item.address || 'auto';
+                document.getElementById('edit-offer-address').value = item.address || 'static';
                 document.getElementById('edit-offer-adjust-rates').value = item.adjust_rates_based_on_market || 'false';
                 const editSwapTypeEl = document.getElementById('edit-offer-swap-type');
                 editSwapTypeEl.disabled = false;

@@ -661,7 +661,7 @@ def page_amm(self, _, post_string):
                     "adjust_rates_based_on_market": True,
                     "amount_variable": True,
                     "amount_step": 0.001,
-                    "address": "auto",
+                    "address": "static",
                     "offer_mode": "standing",
                     "min_coin_from_amt": 1.0,
                     "offer_valid_seconds": 3600,
@@ -973,8 +973,8 @@ def page_amm(self, _, post_string):
                             form_data.get("offer_ratetweakpercent", ["0"])[0] or "0"
                         ),
                         "amount_variable": "offer_amount_variable" in form_data,
-                        "address": form_data.get("offer_address", ["auto"])[0]
-                        or "auto",
+                        "address": form_data.get("offer_address", ["static"])[0]
+                        or "static",
                     }
 
                     if form_data.get("offer_min_coin_from_amt", [""])[0]:
@@ -1164,7 +1164,7 @@ def page_amm(self, _, post_string):
                             "adjust_rates_based_on_market": False,  # Whether to adjust rates based on existing market offers
                             "amount_variable": True,  # Whether bidder can set a different amount
                             "amount_step": 0.001,  # Offer size increment (privacy/offer management feature)
-                            "address": "auto",  # Address offer is sent from (auto = generate new address per offer)
+                            "address": "static",  # Address offer is sent from (static = one address saved on first post, auto = new address per offer)
                             "offer_mode": "standing",  # "one_time", "fixed_total", "standing" or "legacy"
                             "min_coin_from_amt": 1.0,  # Standing offers: won't generate offers if wallet balance would drop below this
                             "offer_valid_seconds": 3600,  # How long generated offers will be valid for
