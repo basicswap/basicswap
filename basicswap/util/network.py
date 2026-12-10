@@ -37,6 +37,8 @@ class RequestDeadline:
     def __exit__(self, exc_type, exc, tb):
         if self.timer is not None:
             self.timer.cancel()
+            # The timer's bound method would otherwise hold the sockets open until gc
+            self.timer = None
         if self.expired:
             raise TimeoutError(self.message) from exc
 
