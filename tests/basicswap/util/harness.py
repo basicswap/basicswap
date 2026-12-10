@@ -18,6 +18,7 @@ from urllib.request import urlopen
 from unittest.mock import patch
 
 from basicswap.contrib.rpcauth import generate_salt, password_to_hmac
+from basicswap.rpc import close_rpc_connections
 from basicswap.rpc_xmr import callrpc_xmr
 from tests.basicswap.util.mnemonics import mnemonics
 from tests.basicswap.util.common import (
@@ -759,6 +760,7 @@ class XmrTestBase(TestBase):
         cls.delay_event.set()
         if cls.update_thread:
             cls.update_thread.join()
+        close_rpc_connections()
         for p in cls.processes:
             p.terminate()
         for p in cls.processes:

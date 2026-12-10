@@ -35,6 +35,7 @@ from tests.basicswap.util.common import (
 from tests.basicswap.util.harness import (
     run_prepare,
 )
+from basicswap.rpc import close_rpc_connections
 import basicswap.bin.run as runSystem
 
 TEST_PATH = os.path.expanduser(os.getenv("TEST_PATH", "~/test_basicswap1"))
@@ -112,6 +113,7 @@ class Test(unittest.TestCase):
 
         if update_thread:
             update_thread.join()
+        close_rpc_connections()
         for p in processes:
             p.terminate()
         for p in processes:

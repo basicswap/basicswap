@@ -43,6 +43,7 @@ from tests.basicswap.util.harness import (
 )
 from basicswap.rpc import (
     callrpc,
+    close_rpc_connections,
 )
 from tests.basicswap.util.mnemonics import mnemonics
 import basicswap.bin.run as runSystem
@@ -124,6 +125,7 @@ class Test(TestBase):
         self.delay_event.set()
         if self.update_thread:
             self.update_thread.join()
+        close_rpc_connections()
         for p in processes:
             p.terminate()
         for p in processes:

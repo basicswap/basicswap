@@ -37,6 +37,7 @@ from basicswap.chainparams import (
     getCoinIdFromName,
 )
 from basicswap.contrib.rpcauth import generate_salt
+from basicswap.rpc import close_rpc_connections
 from basicswap.ui.util import getCoinName
 from basicswap.util import ensure, path_exists, toBool
 from basicswap.util.network import urlretrieve, make_reporthook
@@ -922,6 +923,7 @@ def printHelp():
 
 def finalise_daemon(d):
     logging.info(f"Interrupting {d.name} {d.handle.pid}")
+    close_rpc_connections()
     try:
         d.handle.send_signal(signal.CTRL_C_EVENT if os.name == "nt" else signal.SIGINT)
         d.handle.wait(timeout=120)
