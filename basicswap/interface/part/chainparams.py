@@ -56,7 +56,7 @@ params = {
         "stealth_key_prefix": 0x15,
         "hrp": "rtpw",
         "bip44": 1,
-        "min_amount": COIN,
+        "min_amount": 100000,
         "max_amount": 10000000 * COIN,
         "ext_public_key_prefix": 0xE1427800,
         "ext_secret_key_prefix": 0x04889478,

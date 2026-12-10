@@ -50,7 +50,7 @@ params = {
         "key_prefix": 239,
         "hrp": "rdge",
         "bip44": 1,
-        "min_amount": COIN,
+        "min_amount": 100000,
         "max_amount": 10000000 * COIN,
     },
 }

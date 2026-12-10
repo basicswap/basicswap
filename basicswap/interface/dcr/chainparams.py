@@ -48,7 +48,7 @@ params = {
         "script_address": 0x0E6C,
         "key_prefix": 0x2307,
         "bip44": 115,
-        "min_amount": COIN // 100,
+        "min_amount": 100000,
         "max_amount": 10000000 * COIN,
     },
 }

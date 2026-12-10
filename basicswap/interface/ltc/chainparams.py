@@ -55,7 +55,7 @@ params = {
         "key_prefix": 239,
         "hrp": "rltc",
         "bip44": 1,
-        "min_amount": COIN // 100,
+        "min_amount": 100000,
         "max_amount": 10000000 * COIN,
         "genesis_hash": "530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9",
     },

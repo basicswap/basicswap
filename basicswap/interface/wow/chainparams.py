@@ -43,7 +43,7 @@ params = {
     "regtest": {
         "rpcport": 54568,
         "walletrpcport": 54572,
-        "min_amount": WOW_COIN,
+        "min_amount": 100000000,
         "max_amount": 10000000 * WOW_COIN,
         "address_prefix": 4146,
         "subaddress_prefix": 12208,

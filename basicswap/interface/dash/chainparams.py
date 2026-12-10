@@ -51,7 +51,7 @@ params = {
         "key_prefix": 239,
         "hrp": "",
         "bip44": 1,
-        "min_amount": COIN // 100,
+        "min_amount": 100000,
         "max_amount": 10000000 * COIN,
     },
 }

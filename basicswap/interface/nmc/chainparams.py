@@ -54,7 +54,7 @@ params = {
         "key_prefix": 239,
         "hrp": "ncrt",
         "bip44": 1,
-        "min_amount": COIN,
+        "min_amount": 100000,
         "max_amount": 10000000 * COIN,
         "ext_public_key_prefix": 0x043587CF,
         "ext_secret_key_prefix": 0x04358394,
