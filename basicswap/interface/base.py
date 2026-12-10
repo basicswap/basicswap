@@ -385,6 +385,9 @@ class Secp256k1Interface(CoinInterface, AdaptorSigInterface):
     def decodeSwapDest(self, address: str) -> bytes:
         return self.decodeAddress(address)
 
+    def bumpTxCPFP(self, tx: bytes, urgent: bool = False) -> tuple | None:
+        return None
+
     def getMedianTimePastAtHeight(self, height: int) -> int | None:
         # BIP68 measures time based relative locks from the median time past of the
         # block before the one containing the output being spent, not its header time
