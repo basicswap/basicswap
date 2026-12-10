@@ -19059,6 +19059,28 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         finally:
             self.closeDB(cursor, commit=False)
 
+    def getSMSGKeysAccount(self) -> str:
+        path: str = "78900"
+        derived = self.callrpc("extkey", ["deriveAccount", "smsg keys", path])
+        if "account" in derived:
+            self.log.info(
+                f"Creating smsg keys account {self.log.addr(derived['account'])}."
+            )
+            return derived["account"]
+        reason = derived.get("reason")
+        if reason != "Account already exists in db.":
+            raise ValueError(f"Failed to derive smsg keys account: {reason}")
+
+        # The wallet keeps the account when the db is replaced
+        existing = [
+            k["id"]
+            for k in self.callrpc("extkey", ["list"])
+            if k.get("type") == "Account" and k.get("path") == f"m/{path}"
+        ]
+        ensure(len(existing) == 1, f"Found {len(existing)} smsg keys accounts.")
+        self.log.info(f"Reusing smsg keys account {self.log.addr(existing[0])}.")
+        return existing[0]
+
     def newSMSGAddress(
         self, use_type=AddressTypes.RECV_OFFER, addressnote=None, cursor=None
     ):
@@ -19068,14 +19090,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
 
             smsg_chain_id = self.getStringKV("smsg_chain_id", use_cursor)
             if not smsg_chain_id:
-                smsg_account = self.callrpc(
-                    "extkey", ["deriveAccount", "smsg keys", "78900"]
-                )
-                smsg_account_id = smsg_account["account"]
-                self.log.info(
-                    f"Creating smsg keys account {self.log.addr(smsg_account_id)}."
-                )
-                extkey = self.callrpc("extkey")
+                smsg_account_id = self.getSMSGKeysAccount()
 
                 # Disable receiving on all chains
                 extkey = self.callrpc("extkey", ["account", smsg_account_id])
