@@ -92,6 +92,7 @@ from .oracles import (
     priceCoin,
     rate_source_names,
     rate_sources_ordered,
+    readPriceURL,
 )
 from .db_util import (
     remove_expired_data,
@@ -19946,7 +19947,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                             f"{root}/coins/{exchange_name}/market_chart?vs_currency=usd&days={days}"
                         )
 
-                        js = json.loads(self.readURL(url, timeout=5, headers=headers))
+                        js = json.loads(readPriceURL(self, url, headers))
 
                         if "prices" in js:
                             return_data[coin_id] = js["prices"]
