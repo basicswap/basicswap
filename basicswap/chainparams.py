@@ -13,6 +13,7 @@ from basicswap.interface.ltc.chainparams import params as ltc_params
 from basicswap.interface.doge.chainparams import params as doge_params
 from basicswap.interface.dcr.chainparams import params as dcr_params
 from basicswap.interface.nmc.chainparams import params as nmc_params
+from basicswap.interface.shbc.chainparams import params as shbc_params
 from basicswap.interface.xmr.chainparams import params as xmr_params
 from basicswap.interface.wow.chainparams import params as wow_params
 from basicswap.interface.pivx.chainparams import params as pivx_params
@@ -46,6 +47,7 @@ class Coins(IntEnum):
     ETH = 19
     STABLE = 20
     ARC = 21
+    SHBC = 22
 
 
 class Fiat(IntEnum):
@@ -73,6 +75,7 @@ chainparams = {
     Coins.LTC: ltc_params,
     Coins.DCR: dcr_params,
     Coins.NMC: nmc_params,
+    Coins.SHBC: shbc_params,
     Coins.XMR: xmr_params,
     Coins.WOW: wow_params,
     Coins.PIVX: pivx_params,

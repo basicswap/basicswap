@@ -76,6 +76,7 @@ from basicswap.interface.pivx.core import prepare_module as pivx_prepare
 from basicswap.interface.firo.core import prepare_module as firo_prepare
 from basicswap.interface.doge.core import prepare_module as doge_prepare
 from basicswap.interface.nmc.core import prepare_module as nmc_prepare
+from basicswap.interface.shbc.core import prepare_module as shbc_prepare
 from basicswap.network.nostr.prepare import prepare_module as nostr_prepare
 from basicswap.network.simplex.prepare import prepare_module as simplex_prepare
 
@@ -88,6 +89,7 @@ coin_prepare_modules = {
     "decred": dcr_prepare,
     "dogecoin": doge_prepare,
     "namecoin": nmc_prepare,
+    "shbeeb": shbc_prepare,
     "monero": xmr_prepare,
     "wownero": wow_prepare,
     "pivx": pivx_prepare,
@@ -119,6 +121,11 @@ known_coins = {
         nmc_prepare.version,
         nmc_prepare.version_tag,
         nmc_prepare.signers.keys(),
+    ),
+    "shbeeb": (
+        shbc_prepare.version,
+        shbc_prepare.version_tag,
+        shbc_prepare.signers.keys(),
     ),
     "monero": (
         xmr_prepare.version,
@@ -341,7 +348,7 @@ def getWalletName(coin_params: str, default_name: str, prefix_override=None) -> 
 
 def getDescriptorWalletOption(coin_params):
     ticker: str = coin_params["ticker"]
-    default_option: bool = True if ticker in ("BTC", "NMC") else False
+    default_option: bool = True if ticker in ("BTC", "NMC", "SHBC") else False
     return toBool(os.getenv(ticker + "_USE_DESCRIPTORS", default_option))
 
 
@@ -1793,6 +1800,7 @@ def main():
         "litecoin": ltc_prepare.getConfigSegment(prepare_ctx),
         "decred": dcr_prepare.getConfigSegment(prepare_ctx),
         "namecoin": nmc_prepare.getConfigSegment(prepare_ctx),
+        "shbeeb": shbc_prepare.getConfigSegment(prepare_ctx),
         "monero": xmr_prepare.getConfigSegment(prepare_ctx),
         "wownero": wow_prepare.getConfigSegment(prepare_ctx),
         "pivx": pivx_prepare.getConfigSegment(prepare_ctx),
@@ -1857,7 +1865,7 @@ def main():
 
         ticker: str = coin_params["ticker"]
         if getDescriptorWalletOption(coin_params):
-            if coin_id not in (Coins.BTC, Coins.NMC):
+            if coin_id not in (Coins.BTC, Coins.NMC, Coins.SHBC):
                 raise ValueError(f"Descriptor wallet unavailable for {coin_name}")
 
             coin_settings["use_descriptors"] = True

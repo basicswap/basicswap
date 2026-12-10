@@ -67,6 +67,7 @@ jobs:
             ltc) add_entry test_ltc litecoin;;
             dcr) add_entry test_dcr decred;;
             nmc) add_entry test_nmc namecoin;;
+            shbc) add_entry test_shbc shbeeb;;
             wow) add_entry test_wow wownero wownero bitcoin true;;
             pivx) add_entry test_pivx pivx;;
             dash) add_entry test_dash dash;;
@@ -99,7 +100,7 @@ jobs:
             exit 1
           fi
           if [ "$TEST_COINS" = "all" ]; then
-            TEST_COINS="part,ltc,dcr,nmc,wow,pivx,dash,firo,bch,doge,eth"
+            TEST_COINS="part,ltc,dcr,nmc,shbc,wow,pivx,dash,firo,bch,doge,eth"
           fi
           IFS=','
           for c in $TEST_COINS; do

@@ -125,6 +125,12 @@ BasicSwap is compatible with the following digital assets.
    </td>
   </tr>
   <tr>
+   <td>Shbeeb Coin
+   </td>
+   <td>SHBC
+   </td>
+  </tr>
+  <tr>
    <td>Ethereum
    </td>
    <td>ETH
