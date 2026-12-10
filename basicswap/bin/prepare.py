@@ -36,10 +36,6 @@ from basicswap.chainparams import (
     evm_contract_coins,
     getCoinIdFromName,
 )
-from basicswap.interface.tec.core import (
-    DEFAULT_TEC_RESTORE_HEIGHT,
-    prepare_module as tec_prepare,
-)
 from basicswap.contrib.rpcauth import generate_salt
 from basicswap.ui.util import getCoinName
 from basicswap.util import ensure, path_exists, toBool
@@ -76,6 +72,10 @@ from basicswap.interface.wow.core import (
     DEFAULT_WOW_RESTORE_HEIGHT,
     prepare_module as wow_prepare,
 )
+from basicswap.interface.tec.core import (
+    DEFAULT_TEC_RESTORE_HEIGHT,
+    prepare_module as tec_prepare,
+)
 from basicswap.interface.pivx.core import prepare_module as pivx_prepare
 from basicswap.interface.firo.core import prepare_module as firo_prepare
 from basicswap.interface.doge.core import prepare_module as doge_prepare
@@ -104,11 +104,6 @@ known_coins = {
         part_prepare.version,
         part_prepare.version_tag,
         part_prepare.signers.keys(),
-    ),
-    "tecnocoin": (
-        tec_prepare.version,
-        tec_prepare.version_tag,
-        tec_prepare.signers.keys(),
     ),
     "bitcoin": (
         btc_prepare.version,
@@ -139,6 +134,11 @@ known_coins = {
         wow_prepare.version,
         wow_prepare.version_tag,
         wow_prepare.signers.keys(),
+    ),
+    "tecnocoin": (
+        tec_prepare.version,
+        tec_prepare.version_tag,
+        tec_prepare.signers.keys(),
     ),
     "pivx": (
         pivx_prepare.version,
@@ -262,15 +262,6 @@ def setTorrcVars():
     global TOR_CONTROL_LISTEN_INTERFACE, TORRC_PROXY_HOST, TORRC_CONTROL_HOST, TORRC_DNS_HOST
     TOR_CONTROL_LISTEN_INTERFACE = os.getenv(
         "TOR_CONTROL_LISTEN_INTERFACE", "127.0.0.1" if BSX_LOCAL_TOR else "0.0.0.0"
-    )
-    chainclients["tecnocoin"]["restore_height"] = tec_restore_height
-    chainclients["tecnocoin"]["trusted_daemon"] = extra_opts.get(
-        "trust_remote_node", True
-    )
-    print(
-        "--tecrestoreheight=n     Block height to restore TecnoCoin wallet from, default:{}.".format(
-            DEFAULT_TEC_RESTORE_HEIGHT
-        )
     )
     TORRC_PROXY_HOST = os.getenv(
         "TORRC_PROXY_HOST", "127.0.0.1" if BSX_LOCAL_TOR else "0.0.0.0"
@@ -880,6 +871,11 @@ def printHelp():
         )
     )
     print(
+        "--tecrestoreheight=n     Block height to restore TecnoCoin wallet from, default:{}.".format(
+            DEFAULT_TEC_RESTORE_HEIGHT
+        )
+    )
+    print(
         "--walletrestoretime=n     Time to restore wallets from, default:{}, -1 for now.".format(
             DEFAULT_RESTORE_TIME
         )
@@ -1093,9 +1089,6 @@ def initialise_wallets(
                     if WALLET_ENCRYPTION_PWD != "":
                         swap_client.ci(c).unlockWallet(WALLET_ENCRYPTION_PWD)
                     continue
-            if name == "tecrestoreheight":
-                tec_restore_height = int(s[1])
-                continue
                 module.ensureWallet(prepare_ctx, swap_client, c, coin_settings)
 
             if module.provides_master_key and coin_name in with_coins:
@@ -1612,6 +1605,9 @@ def main():
             if name == "wowrestoreheight":
                 wow_restore_height = int(s[1])
                 continue
+            if name == "tecrestoreheight":
+                tec_restore_height = int(s[1])
+                continue
             if name == "walletrestoretime":
                 extra_opts["walletrestoretime"] = int(s[1])
                 continue
@@ -1895,6 +1891,10 @@ def main():
     chainclients["monero"]["trusted_daemon"] = extra_opts.get("trust_remote_node", True)
     chainclients["wownero"]["restore_height"] = wow_restore_height
     chainclients["wownero"]["trusted_daemon"] = extra_opts.get(
+        "trust_remote_node", True
+    )
+    chainclients["tecnocoin"]["restore_height"] = tec_restore_height
+    chainclients["tecnocoin"]["trusted_daemon"] = extra_opts.get(
         "trust_remote_node", True
     )
 
