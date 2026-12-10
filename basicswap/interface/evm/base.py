@@ -497,6 +497,9 @@ class EVMInterface(CoinInterface):
     WITHDRAW_GAS = 21000
     # Design of the swaps this coin starts; gas constants come from it
     SWAP_CONTRACT = SwapCreator
+    # The claim comes ~2 minutes after the drip; on Ethereum (~10 blocks) 4 full
+    # blocks of base fee rise (+60%) covered all but ~1% of them (Dec 2026)
+    DRIP_BASE_FEE_RISE_BLOCKS = 4
     # Kept per open swap so its refund can be sent and bumped through a spike,
     # priced at the higher of this multiple of the gas price and the fee cap
     REFUND_RESERVE_PRICE_MULTIPLE = 4
@@ -534,11 +537,15 @@ class EVMInterface(CoinInterface):
         """Most a plain transfer can cost at the capped fee."""
         return self.WITHDRAW_GAS * self.rpc.fee_params()["maxFeePerGas"]
 
-    def dripGasCost(self, max_fee_per_gas: int = None) -> int:
-        """Wei a claim must hold for the node to accept it."""
-        if max_fee_per_gas is None:
-            max_fee_per_gas = self.rpc.fee_params()["maxFeePerGas"]
-        return gas_limit_for(self.SWAP_CONTRACT.CLAIM_GAS) * max_fee_per_gas
+    def dripGasCost(self, base_fee: int = None) -> int:
+        """Wei a claim must hold for the node to accept it, once the base fee has
+        risen for DRIP_BASE_FEE_RISE_BLOCKS full blocks."""
+        tip: int = 0
+        if base_fee is None:
+            base_fee, tip = self.rpc.base_and_tip()
+        n: int = self.DRIP_BASE_FEE_RISE_BLOCKS
+        max_fee: int = self.rpc.cap_fee(2 * base_fee * 9**n // 8**n + tip)
+        return gas_limit_for(self.SWAP_CONTRACT.CLAIM_GAS) * max_fee
 
     def refundReserve(self, gas_price: int = None) -> int:
         """Coin units kept back per open swap where we're the EVM side."""
@@ -572,7 +579,7 @@ class EVMInterface(CoinInterface):
         )
         wei: int = gas * gas_price
         if drip:
-            wei += self.WITHDRAW_GAS * gas_price + self.dripGasCost(2 * gas_price)
+            wei += self.WITHDRAW_GAS * gas_price + self.dripGasCost(gas_price)
         return self.fromWei(wei, round_up=True)
 
     def toWei(self, amount: int) -> int:

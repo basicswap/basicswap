@@ -392,14 +392,14 @@ class EthRpcClient:
             )
         return base, tip
 
-    def _capFee(self, fee: int) -> int:
+    def cap_fee(self, fee: int) -> int:
         return fee if self.max_fee_per_gas is None else min(fee, self.max_fee_per_gas)
 
     def fee_params(self, capped: bool = True) -> dict:
         """EIP-1559 fees with room for the base fee to double; only base fee plus tip is paid."""
         base, tip = self.base_and_tip(capped)
         return {
-            "maxFeePerGas": self._capFee(2 * base + tip) if capped else 2 * base + tip,
+            "maxFeePerGas": self.cap_fee(2 * base + tip) if capped else 2 * base + tip,
             "maxPriorityFeePerGas": tip,
         }
 
@@ -408,7 +408,7 @@ class EthRpcClient:
         account: a tip equal to the cap means no refund. Covers one block of base
         fee rise."""
         base, tip = self.base_and_tip()
-        fee: int = self._capFee(base * 9 // 8 + tip)
+        fee: int = self.cap_fee(base * 9 // 8 + tip)
         return {"maxFeePerGas": fee, "maxPriorityFeePerGas": fee}
 
     def replacement_fees(self, raw: bytes):
