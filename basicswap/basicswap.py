@@ -5212,22 +5212,23 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             if "automation_strat_id" in data:
                 new_automation_strat_id = data["automation_strat_id"]
                 link = self.queryOne(
-                    Offer,
+                    AutomationLink,
                     cursor,
                     {
                         "linked_type": int(Concepts.OFFER),
                         "linked_id": offer.offer_id,
                     },
                 )
-                if not link:
-                    if new_automation_strat_id > 0:
-                        link = AutomationLink(
-                            active_ind=1,
-                            linked_type=Concepts.OFFER,
-                            linked_id=offer_id,
-                            strategy_id=new_automation_strat_id,
-                            created_at=self.getTime(),
-                        )
+                if link is None:
+                    if new_automation_strat_id < 1:
+                        return
+                    link = AutomationLink(
+                        active_ind=1,
+                        linked_type=Concepts.OFFER,
+                        linked_id=offer_id,
+                        strategy_id=new_automation_strat_id,
+                        created_at=self.getTime(),
+                    )
                 else:
                     if new_automation_strat_id < 1:
                         link.active_ind = 0
