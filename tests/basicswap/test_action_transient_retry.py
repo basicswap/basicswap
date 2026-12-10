@@ -254,6 +254,28 @@ class TestInitiateRedeemRequeue(unittest.TestCase):
     def test_dropped_initiate_redeem_is_queued_again(self):
         self.assertEqual(self.check(), [ActionTypes.REDEEM_ITX])
 
+    def test_confirm_after_spend_keeps_redeemed(self):
+        from basicswap.basicswap_util import DebugTypes, TxStates
+
+        sc = BasicSwap.__new__(BasicSwap)
+        sc.fp = None
+        sc.log = StubLog()
+        for ptx_state, expect in (
+            (TxStates.TX_SENT, TxStates.TX_CONFIRMED),
+            (TxStates.TX_REDEEMED, TxStates.TX_REDEEMED),
+            (TxStates.TX_REFUNDED, TxStates.TX_REFUNDED),
+        ):
+            states = {"ptx": ptx_state}
+            bid = SimpleNamespace(
+                was_received=False,
+                debug_ind=DebugTypes.NONE,
+                setState=lambda s: None,
+                getPTxState=lambda: states["ptx"],
+                setPTxState=lambda s: states.update(ptx=s),
+            )
+            sc.participateTxnConfirmed(BID_ID, bid, SimpleNamespace())
+            self.assertEqual(states["ptx"], expect)
+
     def test_no_second_redeem(self):
         self.assertEqual(self.check(queued=1), [])
         self.assertEqual(self.check(spend_txid=b"t" * 32), [])

@@ -9090,6 +9090,11 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             coin_type, bid_id, txid_hex, vout, BidStates.SWAP_PARTICIPATING
         )
 
+    def setPTxConfirmed(self, bid) -> None:
+        # A spend seen before this pass already moved the participate txn past confirmed
+        if bid.getPTxState() not in (TxStates.TX_REDEEMED, TxStates.TX_REFUNDED):
+            bid.setPTxState(TxStates.TX_CONFIRMED)
+
     def participateTxnConfirmed(self, bid_id: bytes, bid, offer) -> None:
         self.log.debug(f"participateTxnConfirmed for bid {self.log.id(bid_id)}")
 
@@ -9115,7 +9120,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 self.log.warning(f"Bid {self.log.id(bid_id)}: {msg}")
                 self.logBidEvent(bid.bid_id, EventLogTypes.SYSTEM_WARNING, msg, None)
                 bid.setState(BidStates.SWAP_PARTICIPATING)
-                bid.setPTxState(TxStates.TX_CONFIRMED)
+                self.setPTxConfirmed(bid)
                 return
             txn = self.createRedeemTxn(ci_to.coin_type(), bid)
             redeem_tx = self.publishRedeemTxn(
@@ -9131,7 +9136,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
 
         # After the redeem, so a failure building it is retried from the current state
         bid.setState(BidStates.SWAP_PARTICIPATING)
-        bid.setPTxState(TxStates.TX_CONFIRMED)
+        self.setPTxConfirmed(bid)
         # bid saved in checkBidState
 
     def publishRedeemTxn(self, ci, bid, tx_type, txn: bytes) -> SwapTx:
