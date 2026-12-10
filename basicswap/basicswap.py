@@ -18944,6 +18944,20 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             if cursor is None:
                 self.closeDB(use_cursor, commit=False)
 
+    def getBidAddressForMaker(self, offer_addr: str) -> str | None:
+        cursor = self.openDB()
+        try:
+            row = cursor.execute(
+                """SELECT b.bid_addr FROM bids AS b
+                   JOIN offers AS o ON o.offer_id = b.offer_id
+                   WHERE b.was_sent = 1 AND o.addr_from = :offer_addr
+                   ORDER BY b.created_at DESC LIMIT 1""",
+                {"offer_addr": offer_addr},
+            ).fetchone()
+            return None if row is None else row[0]
+        finally:
+            self.closeDB(cursor, commit=False)
+
     def listSMSGAddresses(self, use_type_str: str):
         if use_type_str == "offer_send_from":
             use_type = AddressTypes.OFFER

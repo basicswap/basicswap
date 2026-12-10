@@ -752,7 +752,11 @@ def placeMultiBid(
             bid_id = post_bid(
                 offer_id,
                 amount,
-                addr_send_from=addr_from,
+                addr_send_from=(
+                    addr_from
+                    if addr_from is not None
+                    else swap_client.getBidAddressForMaker(offer.addr_from)
+                ),
                 extra_options=extra_options,
             )
             # The bid is already placed, so failing to mark it is not worth losing it over.
