@@ -111,15 +111,18 @@ def make_swap_client(action_rows):
     return sc
 
 
-def run_actions_with_error(error):
-    action_rows = [(ACTION_ID, int(ActionTypes.REDEEM_ITX), BID_ID)]
+def run_actions_with_error(error, action_type=ActionTypes.REDEEM_ITX):
+    action_rows = [(ACTION_ID, int(action_type), BID_ID)]
     sc = make_swap_client(action_rows)
 
-    def failing_redeem(swap_client, bid_id, cursor):
+    def failing_action(*args):
         raise error
 
-    with patch(
-        "basicswap.basicswap.atomic_swap_1.redeemITx", side_effect=failing_redeem
+    with (
+        patch(
+            "basicswap.basicswap.atomic_swap_1.redeemITx", side_effect=failing_action
+        ),
+        patch.object(sc, "sendPlanParticipateTx", side_effect=failing_action),
     ):
         sc.checkQueuedActions()
     return sc
@@ -194,10 +197,89 @@ class TestQueuedActionRetry(unittest.TestCase):
         self.assertEqual(sc.errored_bids, [])
 
     def test_permanent_error_still_errors_bid(self):
-        sc = run_actions_with_error(ValueError("bad-txns-inputs-missingorspent"))
+        sc = run_actions_with_error(
+            ValueError("bad-txns-inputs-missingorspent"),
+            ActionTypes.SEND_PARTICIPATE_TX,
+        )
 
         self.assertEqual(retried_action_ids(sc), [])
         self.assertEqual(sc.errored_bids, [BidStates.BID_ERROR])
+
+    def test_permanent_error_keeps_initiate_redeem_bid(self):
+        # checkBidState queues the redeem again while the initiate txn is unspent
+        sc = run_actions_with_error(ValueError("Amount out <= 0"))
+
+        self.assertEqual(retried_action_ids(sc), [])
+        self.assertEqual(sc.errored_bids, [])
+
+
+class TestInitiateRedeemRequeue(unittest.TestCase):
+    def check(self, queued: int = 0, spend_txid=None, secret=b"s" * 32) -> list:
+        from basicswap.basicswap_util import DebugTypes, SwapTypes, TxStates
+
+        sc = BasicSwap.__new__(BasicSwap)
+        sc.fp = None
+        sc.log = StubLog()
+        sc.min_delay_event = 10
+        sc.max_delay_event = 20
+        created = []
+        sc.ci = lambda coin: StubCI()
+        sc.openDB = lambda cursor=None: None
+        sc.closeDB = lambda cursor, commit=True: None
+        sc.countQueuedActions = lambda cursor, bid_id, action_type: queued
+        sc.createActionInSession = (
+            lambda delay, action_type, linked_id, cursor: created.append(action_type)
+        )
+        sc.checkRedeemTxns = lambda bid, offer: False
+        sc.saveBid = lambda bid_id, bid: None
+        bid = SimpleNamespace(
+            state=BidStates.SWAP_PARTICIPATING,
+            was_sent=True,
+            recovered_secret=secret,
+            initiate_tx=SimpleNamespace(spend_txid=spend_txid),
+            debug_ind=DebugTypes.NONE,
+            initiate_txn_refund=None,
+            participate_txn_refund=None,
+            getITxState=lambda: TxStates.TX_CONFIRMED,
+            getPTxState=lambda: TxStates.TX_REDEEMED,
+        )
+        offer = SimpleNamespace(
+            swap_type=SwapTypes.SELLER_FIRST,
+            coin_from=int(Coins.BTC),
+            coin_to=int(Coins.PART),
+        )
+        sc.checkBidState(BID_ID, bid, offer)
+        return created
+
+    def test_dropped_initiate_redeem_is_queued_again(self):
+        self.assertEqual(self.check(), [ActionTypes.REDEEM_ITX])
+
+    def test_confirm_after_spend_keeps_redeemed(self):
+        from basicswap.basicswap_util import DebugTypes, TxStates
+
+        sc = BasicSwap.__new__(BasicSwap)
+        sc.fp = None
+        sc.log = StubLog()
+        for ptx_state, expect in (
+            (TxStates.TX_SENT, TxStates.TX_CONFIRMED),
+            (TxStates.TX_REDEEMED, TxStates.TX_REDEEMED),
+            (TxStates.TX_REFUNDED, TxStates.TX_REFUNDED),
+        ):
+            states = {"ptx": ptx_state}
+            bid = SimpleNamespace(
+                was_received=False,
+                debug_ind=DebugTypes.NONE,
+                setState=lambda s: None,
+                getPTxState=lambda: states["ptx"],
+                setPTxState=lambda s: states.update(ptx=s),
+            )
+            sc.participateTxnConfirmed(BID_ID, bid, SimpleNamespace())
+            self.assertEqual(states["ptx"], expect)
+
+    def test_no_second_redeem(self):
+        self.assertEqual(self.check(queued=1), [])
+        self.assertEqual(self.check(spend_txid=b"t" * 32), [])
+        self.assertEqual(self.check(secret=None), [])
 
 
 if __name__ == "__main__":

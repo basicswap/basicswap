@@ -19,6 +19,7 @@ from basicswap.network.simplex.simplex import (
     sendSimplexMsg,
 )
 from basicswap.util import ensure
+from basicswap.util.smsg import SMSG_VERSION_LEGACY
 
 
 def prepareSimplexMessageRoute(
@@ -147,6 +148,8 @@ def sendSimplexRouteMsg(
     cursor,
     timestamp,
     deterministic,
+    difficulty_target=0x1EFFFFFF,
+    smsg_version: bytes = SMSG_VERSION_LEGACY,
 ) -> bytes:
     network = self.getActiveNetwork(MessageNetworks.SIMPLEX)
 
@@ -167,5 +170,7 @@ def sendSimplexRouteMsg(
         timestamp,
         deterministic,
         to_contact_id=route_data["contactId"],
+        difficulty_target=difficulty_target,
+        smsg_version=smsg_version,
     )
     return message_id

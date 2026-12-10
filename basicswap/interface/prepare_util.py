@@ -132,6 +132,12 @@ def readClearsigned(assert_path: str) -> tuple:
     start = marks.index(begin)
     text_start = marks.index(b"", start) + 1
     sig_start = marks.index(b"-----BEGIN PGP SIGNATURE-----", text_start)
+    for line in lines[text_start:sig_start]:
+        # GnuPG ends the signed text at an unescaped dash line, so what follows isn't signed
+        if line.startswith(b"-") and not line.startswith(b"- "):
+            raise ValueError(
+                f"Unescaped dash line in the signed text of {assert_path}."
+            )
     end = marks.index(b"-----END PGP SIGNATURE-----", sig_start) + 1
     return b"".join(lines[start:end]), b"".join(lines[text_start:sig_start])
 

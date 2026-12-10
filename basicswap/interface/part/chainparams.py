@@ -23,6 +23,7 @@ params = {
     "blocks_target": 60 * 2,
     "decimal_places": 8,
     "mainnet": {
+        "smsg_min_difficulty": 0x1EFFFFFF,
         "rpcport": 51735,
         "pubkey_address": 0x38,
         "script_address": 0x3C,
@@ -36,6 +37,7 @@ params = {
         "ext_secret_key_prefix": 0x8F1DAEB8,
     },
     "testnet": {
+        "smsg_min_difficulty": 0x1EFFFFFF,
         "rpcport": 51935,
         "pubkey_address": 0x76,
         "script_address": 0x7A,
@@ -49,6 +51,7 @@ params = {
         "ext_secret_key_prefix": 0x04889478,
     },
     "regtest": {
+        "smsg_min_difficulty": 0x1F0FFFFF,
         "rpcport": 51936,
         "pubkey_address": 0x76,
         "script_address": 0x7A,

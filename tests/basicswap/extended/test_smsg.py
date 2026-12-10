@@ -16,9 +16,12 @@ from basicswap.util.smsg import (
     smsgGetID,
     smsgGetTimestamp,
     SMSG_BUCKET_LEN,
+    SMSG_HDR_LEN,
 )
 from basicswap.contrib.test_framework.messages import (
     NODE_SMSG,
+    msg_smsgHave,
+    msg_smsgInv,
     msg_smsgPong,
     msg_smsgMsg,
 )
@@ -26,6 +29,7 @@ from basicswap.contrib.test_framework.p2p import (
     P2PInterface,
     P2P_SERVICES,
     NetworkThread,
+    p2p_lock,
 )
 from basicswap.contrib.test_framework.util import (
     PortSeed,
@@ -39,6 +43,8 @@ class P2PInterfaceSMSG(P2PInterface):
     def __init__(self):
         super().__init__()
         self.is_part = True
+        self.received_show = []
+        self.received_want = []
 
     def on_smsgPing(self, msg):
         logging.info("on_smsgPing")
@@ -47,8 +53,47 @@ class P2PInterfaceSMSG(P2PInterface):
     def on_smsgPong(self, msg):
         logging.info("on_smsgPong", msg)
 
+    def on_inv(self, msg):
+        pass
+
     def on_smsgInv(self, msg):
         logging.info("on_smsgInv")
+
+    def on_smsgShow(self, msg):
+        self.received_show.append(msg.data)
+
+    def on_smsgWant(self, msg):
+        self.received_want.append(msg.data)
+
+
+def shown_buckets(data: bytes) -> list:
+    count = int.from_bytes(data[:4], "little")
+    return [
+        int.from_bytes(data[4 + 8 * i : 12 + 8 * i], "little") for i in range(count)
+    ]
+
+
+def wanted_tokens(data: bytes) -> list:
+    return [data[8 + 16 * i : 24 + 16 * i] for i in range((len(data) - 8) // 16)]
+
+
+def num_active(ci, bucket_time: int) -> int:
+    for bucket in ci.rpc("smsgbuckets").get("buckets", []):
+        if bucket["bucket"] == str(bucket_time):
+            return int(bucket["active messages"])
+    return 0
+
+
+def wait_for_p2p(condition, wait_for=20) -> None:
+    for i in range(wait_for):
+        if test_delay_event.is_set():
+            raise ValueError("Test stopped.")
+        with p2p_lock:
+            if condition():
+                return
+        test_delay_event.wait(1)
+
+    raise ValueError("wait_for_p2p timed out.")
 
 
 def wait_for_smsg(ci, msg_id: str, wait_for=20) -> None:
@@ -136,6 +181,30 @@ class Test(BaseTest):
         smsg_timestamp: int = smsgGetTimestamp(encrypted_message)
         smsg_bucket: int = smsg_timestamp - (smsg_timestamp % SMSG_BUCKET_LEN)
 
+        bucket_bytes = smsg_bucket.to_bytes(8, "little")
+        token = (
+            smsg_timestamp.to_bytes(8, "little")
+            + encrypted_message[SMSG_HDR_LEN : SMSG_HDR_LEN + 8]
+        )
+        claimed = num_active(ci0_part, smsg_bucket) + 1
+        p2p_conn.send_message(
+            msg_smsgInv(
+                (1).to_bytes(4, "little")
+                + bucket_bytes
+                + claimed.to_bytes(4, "little")
+                + bytes(4)
+            )
+        )
+        wait_for_p2p(
+            lambda: any(smsg_bucket in shown_buckets(d) for d in p2p_conn.received_show)
+        )
+        p2p_conn.send_message(msg_smsgHave(bucket_bytes + token))
+        wait_for_p2p(
+            lambda: any(
+                d[:8] == bucket_bytes and token in wanted_tokens(d)
+                for d in p2p_conn.received_want
+            )
+        )
         smsgMsg = msg_smsgMsg(1, smsg_bucket, encrypted_message)
         p2p_conn.send_message(smsgMsg)
 

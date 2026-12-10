@@ -55,6 +55,7 @@ OPCODE_PING         = 0x9
 OPCODE_PONG         = 0xA
 
 CLOSE_STATUS_NORMAL = 1000
+CLOSE_STATUS_TRY_AGAIN_LATER = 1013
 DEFAULT_CLOSE_REASON = bytes('', encoding='utf-8')
 
 
@@ -132,6 +133,7 @@ class WebsocketServer(ThreadingMixIn, TCPServer, API):
     daemon_threads = True  # comment to keep threads alive until finished
     max_pending_handshakes = MAX_PENDING_HANDSHAKES
     send_queue_bytes = 0
+    max_clients = 0  # 0 for no limit
 
     def __init__(self, origin_check, host='127.0.0.1', port=0, loglevel=logging.WARNING, key=None, cert=None):
         logger.setLevel(loglevel)
@@ -200,6 +202,11 @@ class WebsocketServer(ThreadingMixIn, TCPServer, API):
             status = self._deny_clients["status"]
             reason = self._deny_clients["reason"]
             handler.send_close(status, reason)
+            self._terminate_client_handler(handler)
+            return
+        if self.max_clients and len(self.clients) >= self.max_clients:
+            logger.warning(f"Too many clients, refusing {handler.client_address}")
+            handler.send_close(CLOSE_STATUS_TRY_AGAIN_LATER, bytes('Too many clients', encoding='utf-8'))
             self._terminate_client_handler(handler)
             return
 

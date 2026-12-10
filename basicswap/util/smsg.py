@@ -20,10 +20,7 @@ from Crypto.Cipher import AES
 from basicswap.util import ensure
 from basicswap.util.crypto import hash160, sha256, ripemd160
 from basicswap.util.ecc import getSecretInt
-from basicswap.contrib.test_framework.messages import (
-    uint256_from_compact,
-    uint256_from_str,
-)
+from basicswap.contrib.test_framework.messages import uint256_from_str
 
 AES_BLOCK_SIZE = 16
 
@@ -57,7 +54,14 @@ SMSG_VERSION_LEGACY = bytes((2, 1))
 # 2.2: the signature also covers the version, timestamp and recipient, and the mac
 # every header field but the pow hash and nonce, which are set after it.
 SMSG_VERSION_BOUND = bytes((2, 2))
+# 2.3: the signature covers the header from the version to R, the recipient and the payload, under a tagged hash.
+SMSG_VERSION_HEADER_SIGNED = bytes((2, 3))
+SMSG_HEADER_SIGNED_TAG = b"Particl SMSG 2.3"
+SECP256K1_ORDER_HALF = (
+    0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141 // 2
+)
 SMSG_BUCKET_LEN = 60 * 60
+SMSG_DIFFICULTY_MAX_DELTA = 0xFFFF
 SMSG_HDR_LEN = (
     108  # Length of unencrypted header, 4 + 4 + 2 + 1 + 8 + 4 + 16 + 33 + 32 + 4
 )
@@ -85,6 +89,21 @@ def boundHash(smsg_timestamp: int, pubkey_to: bytes, payload: bytes) -> bytes:
     )
 
 
+def smsgTargetFromCompact(compact: int) -> int:
+    # As Particl's arith_uint256::SetCompact: 23 bit mantissa, the sign bit dropped, 256 bits kept
+    compact &= 0xFFFFFFFF
+    size: int = compact >> 24
+    word: int = compact & 0x007FFFFF
+    if size <= 3:
+        return word >> (8 * (3 - size))
+    return (word << (8 * (size - 3))) & ((1 << 256) - 1)
+
+
+def headerSignedHash(header: bytes, pubkey_to: bytes, payload: bytes) -> bytes:
+    tag_hash: bytes = sha256(SMSG_HEADER_SIGNED_TAG)
+    return sha256(tag_hash + tag_hash + header + pubkey_to + payload)
+
+
 def smsgGetPOWHash(smsg_message: bytes) -> bytes:
     ensure(len(smsg_message) > SMSG_HDR_LEN, "smsg_message shorter than header")
     ofs: int = 4
@@ -108,9 +127,8 @@ def smsgEncrypt(
     payload: bytes,
     smsg_timestamp: int = None,
     deterministic: bool = False,
-    payload_format: int = 2,
     smsg_ttl: int = SMSG_MIN_TTL,
-    difficulty_target=0x1EFFFFFF,
+    difficulty_target: int | None = 0x1EFFFFFF,
     smsg_version: bytes = SMSG_VERSION_LEGACY,
 ) -> bytes:
     # assert len(payload) < 128  # Requires lz4 if payload > 128 bytes
@@ -135,7 +153,20 @@ def smsgEncrypt(
     key_e: bytes = H[:32]
     key_m: bytes = H[32:]
 
-    if smsg_version == SMSG_VERSION_BOUND:
+    smsg_flags = bytes((0,))
+    if smsg_version == SMSG_VERSION_HEADER_SIGNED:
+        header: bytes = (
+            smsg_version
+            + smsg_flags
+            + smsg_timestamp.to_bytes(8, byteorder="little")
+            + smsg_ttl.to_bytes(4, byteorder="little")
+            + smsg_iv
+            + R
+        )
+        payload_hash: bytes = headerSignedHash(
+            header, PublicKey(pubkey_to).format(), payload
+        )
+    elif smsg_version == SMSG_VERSION_BOUND:
         payload_hash: bytes = boundHash(
             smsg_timestamp, PublicKey(pubkey_to).format(), payload
         )
@@ -154,15 +185,9 @@ def smsgEncrypt(
 
     len_payload = len(payload)
 
-    if payload_format == 2:
-        address_version = 249  # Marker for format 2
-        compressed = 0
-        plaintext_data: bytes = bytes((address_version, compressed))
-    elif payload_format == 1:
-        address_version = 0
-        plaintext_data: bytes = bytes((address_version,))
-    else:
-        raise ValueError("Unknown payload format.")
+    address_version = 249  # Marker for format 2
+    compressed = 0
+    plaintext_data: bytes = bytes((address_version, compressed))
     plaintext_data += bytes(
         pkh_from + signature + len_payload.to_bytes(4, byteorder="little") + payload
     )
@@ -171,10 +196,9 @@ def smsgEncrypt(
 
     smsg_hash = bytes((0,)) * 4
     smsg_nonce = bytes((0,)) * 4
-    smsg_flags = bytes((0,))
 
     m = hmac.new(key_m, digestmod="SHA256")
-    if smsg_version == SMSG_VERSION_BOUND:
+    if smsg_version in (SMSG_VERSION_BOUND, SMSG_VERSION_HEADER_SIGNED):
         m.update(
             smsg_version
             + smsg_flags
@@ -207,18 +231,37 @@ def smsgEncrypt(
         + ciphertext
     )
 
-    target: int = uint256_from_compact(difficulty_target)
-    for i in range(1000000):
-        pow_hash = smsgGetPOWHash(smsg_message)
-        if uint256_from_str(pow_hash) > target:
-            smsg_nonce = (int.from_bytes(smsg_nonce, byteorder="little") + 1).to_bytes(
-                4, byteorder="little"
-            )
-            smsg_message = pow_hash[:4] + smsg_nonce + smsg_message[8:]
-            continue
-        smsg_message = pow_hash[:4] + smsg_message[4:]
+    if difficulty_target is None:
         return smsg_message
+    return smsgSetPOW(smsg_message, difficulty_target)
+
+
+def smsgSetPOW(smsg_message: bytes, difficulty_target: int, abort=None) -> bytes:
+    ensure(len(smsg_message) > SMSG_HDR_LEN, "smsg_message shorter than header")
+    target: int = smsgTargetFromCompact(difficulty_target)
+    rest = memoryview(smsg_message)[8:]
+    for nonce in range(1 << 32):
+        if abort is not None and nonce & 0xFFFF == 0 and abort.is_set():
+            raise ValueError("Proof of work stopped.")
+        nonce_bytes: bytes = nonce.to_bytes(4, byteorder="little")
+        m = hmac.new(nonce_bytes * 8, nonce_bytes, "SHA256")
+        m.update(rest)
+        pow_hash: bytes = m.digest()
+        if uint256_from_str(pow_hash) <= target:
+            return pow_hash[:4] + nonce_bytes + smsg_message[8:]
     raise ValueError("Failed to set POW hash.")
+
+
+def smsgSendWorkAboveLimit(
+    max_send_work: int, difficulty_target: int, min_difficulty: int
+) -> bool:
+    # As Particl's SendWorkAboveLimit: max_send_work is a multiple of the work at the floor, 0 for no limit
+    if max_send_work == 0:
+        return False
+    floor_target: int = smsgTargetFromCompact(
+        min_difficulty - SMSG_DIFFICULTY_MAX_DELTA
+    )
+    return smsgTargetFromCompact(difficulty_target) < floor_target // max_send_work
 
 
 def smsgDecrypt(
@@ -248,7 +291,7 @@ def smsgDecrypt(
 
     smsg_version: bytes = bytes(encrypted_message[8:10])
     m = hmac.new(key_m, digestmod="SHA256")
-    if smsg_version == SMSG_VERSION_BOUND:
+    if smsg_version in (SMSG_VERSION_BOUND, SMSG_VERSION_HEADER_SIGNED):
         m.update(encrypted_message[8:72])
         m.update(encrypted_message[104:])
     else:
@@ -260,22 +303,36 @@ def smsgDecrypt(
     ensure(mac == mac_calculated, "Mismatched MAC")
 
     plaintext = aes_decrypt(ciphertext, key_e, smsg_iv)
+    if smsg_version == SMSG_VERSION_HEADER_SIGNED:
+        # A field the signature leaves out may not vary, or one signature would make many messages
+        padded = AES.new(key_e, AES.MODE_CBC, smsg_iv).decrypt(ciphertext)
+        ensure(aes_pad(plaintext) == padded, "Non-canonical 2.3 padding")
+        ensure(plaintext[:2] == bytes((249, 0)), "2.3 needs payload format 2")
+        ensure(
+            int.from_bytes(plaintext[87:91], "little") == len(plaintext) - 91,
+            "Non-canonical 2.3 length",
+        )
+        signature_2_3 = plaintext[22:87]
+        ensure(31 <= signature_2_3[0] <= 34, "Non-canonical 2.3 recovery byte")
+        ensure(
+            int.from_bytes(signature_2_3[33:65], "big") <= SECP256K1_ORDER_HALF,
+            "Non-canonical 2.3 signature s",
+        )
 
-    ofs: int = 0
-    version = plaintext[0]
-    if version == 249:
-        compressed = plaintext[1]
-        ensure(compressed == 0, "Compressed flag is set with version 249")
-        ofs += 1
-
-    ofs += 1
+    ensure(plaintext[0] == 249, "Unknown payload format")
+    ensure(plaintext[1] == 0, "Compressed flag is set with version 249")
+    ofs: int = 2
     pkh_from = plaintext[ofs : ofs + 20]
     ofs += 20
     signature = plaintext[ofs : ofs + 65]
     ofs += 65
     ofs += 4
     payload = plaintext[ofs:]
-    if smsg_version == SMSG_VERSION_BOUND:
+    if smsg_version == SMSG_VERSION_HEADER_SIGNED:
+        payload_hash: bytes = headerSignedHash(
+            encrypted_message[8:72], PublicKey.from_secret(privkey_to).format(), payload
+        )
+    elif smsg_version == SMSG_VERSION_BOUND:
         payload_hash: bytes = boundHash(
             smsg_timestamp, PublicKey.from_secret(privkey_to).format(), payload
         )

@@ -12,7 +12,7 @@ import time
 from contextlib import contextmanager
 from enum import IntEnum, auto
 
-CURRENT_DB_VERSION = 43
+CURRENT_DB_VERSION = 47
 CURRENT_DB_DATA_VERSION = 11
 
 
@@ -505,6 +505,8 @@ class XmrSwap(Table):
 
     msg_split_info = Column("string")
 
+    index = Index("xmr_swaps_bid_id_index", "bid_id")
+
     def getMsgSplitInfo(self):
         if self.msg_split_info is None:
             return 16000, 17000
@@ -555,6 +557,8 @@ class EvmXmrSwap(Table):
     evm_spend_tx_id = Column("blob")
     evm_refund_tx_id = Column("blob")
     b_lock_tx_id = Column("blob")
+
+    index = Index("evm_xmr_swaps_bid_id_index", "bid_id")
 
     getMsgSplitInfo = XmrSwap.getMsgSplitInfo
 
@@ -607,6 +611,7 @@ class XmrSplitData(Table):
     dleag = Column("blob")
     created_at = Column("integer")
     parent_msg_id = Column("blob")
+    smsg_version = Column("blob")
 
     index = Index("xmr_split_data_bid_id_index", "bid_id")
 
@@ -746,6 +751,22 @@ class MessageLink(Table):
     msg_type = Column("integer")
     msg_sequence = Column("integer")
     msg_id = Column("blob")
+
+
+class SmsgSendQueue(Table):
+    __tablename__ = "smsg_send_queue"
+
+    record_id = Column("integer", primary_key=True, autoincrement=True)
+    created_at = Column("integer")
+    linked_type = Column("integer")
+    linked_id = Column("blob")
+    addr_from = Column("string")
+    message_nets = Column("string")
+    smsg = Column("blob")  # Built, without its proof of work
+    last_error = Column("string")
+    portal_network_from = Column(
+        "integer"
+    )  # Through a portal into SMSG, reached on this network
 
 
 class CheckedBlock(Table):
@@ -1071,10 +1092,13 @@ class DBMethods:
             return self._db_con.cursor()
 
         self.mxDB.acquire()
+        try:
+            self._db_con = sqlite3.connect(self.sqlite_file)
+            self._db_con.execute("PRAGMA busy_timeout = 30000")
+        except BaseException:
+            self.mxDB.release()
+            raise
         self._db_lock_depth = 1
-        self._db_con = sqlite3.connect(self.sqlite_file)
-
-        self._db_con.execute("PRAGMA busy_timeout = 30000")
         return self._db_con.cursor()
 
     def getNewDBCursor(self):

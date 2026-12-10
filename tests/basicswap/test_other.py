@@ -3362,6 +3362,10 @@ class Test(unittest.TestCase):
         sc._portal_time_valid = 30 * 60
         sc._max_known_portals = 20
         sc._have_smsg_rpc = False
+        sc.chain = "mainnet"
+        sc._smsg_max_send_work = 127
+        sc.smsgWorkAboveLimit = lambda d: BSXNetwork.smsgWorkAboveLimit(sc, d)
+        sc.smsgDifficultyUsable = lambda d: BSXNetwork.smsgDifficultyUsable(sc, d)
 
         cursor = sc.openDB()
         try:
@@ -3389,11 +3393,606 @@ class Test(unittest.TestCase):
                 ).fetchone()[0]
 
             assert offer_portal("portal_1", 0x1EFFFFFF) == 1
-            assert offer_portal("portal_2", 0x1E0FFFFF) == 1
-            assert offer_portal("portal_3", 0x1E3FFFFF) == 2
-            assert offer_portal("portal_4", 0) == 2
+            # About 8 and 2 times the floor's work, within smsg_max_send_work
+            assert offer_portal("portal_2", 0x1E0FFFFF) == 2
+            assert offer_portal("portal_3", 0x1E3FFFFF) == 3
+            assert offer_portal("portal_4", 0) == 3
+            assert offer_portal("portal_5", 0x1E800000) == 3
+            # Just past and at 127 times the floor's work
+            assert offer_portal("portal_6", 0x1E00FFFF) == 3
+            assert offer_portal("portal_7", 0x1E010000) == 4
+
+            def pick(addr_portal: str):
+                return BSXNetwork.pickPortal(
+                    sc,
+                    [
+                        portal
+                        for portal in sc.known_portals[MessageNetworks.SMSG][
+                            MessageNetworks.SIMPLEX
+                        ]
+                        if portal.address_from == addr_portal
+                    ],
+                )
+
+            # A known portal's refresh past the limit is stored, so the stale difficulty is not used
+            assert pick("portal_2") is not None
+            assert offer_portal("portal_2", 0x1E00FFFF) == 4
+            assert (
+                cursor.execute(
+                    "SELECT smsg_difficulty FROM network_portals WHERE address_from = 'portal_2'"
+                ).fetchone()[0]
+                == 0x1E00FFFF
+            )
+            assert pick("portal_2") is None
+            assert pick("portal_7") is not None
         finally:
             sc.closeDB(cursor)
+
+    def test_portal_send_difficulty(self):
+        from types import SimpleNamespace
+        from basicswap.network.bsx_network import BSXNetwork
+
+        sc = BasicSwap.__new__(BasicSwap)
+        sc.chain = "mainnet"
+        sc._smsg_max_send_work = 127
+        own = {"difficulty": 0x1EFFFFFF}
+        sc.callrpc = lambda method, params: own["difficulty"]
+
+        def portal_difficulty(advertised: int) -> int | None:
+            return BSXNetwork.portalSendDifficulty(
+                sc, SimpleNamespace(smsg_difficulty=advertised)
+            )
+
+        sc._have_smsg_rpc = False
+        assert portal_difficulty(0x1E3FFFFF) == 0x1E3FFFFF
+        assert portal_difficulty(0x1E010000) == 0x1E010000
+        assert portal_difficulty(0x1E00FFFF) is None
+        assert portal_difficulty(0) is None
+
+        sc._have_smsg_rpc = True
+        own["difficulty"] = 0x1E200000
+        # Within twice the work of this node's particld either way
+        assert portal_difficulty(0x1E180000) == 0x1E180000
+        assert portal_difficulty(0x1E100000) == 0x1E100000
+        assert portal_difficulty(0x1E400000) == 0x1E400000
+        # Further out either way, this node's particld is used
+        assert portal_difficulty(0x1E0FFFFF) == 0x1E200000
+        assert portal_difficulty(0x1E400001) == 0x1E200000
+        # This node's particld past smsg_max_send_work
+        own["difficulty"] = 0x1E00FFFF
+        assert portal_difficulty(0x1E010000) == 0x1E010000
+        assert portal_difficulty(0x1E3FFFFF) is None
+
+    def test_portal_send_hashes_to_portal_difficulty(self):
+        import hmac as hmac_mod
+        import sqlite3
+        import time
+        from types import SimpleNamespace
+        from unittest import mock
+        from coincurve import PrivateKey
+        from basicswap.basicswap_util import MessageNetworks
+        from basicswap.contrib.test_framework.messages import uint256_from_str
+        from basicswap.network.bsx_network import BSXNetwork
+        from basicswap.util.smsg import (
+            SMSG_VERSION_LEGACY,
+            smsgEncrypt,
+            smsgGetID,
+            smsgSetPOW,
+            smsgTargetFromCompact,
+        )
+
+        k_from, k_to = PrivateKey(), PrivateKey()
+        now = int(time.time())
+
+        def pow_meets(msg: bytes, difficulty: int) -> bool:
+            nonce = msg[4:8]
+            m = hmac_mod.new(nonce * 8, nonce, "SHA256")
+            m.update(msg[8:])
+            pow_hash = m.digest()
+            return pow_hash[:4] == msg[:4] and uint256_from_str(
+                pow_hash
+            ) <= smsgTargetFromCompact(difficulty)
+
+        class Node(DBMethods, BSXNetwork):
+            def __init__(self, sqlite_file):
+                self.sqlite_file = sqlite_file
+                self.mxDB = threading.RLock()
+                self.log = BSXLogger("test")
+                self.chain = "mainnet"
+                self._smsg_max_send_work = 127
+                self._have_smsg_rpc = False
+                self.delay_event = threading.Event()
+                self._smsg_send_event = threading.Event()
+                self.active_networks = [
+                    {"type": "nostr", "bridged": [{"type": "smsg"}]}
+                ]
+                self.known_portals = {}
+                self.portal_sent = []
+
+            def getTime(self):
+                return now
+
+            def logD(self, category, msg):
+                pass
+
+            def logIDM(self, msg_id):
+                return msg_id.hex()
+
+            def usePortal(self, portal, smsg, addr_from, forward_to, cursor):
+                self.portal_sent.append(smsg)
+
+        portal = SimpleNamespace(
+            time_start=now,
+            time_valid=1800,
+            num_issues=0,
+            smsg_difficulty=0x1E3FFFFF,
+            address_from="portal_addr",
+        )
+        sent, rehashed = [], []
+
+        def fake_send_nostr(
+            self, network, addr_from, addr_to, payload, *args, **kwargs
+        ):
+            msg = smsgEncrypt(
+                k_from.secret,
+                k_to.public_key.format(),
+                payload,
+                difficulty_target=kwargs["difficulty_target"],
+            )
+            sent.append(msg)
+            return smsgGetID(msg), msg
+
+        def record_set_pow(smsg_message, difficulty_target, abort=None):
+            rehashed.append(difficulty_target)
+            return smsgSetPOW(smsg_message, difficulty_target, abort)
+
+        patches = (
+            mock.patch("basicswap.network.bsx_network.sendNostrMsg", fake_send_nostr),
+            mock.patch("basicswap.network.bsx_network.smsgSetPOW", record_set_pow),
+        )
+
+        def send(smsg_difficulty) -> bytes:
+            sent.clear()
+            rehashed.clear()
+            node.portal_sent.clear()
+            cursor = node.openDB()
+            try:
+                with patches[0], patches[1]:
+                    return BSXNetwork.sendToNetworks(
+                        node,
+                        "addr_from",
+                        "addr_to",
+                        "00" * 20,
+                        3600,
+                        cursor,
+                        None,
+                        False,
+                        [],
+                        None,
+                        SMSG_VERSION_LEGACY,
+                        smsg_difficulty,
+                    )
+            finally:
+                node.closeDB(cursor)
+
+        def process() -> None:
+            rehashed.clear()
+            node.portal_sent.clear()
+            with patches[0], patches[1]:
+                node.processSmsgSendQueue()
+
+        def rows() -> list:
+            cursor = node.openDB()
+            try:
+                return cursor.execute(
+                    "SELECT portal_network_from, last_error FROM smsg_send_queue"
+                ).fetchall()
+            finally:
+                node.closeDB(cursor, commit=False)
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            sqlite_file = os.path.join(tmp_dir, "portal.sqlite")
+            con = sqlite3.connect(sqlite_file)
+            create_db_(con, logging.getLogger())
+            con.close()
+            node = Node(sqlite_file)
+            node.known_portals = {
+                MessageNetworks.NOSTR: {MessageNetworks.SMSG: [portal]}
+            }
+
+            # Nothing is hashed for the portal or sent to it on the calling thread
+            message_id = send(0x1EFFFFFF)
+            assert len(sent) == 1 and rehashed == [] and node.portal_sent == []
+            assert rows() == [(MessageNetworks.NOSTR, None)]
+
+            # The send queue hashes it to the portal's difficulty under the same id
+            process()
+            assert rehashed == [0x1E3FFFFF] and len(node.portal_sent) == 1
+            assert smsgGetID(node.portal_sent[0]) == message_id == smsgGetID(sent[0])
+            assert node.portal_sent[0][8:] == sent[0][8:]
+            assert pow_meets(node.portal_sent[0], 0x1E3FFFFF)
+            assert rows() == []
+
+            # A portal past smsg_max_send_work holds the message until a usable one is known
+            portal.smsg_difficulty = 0x1E00FFFF
+            send(0x1EFFFFFF)
+            process()
+            assert node.portal_sent == []
+            assert len(rows()) == 1 and "no usable portal" in rows()[0][1]
+            portal.smsg_difficulty = 0x1E3FFFFF
+            process()
+            assert len(node.portal_sent) == 1 and rows() == []
+
+            # A portal to another network takes the envelope as it is, without asking particld
+            node.active_networks = [{"type": "nostr", "bridged": [{"type": "simplex"}]}]
+            node.known_portals = {
+                MessageNetworks.NOSTR: {MessageNetworks.SIMPLEX: [portal]}
+            }
+            node._have_smsg_rpc = True
+            node.callrpc = mock.Mock(side_effect=AssertionError("particld asked"))
+            for smsg_difficulty in (0x1EFFFFFF, None):
+                send(smsg_difficulty)
+                assert rehashed == [] and rows() == []
+                assert len(node.portal_sent) == 1 and node.portal_sent[0] == sent[0]
+
+    def test_smsg_pow_without_smsg(self):
+        from basicswap.network.bsx_network import BSXNetwork
+
+        sc = BasicSwap.__new__(BasicSwap)
+        sc.log = BSXLogger("test")
+        sc._have_smsg_rpc = False
+        sc.getMessageRoute = lambda *args, **kwargs: None
+        sent_difficulty = []
+        sc.sendToNetworks = lambda *args: sent_difficulty.append(args[10])
+
+        def difficulty_sent(pow_without_smsg: bool, networks: list, message_nets):
+            sc._smsg_pow_without_smsg = pow_without_smsg
+            sc.active_networks = networks
+            sent_difficulty.clear()
+            BSXNetwork.sendMessage(
+                sc, "addr_from", "addr_to", "00", 3600, None, message_nets=message_nets
+            )
+            return sent_difficulty[0]
+
+        nostr_only = [{"type": "nostr"}]
+        nostr_bridged = [{"type": "nostr", "bridged": [{"type": "smsg"}]}]
+        assert difficulty_sent(True, nostr_only, None) == 0x1EFFFFFF
+        assert difficulty_sent(False, nostr_only, None) is None
+        # A portal carries it into SMSG
+        assert difficulty_sent(False, nostr_bridged, None) == 0x1EFFFFFF
+        assert difficulty_sent(False, nostr_bridged, "nostr,b.smsg") == 0x1EFFFFFF
+        assert difficulty_sent(False, nostr_bridged, "nostr") is None
+        assert difficulty_sent(True, nostr_bridged, "nostr") == 0x1EFFFFFF
+
+        sc._smsg_pow_without_smsg = True
+        assert BSXNetwork.routeSmsgDifficulty(sc) == 0x1EFFFFFF
+        sc._smsg_pow_without_smsg = False
+        assert BSXNetwork.routeSmsgDifficulty(sc) is None
+
+    def test_participate_spend_without_secret(self):
+        import collections
+        from types import SimpleNamespace
+        from basicswap.basicswap_util import (
+            ActionTypes,
+            DebugTypes,
+            EventLogTypes,
+            TxStates,
+        )
+
+        refund = bytes.fromhex("01" * 60)
+        refund_txid = "aa" * 32
+        bid_id = bytes((7,)) * 28
+
+        def run(was_sent: bool, spend_txid: str, secret, sc=None):
+            if sc is None:
+                sc = BasicSwap.__new__(BasicSwap)
+                sc.log = BSXLogger("test")
+                sc._unread_ptx_spends = collections.deque([], maxlen=1000)
+                sc.events, sc.states, sc.actions, sc.unwatched = [], [], [], []
+            bid = SimpleNamespace(
+                bid_id=bid_id,
+                was_sent=was_sent,
+                participate_txn_refund=refund,
+                participate_tx=SimpleNamespace(
+                    txid=bytes((9,)) * 32, spend_txid=None, spend_n=None
+                ),
+                debug_ind=DebugTypes.NONE,
+                recovered_secret=None,
+                setPTxState=sc.states.append,
+            )
+            sc.swaps_in_progress = {
+                bid_id: (bid, SimpleNamespace(coin_to=int(Coins.BTC)))
+            }
+            sc.extractSecret = lambda coin, bid, spend_in: secret
+            sc.ci = lambda coin: SimpleNamespace(
+                getTxid=lambda tx: bytes.fromhex(refund_txid)
+            )
+            sc.logEvent = lambda *args: sc.events.append(args[2])
+            sc.logBidEvent = lambda *args: sc.events.append(args[1])
+            sc.removeWatchedOutput = lambda *args: sc.unwatched.append(args)
+            sc.createAction = lambda delay, action_type, linked_id: sc.actions.append(
+                action_type
+            )
+            sc.get_short_delay_event_seconds = lambda: 1
+            sc.saveBid = lambda bid_id, bid: None
+            BasicSwap.participateTxnSpent(sc, bid_id, spend_txid, 0, {"vin": [{}]})
+            return sc, bid
+
+        # The buyer's own refund
+        sc, bid = run(True, refund_txid, None)
+        assert sc.states == [TxStates.TX_REFUNDED] and len(sc.unwatched) == 1
+        assert bid.participate_tx.spend_txid == bytes.fromhex(refund_txid)
+
+        # Any other spend must show the secret, else it is checked again
+        sc, bid = run(True, "bb" * 32, None)
+        assert sc.states == [] and sc.unwatched == [] and sc.actions == []
+        assert bid.participate_tx.spend_txid is None
+        run(True, "bb" * 32, None, sc)
+        assert sc.events.count(EventLogTypes.SYSTEM_WARNING) == 1
+
+        sc, bid = run(True, "bb" * 32, b"s" * 32)
+        assert sc.states == [TxStates.TX_REDEEMED]
+        assert sc.actions == [ActionTypes.REDEEM_ITX] and len(sc.unwatched) == 1
+
+        # The seller sees the buyer's refund, which carries no secret
+        sc, bid = run(False, "bb" * 32, None)
+        assert sc.states == [TxStates.TX_REFUNDED] and len(sc.unwatched) == 1
+
+    def test_smsg_send_refusal(self):
+        from basicswap.util import TemporaryError
+
+        sc = BasicSwap.__new__(BasicSwap)
+        sc.getPubkeyForAddress = lambda cursor, addr: bytes(33)
+        sc.debug_logs = False
+        sc.num_smsg_messages_sent = 0
+
+        def refused(error):
+            sc.callrpc = lambda method, params: {
+                "result": "Send failed.",
+                "error": error,
+            }
+            with self.assertRaises(ValueError) as cm:
+                sc.sendSmsg("addr_from", "addr_to", "00", 3600)
+            assert error in str(cm.exception)
+            return cm.exception
+
+        for error in ("Difficulty above maxSendWork", "Difficulty target is zero"):
+            e = refused(error)
+            assert isinstance(e, TemporaryError)
+            assert sc.is_transient_error(e)
+        e = refused("Public key not in database")
+        assert not isinstance(e, TemporaryError)
+        assert not sc.is_transient_error(e)
+        assert sc.num_smsg_messages_sent == 0
+
+    def test_smsg_target_from_compact(self):
+        from coincurve import PrivateKey
+        from basicswap.util.smsg import (
+            smsgEncrypt,
+            smsgGetPOWHash,
+            smsgTargetFromCompact,
+        )
+
+        assert smsgTargetFromCompact(0x1EFFFFFF) == 0x7FFFFF << 216
+        assert smsgTargetFromCompact(0x1EFF0000) == 0x7F0000 << 216
+        assert smsgTargetFromCompact(0x1E800000) == 0
+        assert smsgTargetFromCompact(0x1F0FFFFF) == 0x0FFFFF << 224
+        assert smsgTargetFromCompact(0x2100FFFF) == 0xFFFF << 240
+        assert smsgTargetFromCompact(0x22FFFFFF) == 0xFF << 248
+        assert smsgTargetFromCompact(0x02012345) == 0x0123
+
+        # A 24 bit mantissa decode stops at a hash above Particl's target for these inputs
+        smsg = smsgEncrypt(
+            bytes.fromhex("01" * 32),
+            PrivateKey(bytes.fromhex("02" * 32)).public_key.format(),
+            b"smsg pow 0",
+            smsg_timestamp=1800000000,
+            deterministic=True,
+            difficulty_target=0x1EFF0000,
+        )
+        assert uint256_from_str(smsgGetPOWHash(smsg)) <= 0x7F0000 << 216
+
+    def test_smsg_build_then_hash(self):
+        from coincurve import PrivateKey
+        from basicswap.util.smsg import (
+            smsgEncrypt,
+            smsgGetID,
+            smsgSendWorkAboveLimit,
+            smsgSetPOW,
+        )
+
+        args = (
+            bytes.fromhex("01" * 32),
+            PrivateKey(bytes.fromhex("02" * 32)).public_key.format(),
+            b"smsg build then hash",
+        )
+        kwargs = {"smsg_timestamp": 1800000000, "deterministic": True}
+        built = smsgEncrypt(*args, difficulty_target=None, **kwargs)
+        assert built[:8] == bytes(8)
+        hashed = smsgEncrypt(*args, difficulty_target=0x1EFF0000, **kwargs)
+        assert smsgSetPOW(built, 0x1EFF0000) == hashed
+        assert smsgGetID(built) == smsgGetID(hashed)
+
+        stop = threading.Event()
+        stop.set()
+        with self.assertRaises(ValueError):
+            smsgSetPOW(built, 0x1EFF0000, stop)
+
+        # Particl's SendWorkAboveLimit on mainnet: a send compact of 0x1E810000 is 127 times the floor's work
+        assert smsgSendWorkAboveLimit(127, 0x1E810000, 0x1EFFFFFF) is False
+        assert smsgSendWorkAboveLimit(127, 0x1E80FFFF, 0x1EFFFFFF) is True
+        assert smsgSendWorkAboveLimit(127, 0x1E81007E, 0x1EFFFFFF) is False
+        assert smsgSendWorkAboveLimit(0, 0x1E800001, 0x1EFFFFFF) is False
+
+    def test_smsg_send_queue(self):
+        import sqlite3
+        import time
+        from coincurve import PrivateKey
+        from basicswap.basicswap_util import EventLogTypes
+        from basicswap.db import Concepts
+        from basicswap.network.bsx_network import BSXNetwork
+        from basicswap.util import TemporaryError
+        from basicswap.util.smsg import (
+            SMSG_VERSION_LEGACY,
+            smsgGetID,
+            smsgGetPOWHash,
+            smsgTargetFromCompact,
+        )
+
+        class Log:
+            def warning(self, msg):
+                pass
+
+            def debug(self, msg):
+                pass
+
+            def error(self, msg):
+                raise AssertionError(msg)
+
+            def id(self, b):
+                return b.hex()
+
+        class Node(DBMethods, BSXNetwork):
+            logEvent = BasicSwap.logEvent
+            logBidEvent = BasicSwap.logBidEvent
+
+            def __init__(self, sqlite_file):
+                self.sqlite_file = sqlite_file
+                self.mxDB = threading.RLock()
+                self.log = Log()
+                self.chain = "regtest"
+                self.debug = False
+                self.delay_event = threading.Event()
+                self._smsg_send_event = threading.Event()
+                self._smsg_max_send_work = 127
+                self.active_networks = [{"type": "smsg"}]
+                self.known_portals = {}
+                self.num_smsg_messages_sent = 0
+                self.now = int(time.time())
+                self.difficulty = 0x1F0F0000  # Regtest's floor, as a send compact
+                self.refuse_import = set()
+                self.imported = []
+
+            def getTime(self):
+                return self.now
+
+            def logD(self, category, msg):
+                pass
+
+            def logIDM(self, msg_id):
+                return msg_id.hex()
+
+            def notifyBidChanged(self, bid_id):
+                pass
+
+            def getPrivkeyForAddress(self, cursor, addr):
+                return bytes.fromhex("03" * 32)
+
+            def getPubkeyForAddress(self, cursor, addr):
+                return PrivateKey(bytes.fromhex("04" * 32)).public_key.format()
+
+            def callrpc(self, method, params=[], wallet=None, timeout=10):
+                if method == "getblockchaininfo":
+                    return {"time": self.now}
+                if method == "smsggetdifficulty":
+                    return self.difficulty
+                if method == "smsgimport":
+                    smsg = bytes.fromhex(params[0])
+                    if smsgGetID(smsg) in self.refuse_import:
+                        raise ValueError("import refused")
+                    self.imported.append(smsg)
+                    return {}
+                raise AssertionError(method)
+
+        def events():
+            cursor = node.openDB()
+            try:
+                return cursor.execute(
+                    "SELECT linked_id, event_type, event_msg FROM eventlog ORDER BY event_id"
+                ).fetchall()
+            finally:
+                node.closeDB(cursor, commit=False)
+
+        def queued():
+            cursor = node.openDB()
+            try:
+                return [
+                    r[0]
+                    for r in cursor.execute("SELECT linked_id FROM smsg_send_queue")
+                ]
+            finally:
+                node.closeDB(cursor, commit=False)
+
+        def queue(bid_id, difficulty=None):
+            cursor = node.openDB()
+            try:
+                return node.queueSmsg(
+                    "addr_from",
+                    "addr_to",
+                    "aa" * 20,
+                    3600,
+                    cursor,
+                    Concepts.BID,
+                    bid_id,
+                    None,
+                    False,
+                    None,
+                    SMSG_VERSION_LEGACY,
+                    node.difficulty if difficulty is None else difficulty,
+                )
+            finally:
+                node.closeDB(cursor)
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            sqlite_file = os.path.join(tmp_dir, "queue.sqlite")
+            con = sqlite3.connect(sqlite_file)
+            create_db_(con, logging.getLogger())
+            con.close()
+            node = Node(sqlite_file)
+            bid_a, bid_b = bytes((1,)) * 28, bytes((2,)) * 28
+
+            with self.assertRaises(TemporaryError):
+                queue(bid_a, difficulty=0x1F001000)
+            assert queued() == []
+
+            id_a = queue(bid_a)
+            id_b = queue(bid_b)
+            node.refuse_import = {id_a}
+            node.processSmsgSendQueue()
+            assert queued() == [bid_a]
+            assert [smsgGetID(m) for m in node.imported] == [id_b]
+            target = smsgTargetFromCompact(node.difficulty)
+            assert uint256_from_str(smsgGetPOWHash(node.imported[0])) <= target
+            assert events() == [
+                (bid_a, EventLogTypes.SMSG_SEND_FAILED, "import refused, retrying")
+            ]
+            node.processSmsgSendQueue()
+            assert len(events()) == 1
+
+            node.difficulty = 0x1F001000
+            node.processSmsgSendQueue()
+            assert queued() == [bid_a]
+            assert (
+                events()[-1][2] == "difficulty above smsg_max_send_work 127, retrying"
+            )
+
+            node.difficulty = 0x1F0F0000
+            node.refuse_import = set()
+            node.processSmsgSendQueue()
+            assert queued() == []
+            assert [smsgGetID(m) for m in node.imported] == [id_b, id_a]
+            assert node.num_smsg_messages_sent == 2
+
+            id_c = queue(bid_b)
+            node.now = int(time.time()) + 3600
+            node.processSmsgSendQueue()
+            assert queued() == []
+            assert id_c not in [smsgGetID(m) for m in node.imported]
+            assert events()[-1] == (
+                bid_b,
+                EventLogTypes.SMSG_SEND_FAILED,
+                "expired before it was sent",
+            )
 
     def test_db_savepoint(self):
         db_test = DBMethods()
@@ -4090,25 +4689,64 @@ class Test(unittest.TestCase):
         )
         bid = Bid()
         bid.initiate_tx = SwapTx(script=script)
-        sig = "30" + "44" * 70
-        pubkey = "02" + "11" * 32
+        sig = bytes.fromhex("30" + "44" * 70 + "01")
+        pubkey = bytes.fromhex("02" + "11" * 32)
+        signature_shaped = [sig]
 
         def script_sig(*items) -> dict:
-            return {"scriptSig": {"asm": " ".join(items)}}
+            # As the daemon prints a push passing the signature encoding check
+            def asm(item) -> str:
+                if isinstance(item, int):
+                    return str(item)
+                if item in signature_shaped:
+                    return item[:-1].hex() + "[ALL]"
+                return item.hex()
 
-        redeem = script_sig(sig + "[ALL]", pubkey, secret.hex(), "1", script.hex())
+            return {
+                "scriptSig": {
+                    "asm": " ".join(asm(item) for item in items),
+                    "hex": CScript(list(items)).hex(),
+                }
+            }
+
+        redeem = script_sig(sig, pubkey, secret, 1, script)
         self.assertEqual(sc.extractSecret(Coins.PIVX, bid, redeem), secret)
+        self.assertEqual(sc.extractSecret(Coins.DCR, bid, redeem), secret)
         # Valid in a block on chains where CLEANSTACK is only relay policy
         extra_push = script_sig(
-            "deadbeef", sig + "[ALL]", pubkey, secret.hex(), "1", script.hex()
+            bytes.fromhex("deadbeef"), sig, pubkey, secret, 1, script
         )
         self.assertEqual(sc.extractSecret(Coins.PIVX, bid, extra_push), secret)
-        refund = script_sig(sig + "[ALL]", pubkey, "0", script.hex())
+        refund = script_sig(sig, pubkey, 0, script)
         self.assertIsNone(sc.extractSecret(Coins.PIVX, bid, refund))
         witness = {
-            "txinwitness": [sig + "01", pubkey, secret.hex(), "01", script.hex()]
+            "txinwitness": [
+                sig.hex(),
+                pubkey.hex(),
+                secret.hex(),
+                "01",
+                script.hex(),
+            ]
         }
         self.assertEqual(sc.extractSecret(Coins.LTC, bid, witness), secret)
+
+        # The seller picks the secret, and 32 bytes can be a valid DER signature
+        der_secret = (
+            bytes.fromhex("301d020c")
+            + bytes([0x11] * 12)
+            + bytes.fromhex("020d")
+            + bytes([0x22] * 13)
+            + bytes.fromhex("01")
+        )
+        self.assertEqual(len(der_secret), 32)
+        signature_shaped.append(der_secret)
+        der_script = buildContractScript(
+            100, sha256(der_secret), secrets.token_bytes(20), secrets.token_bytes(20)
+        )
+        bid.initiate_tx = SwapTx(script=der_script)
+        der_redeem = script_sig(sig, pubkey, der_secret, 1, der_script)
+        self.assertIn("[ALL]", der_redeem["scriptSig"]["asm"].split(" ")[2])
+        self.assertEqual(sc.extractSecret(Coins.PIVX, bid, der_redeem), der_secret)
 
     def test_lock_tx_lookup_picks_the_output_with_the_amount(self):
         ci = self.ci_btc()
@@ -4449,6 +5087,10 @@ class Test(unittest.TestCase):
         sc._portal_time_valid = 30 * 60
         sc._max_known_portals = 2
         sc._forget_portals_after = 86400 * 7
+        sc.chain = "mainnet"
+        sc._smsg_max_send_work = 127
+        sc.smsgWorkAboveLimit = lambda d: BSXNetwork.smsgWorkAboveLimit(sc, d)
+        sc.smsgDifficultyUsable = lambda d: BSXNetwork.smsgDifficultyUsable(sc, d)
 
         cursor = sc.openDB()
         try:
@@ -4583,6 +5225,144 @@ class Test(unittest.TestCase):
                         )
             assert os.listdir(tmp_dir) == ["bitcoin"]
             assert not os.path.lexists(os.path.join(data_dir, "blocks", "up"))
+
+    def test_smsg_2_3(self):
+        import hmac
+
+        from Crypto.Cipher import AES
+
+        from basicswap.util.smsg import (
+            SMSG_VERSION_BOUND,
+            SMSG_VERSION_HEADER_SIGNED,
+            SMSG_VERSION_LEGACY,
+            aes_pad,
+            aes_unpad,
+            smsgDecrypt,
+            smsgEncrypt,
+        )
+
+        k_from = PrivateKey()
+        k_to = PrivateKey()
+        pubkey_to = k_to.public_key.format()
+        payload = bytes((1,)) + secrets.token_bytes(40)
+
+        for version in (
+            SMSG_VERSION_LEGACY,
+            SMSG_VERSION_BOUND,
+            SMSG_VERSION_HEADER_SIGNED,
+        ):
+            smsg = smsgEncrypt(k_from.secret, pubkey_to, payload, smsg_version=version)
+            assert smsg[8:10] == version
+            msg = smsgDecrypt(k_to.secret, smsg, output_dict=True)
+            assert msg["smsg_version"] == version
+            assert bytes.fromhex(msg["hex"]) == payload
+            assert bytes.fromhex(msg["pubkey_from"]) == k_from.public_key.format()
+
+        def rewrap(
+            smsg: bytes, change_plaintext=None, change_header=None, legacy_mac=False
+        ) -> bytes:
+            # What the holder of the recipient key can do: decrypt, change, encrypt and mac again
+            h = hashlib.sha512(k_to.ecdh(smsg[39:72])).digest()
+            key_e, key_m = h[:32], h[32:]
+            iv = smsg[23:39]
+            padded = AES.new(key_e, AES.MODE_CBC, iv).decrypt(smsg[108:])
+            if change_plaintext is not None:
+                padded = change_plaintext(padded)
+            ciphertext = AES.new(key_e, AES.MODE_CBC, iv).encrypt(padded)
+            header = bytearray(smsg[:108])
+            if change_header is not None:
+                change_header(header)
+            header[104:108] = len(ciphertext).to_bytes(4, "little")
+            mac_data = bytes(header[8:72]) + bytes(header[104:108]) + ciphertext
+            if legacy_mac:
+                mac_data = bytes(header[11:19]) + iv + ciphertext
+            header[72:104] = hmac.new(key_m, mac_data, "sha256").digest()
+            return bytes(header) + ciphertext
+
+        def unpadded(change):
+            def f(padded: bytes) -> bytes:
+                plaintext = bytearray(aes_unpad(padded))
+                change(plaintext)
+                return aes_pad(bytes(plaintext))
+
+            return f
+
+        def set_byte(ofs: int, value: int):
+            def f(p: bytearray) -> None:
+                p[ofs] = value
+
+            return f
+
+        def high_s(p: bytearray) -> None:
+            order = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141
+            s = int.from_bytes(p[55:87], "big")
+            p[55:87] = (order - s).to_bytes(32, "big")
+            p[22] = 31 + ((p[22] - 31) ^ 1)
+
+        def legacy_format(p: bytearray) -> None:
+            p[0:2] = bytes((0x38,))
+
+        def extra_pad_block(padded: bytes) -> bytes:
+            plaintext = aes_unpad(padded)
+            c = 16 - len(plaintext) % 16
+            return plaintext + bytes(c + 15) + bytes((c + 16,))
+
+        smsg = smsgEncrypt(
+            k_from.secret, pubkey_to, payload, smsg_version=SMSG_VERSION_HEADER_SIGNED
+        )
+        msg = smsgDecrypt(k_to.secret, rewrap(smsg), output_dict=True)
+        assert msg["msgid"] == smsgDecrypt(k_to.secret, smsg, output_dict=True)["msgid"]
+
+        h = hashlib.sha512(k_to.ecdh(smsg[39:72])).digest()
+        plaintext = aes_unpad(
+            AES.new(h[:32], AES.MODE_CBC, smsg[23:39]).decrypt(smsg[108:])
+        )
+        recovery_byte = plaintext[22]
+        length_byte = plaintext[87]
+        for name, change, error in (
+            (
+                "recovery byte + 8",
+                unpadded(set_byte(22, recovery_byte + 8)),
+                "recovery byte",
+            ),
+            (
+                "uncompressed key marker",
+                unpadded(set_byte(22, recovery_byte - 4)),
+                "recovery byte",
+            ),
+            ("high s", unpadded(high_s), "signature s"),
+            ("length field", unpadded(set_byte(87, length_byte + 1)), "length"),
+            ("byte past the length", unpadded(lambda p: p.append(0)), "length"),
+            ("compression flag", unpadded(set_byte(1, 1)), "payload format 2"),
+            ("legacy format", unpadded(legacy_format), "payload format 2"),
+            ("padding", extra_pad_block, "padding"),
+        ):
+            with self.assertRaisesRegex(ValueError, error, msg=name):
+                smsgDecrypt(k_to.secret, rewrap(smsg, change_plaintext=change))
+
+        legacy_smsg = smsgEncrypt(
+            k_from.secret, pubkey_to, payload, smsg_version=SMSG_VERSION_LEGACY
+        )
+        with self.assertRaisesRegex(ValueError, "Unknown payload format"):
+            smsgDecrypt(
+                k_to.secret,
+                rewrap(
+                    legacy_smsg,
+                    change_plaintext=unpadded(legacy_format),
+                    legacy_mac=True,
+                ),
+            )
+
+        def relabel_2_2(header: bytearray) -> None:
+            header[9] = 2
+
+        with self.assertRaisesRegex(ValueError, "Mismatched pubkeyhash from"):
+            smsgDecrypt(k_to.secret, rewrap(smsg, change_header=relabel_2_2))
+
+        ttl_changed = bytearray(smsg)
+        ttl_changed[19] ^= 1
+        with self.assertRaisesRegex(ValueError, "Mismatched MAC"):
+            smsgDecrypt(k_to.secret, bytes(ttl_changed))
 
 
 if __name__ == "__main__":

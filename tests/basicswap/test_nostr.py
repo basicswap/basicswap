@@ -388,16 +388,23 @@ class TestNostrInboundGates(unittest.TestCase):
             del offered[:n]
             return chunk
 
-        fb = BoundedFrameBuffer(recv, True, MAX_WS_FRAME_LEN)
+        dropped = []
+        fb = BoundedFrameBuffer(
+            recv, True, MAX_WS_FRAME_LEN, lambda: dropped.append(True)
+        )
         with self.assertRaisesRegex(WebSocketPayloadException, "Frame too large"):
             fb.recv_frame()
         assert sum(requested) <= len(header)
+        assert dropped == [True]
 
         payload = b"a" * 200
         offered = bytearray(bytes([0x81, 126]) + struct.pack(">H", 200) + payload)
-        fb = BoundedFrameBuffer(recv, True, MAX_WS_FRAME_LEN)
+        fb = BoundedFrameBuffer(
+            recv, True, MAX_WS_FRAME_LEN, lambda: dropped.append(True)
+        )
         frame = fb.recv_frame()
         assert frame.data == payload
+        assert dropped == [True]
 
         cf = BoundedContinuousFrame(False, True, 1000)
         first = ABNF(0, 0, 0, 0, ABNF.OPCODE_TEXT, 0, b"x" * 600)
@@ -1611,6 +1618,98 @@ class TestNetworkSettings(BasicSwapFixture):
         assert mock_send.call_count == 1
         assert mock_send.call_args.kwargs["sign_privkey"] == route_privkey.secret
 
+    def test_send_header_signed_smsg_version(self):
+        from unittest import mock
+        from basicswap.util.smsg import (
+            SMSG_VERSION_HEADER_SIGNED,
+            SMSG_VERSION_LEGACY,
+            smsgDecrypt,
+            smsgEncrypt,
+            smsgGetID,
+        )
+
+        self.sc.active_networks = [{"type": "nostr", "client": None}]
+        for message_nets, header_signed, expect in (
+            ("nostr", True, SMSG_VERSION_HEADER_SIGNED),
+            ("nostr", False, SMSG_VERSION_LEGACY),
+            ("smsg,nostr", True, SMSG_VERSION_HEADER_SIGNED),
+            ("nostr,b.smsg", True, SMSG_VERSION_HEADER_SIGNED),
+            (None, True, SMSG_VERSION_HEADER_SIGNED),
+        ):
+            with (
+                mock.patch.object(self.sc, "getMessageRoute", return_value=None),
+                mock.patch(
+                    "basicswap.network.bsx_network.sendNostrMsg",
+                    return_value=(os.urandom(28), b""),
+                ) as mock_send,
+            ):
+                self.sc.sendMessage(
+                    "addr_a",
+                    "addr_b",
+                    "00",
+                    3600,
+                    None,
+                    message_nets=message_nets,
+                    header_signed=header_signed,
+                )
+            assert mock_send.call_args.kwargs["smsg_version"] == expect, (
+                message_nets,
+                header_signed,
+            )
+
+        def fake_callrpc(method, params=None, *args, **kwargs):
+            if method == "smsggetdifficulty":
+                return 0x1EFFFFFF
+            return {}
+
+        key_from, key_to = PrivateKey(), PrivateKey()
+        self.sc.active_networks = [{"type": "smsg"}]
+        for header_signed in (True, False):
+            with (
+                mock.patch.object(self.sc, "getMessageRoute", return_value=None),
+                mock.patch.object(self.sc, "callrpc", side_effect=fake_callrpc),
+                mock.patch.object(
+                    self.sc,
+                    "getPubkeyForAddress",
+                    return_value=key_to.public_key.format(),
+                ),
+                mock.patch.object(
+                    self.sc, "getPrivkeyForAddress", return_value=key_from.secret
+                ),
+                mock.patch.object(self.sc, "_have_smsg_rpc", True, create=True),
+            ):
+                msg_id = self.sc.sendMessage(
+                    "addr_a",
+                    "addr_b",
+                    "00",
+                    3600,
+                    None,
+                    message_nets="smsg",
+                    header_signed=header_signed,
+                )
+            cursor = self.sc.openDB()
+            try:
+                queued = cursor.execute(
+                    "SELECT smsg FROM smsg_send_queue ORDER BY record_id DESC LIMIT 1"
+                ).fetchone()[0]
+            finally:
+                self.sc.closeDB(cursor, commit=False)
+            assert smsgGetID(queued) == msg_id
+            assert queued[8:10] == (
+                SMSG_VERSION_HEADER_SIGNED if header_signed else SMSG_VERSION_LEGACY
+            )
+
+        privkey_from, privkey_to = PrivateKey(), PrivateKey()
+        smsg_msg = smsgEncrypt(
+            privkey_from.secret,
+            privkey_to.public_key.format(),
+            b"payload",
+            smsg_version=SMSG_VERSION_HEADER_SIGNED,
+        )
+        decrypted = smsgDecrypt(privkey_to.secret, smsg_msg, output_dict=True)
+        assert decrypted["smsg_version"] == SMSG_VERSION_HEADER_SIGNED
+        assert bytes.fromhex(decrypted["hex"]) == b"payload"
+
     def test_bridge_networks_setting(self):
         import basicswap.config as cfg
 
@@ -1989,7 +2088,10 @@ class TestNostrHandshake(BasicSwapFixture):
 
         now = self.sc.getTime()
         offer = SimpleNamespace(
-            offer_id=self.offer_id, addr_from=self.OFFER_ADDR, expire_at=now + 3600
+            offer_id=self.offer_id,
+            addr_from=self.OFFER_ADDR,
+            expire_at=now + 3600,
+            was_sent=True,
         )
         net_i = SimpleNamespace(pubkey=self.OFFERER_PUBKEY)
         req_data = {
@@ -2090,7 +2192,10 @@ class TestNostrHandshake(BasicSwapFixture):
 
         now = self.sc.getTime()
         offer = SimpleNamespace(
-            offer_id=self.offer_id, addr_from=self.OFFER_ADDR, expire_at=now + 3600
+            offer_id=self.offer_id,
+            addr_from=self.OFFER_ADDR,
+            expire_at=now + 3600,
+            was_sent=True,
         )
         net_i = SimpleNamespace(pubkey=self.OFFERER_PUBKEY)
         for bad_pubkey in ("zz" * 32, "ab" * 31, 12):
@@ -2486,7 +2591,6 @@ class TestSmsgReplayGates(BasicSwapFixture):
 
         msg = smsgDecrypt(k_to.secret, smsg, output_dict=True)
         msg["msg_net"] = "nostr"
-        self.sc._smsg_payload_version = 2
         with (
             mock.patch.object(self.sc, "ci"),
             mock.patch.object(self.sc, "validateSwapType"),

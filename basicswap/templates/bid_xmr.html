@@ -485,7 +485,7 @@ window.setupBidConfirmDialog = function() {
     if (showBidDetails) {
       message = 'Please review the bid details below and confirm if you want to proceed with this exchange.';
     } else {
-      message = `Are you sure you want to ${action.toLowerCase()} this bid?`;
+      message = 'The node will stop processing this swap, and nothing will be refunded automatically. Are you sure you want to abandon this bid?';
     }
 
     return showConfirmDialog(title, message, function() {

@@ -4,6 +4,7 @@
 # Distributed under the MIT software license, see the accompanying
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
 
+import math
 import time
 from abc import ABC, abstractmethod
 
@@ -604,13 +605,27 @@ class ElectrumBackend(WalletBackend):
         if (now - self._cached_fee_time.get(blocks, 0)) < self._fee_cache_ttl:
             return self._cached_fee[blocks]
 
-        fee = self._call("blockchain.estimatefee", [blocks])
-        if not fee or fee <= 0:
+        from basicswap.interface.electrumx import ElectrumError
+
+        try:
+            fee = self._call("blockchain.estimatefee", [blocks])
+        except ElectrumError as e:
+            if blocks in self._cached_fee:
+                return self._cached_fee[blocks]
+            raise TemporaryError(f"No fee estimate for {blocks} blocks: {e}")
+        if (
+            isinstance(fee, bool)
+            or not isinstance(fee, (int, float))
+            or not math.isfinite(fee)
+            or round(fee, 8) <= 0
+        ):
             # Secret-hash redeems fetch the rate when sent; a queued action retries a
             # TemporaryError, any other error fails the bid
             if blocks in self._cached_fee:
                 return self._cached_fee[blocks]
             raise TemporaryError(f"No fee estimate for {blocks} blocks")
+        # make_int refuses more than 8 decimals and servers can return float noise
+        fee = round(fee, 8)
         self._cached_fee[blocks] = fee
         self._cached_fee_time[blocks] = now
         return fee

@@ -16,6 +16,7 @@ import websocket
 from queue import Queue, Empty, Full
 
 from basicswap.util.smsg import (
+    SMSG_VERSION_LEGACY,
     smsgEncrypt,
     smsgDecrypt,
     smsgGetID,
@@ -28,6 +29,7 @@ from basicswap.util.address import (
     decodeWif,
 )
 from basicswap.basicswap_util import MessageNetworks
+from basicswap.util.logging import LogCategories as LC
 from basicswap.network.nostr.client import installFrameLimits
 
 MAX_RECV_QUEUE_SIZE: int = 5000
@@ -255,23 +257,23 @@ def encryptMsg(
     deterministic=False,
     difficulty_target=0x1EFFFFFF,
     pubkey_to: bytes = None,
+    smsg_version: bytes = SMSG_VERSION_LEGACY,
 ) -> bytes:
-    self.log.debug("encryptMsg")
+    self.logD(LC.NET, "encryptMsg")
 
     if pubkey_to is None:
         pubkey_to = self.getPubkeyForAddress(cursor, addr_to)
     privkey_from = self.getPrivkeyForAddress(cursor, addr_from)
 
-    payload_format: int = 2
     smsg_msg: bytes = smsgEncrypt(
         privkey_from,
         pubkey_to,
         payload,
         timestamp,
         deterministic,
-        payload_format,
         msg_valid,
         difficulty_target=difficulty_target,
+        smsg_version=smsg_version,
     )
 
     return smsg_msg
@@ -290,8 +292,9 @@ def sendSimplexMsg(
     to_contact_id: int = None,
     return_msg: bool = False,
     difficulty_target=0x1EFFFFFF,
+    smsg_version: bytes = SMSG_VERSION_LEGACY,
 ) -> bytes:
-    self.log.debug("sendSimplexMsg")
+    self.logD(LC.NET, "sendSimplexMsg")
 
     smsg_msg: bytes = encryptMsg(
         self,
@@ -303,6 +306,7 @@ def sendSimplexMsg(
         timestamp,
         deterministic,
         difficulty_target,
+        smsg_version=smsg_version,
     )
     smsg_id = smsgGetID(smsg_msg)
 

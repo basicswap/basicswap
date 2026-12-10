@@ -21,6 +21,8 @@ CERT_PINS_FILENAME = "electrum_cert_pins.json"
 MAX_RESPONSE_LEN: int = 10 * 1024 * 1024
 # Electrum keeps up to 100 requests in flight per server
 MAX_PIPELINED_SUBSCRIBES: int = 100
+# Core keeps block heights as signed 32-bit integers
+MAX_BLOCK_HEIGHT: int = 2**31 - 1
 TXID_LIST_METHODS = (
     "blockchain.scripthash.get_history",
     "blockchain.scripthash.listunspent",
@@ -45,6 +47,28 @@ def _has_valid_txids(method: str, result) -> bool:
         if not isinstance(txid, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", txid):
             return False
     return True
+
+
+def _valid_height(height) -> bool:
+    return (
+        isinstance(height, int)
+        and not isinstance(height, bool)
+        and 0 <= height <= MAX_BLOCK_HEIGHT
+    )
+
+
+def _valid_status(status) -> bool:
+    # A scripthash status is the hex sha256 of its history, or null for none
+    return status is None or (
+        isinstance(status, str) and re.fullmatch(r"[0-9a-fA-F]{64}", status) is not None
+    )
+
+
+def _check_statuses(conn, responses: list) -> list:
+    for resp in responses:
+        if "result" in resp and not _valid_status(resp["result"]):
+            conn._drop_misbehaving("scripthash.subscribe returned an invalid status")
+    return responses
 
 
 def _is_public_host(host: str) -> bool:
@@ -77,6 +101,10 @@ def _close_socket_safe(sock):
             sock.close()
         except Exception:
             pass
+
+
+class ElectrumError(Exception):
+    """An error reply, or a line that is not JSON, from an Electrum server."""
 
 
 class CertPinStore:
@@ -402,6 +430,8 @@ class ElectrumConnection:
         if method == "blockchain.scripthash.subscribe" and len(params) >= 2:
             scripthash = params[0]
             new_status = params[1]
+            if not _valid_status(new_status):
+                self._drop_misbehaving("scripthash notification with an invalid status")
             if scripthash in self._notification_callbacks:
                 try:
                     callback = self._notification_callbacks[scripthash]
@@ -411,7 +441,9 @@ class ElectrumConnection:
                         self._log.debug(f"Notification callback error: {e}")
         elif method == "blockchain.headers.subscribe" and len(params) >= 1:
             header = params[0]
-            height = header.get("height", 0)
+            height = header.get("height") if isinstance(header, dict) else None
+            if not _valid_height(height):
+                self._drop_misbehaving("header notification with an invalid height")
             if self._header_callback and height > 0:
                 try:
                     self._header_callback(height)
@@ -474,10 +506,13 @@ class ElectrumConnection:
                 buffer += data
                 while b"\n" in buffer:
                     line, buffer = buffer.split(b"\n", 1)
-                    response = json.loads(line.decode())
+                    try:
+                        response = json.loads(line.decode())
+                    except ValueError:
+                        raise ElectrumError(f"Unreadable reply: {line[:100]}")
                     if response.get("id") == expected_id:
                         if "error" in response and response["error"]:
-                            raise Exception(f"Electrum error: {response['error']}")
+                            raise ElectrumError(f"Electrum error: {response['error']}")
                         return response.get("result")
                     elif "method" in response:
                         self._handle_notification(response)
@@ -489,7 +524,7 @@ class ElectrumConnection:
         try:
             response = self._response_queues[expected_id].get(timeout=timeout)
             if "error" in response and response["error"]:
-                raise Exception(f"Electrum error: {response['error']}")
+                raise ElectrumError(f"Electrum error: {response['error']}")
             return response.get("result")
         except queue.Empty:
             raise TemporaryError("Request timed out")
@@ -1099,11 +1134,14 @@ class ElectrumServer:
                 lambda h, key=key: self._on_extra_header(key, h)
             )
             result = conn.call("blockchain.headers.subscribe", [], timeout=20)
+            height = result.get("height") if isinstance(result, dict) else None
+            if not _valid_height(height):
+                raise ValueError(f"Bad header height from {key}")
         except Exception:
             conn.disconnect()
             raise
-        if isinstance(result, dict) and result.get("height", 0) > 0:
-            self._server_tips[key] = result["height"]
+        if height > 0:
+            self._server_tips[key] = height
         return conn
 
     def _maintain_extras(self) -> None:
@@ -1301,18 +1339,19 @@ class ElectrumServer:
                         self._log.debug(f"Height callback error: {e}")
 
     def _subscribe_headers(self):
+        conn = self._connection
+        if not conn:
+            return
         try:
-            if self._connection:
-                self._connection._start_listener()
-                result = self._connection.call(
-                    "blockchain.headers.subscribe", [], timeout=20
-                )
-                if result and isinstance(result, dict):
-                    height = result.get("height", 0)
-                    if height > 0:
-                        self._on_header_update(height)
+            conn._start_listener()
+            result = conn.call("blockchain.headers.subscribe", [], timeout=20)
         except Exception:
-            pass
+            return
+        height = result.get("height") if isinstance(result, dict) else None
+        if not _valid_height(height):
+            conn._drop_misbehaving("headers.subscribe returned an invalid height")
+        if height > 0:
+            self._on_header_update(height)
 
     def register_height_callback(self, callback):
         self._height_callback = callback
@@ -1582,7 +1621,9 @@ class ElectrumServer:
             return
         for chunk in self._subscribe_chunks(list(self._subscribed_scripthashes)):
             try:
-                responses = conn.call_batch_responses(self._subscribe_requests(chunk))
+                responses = _check_statuses(
+                    conn, conn.call_batch_responses(self._subscribe_requests(chunk))
+                )
             except Exception as e:
                 if self._log:
                     self._log.debug(f"Failed to resubscribe: {e}")
@@ -1612,7 +1653,9 @@ class ElectrumServer:
         for chunk in self._subscribe_chunks(list(callbacks)):
             responses = self._call_connected(
                 "subscribe",
-                lambda conn: conn.call_batch_responses(self._subscribe_requests(chunk)),
+                lambda conn: _check_statuses(
+                    conn, conn.call_batch_responses(self._subscribe_requests(chunk))
+                ),
                 timeout=30,
             )
             for scripthash, resp in zip(chunk, responses):

@@ -136,6 +136,9 @@ class FakeNode:
     getXmrBidFromSession = BasicSwap.getXmrBidFromSession
     recordTxB = BasicSwap.recordTxB
     setBidBLockTx = BasicSwap.setBidBLockTx
+    headerSignedVersions = BasicSwap.headerSignedVersions
+    headerSignedForPeers = BasicSwap.headerSignedForPeers
+    ensureHeaderSigned = BasicSwap.ensureHeaderSigned
     _sc_lock_release_min_margin = RELEASE_MARGIN
     _evm_xmr_lock_wait = LOCK_WAIT
 

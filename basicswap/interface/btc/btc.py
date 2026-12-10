@@ -1425,7 +1425,15 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
         def try_get_fee_rate(self, conf_target):
 
             if self.useBackend():
-                return self._backend.estimateFee(conf_target), "electrum"
+                fee_rate = self._backend.estimateFee(conf_target)
+                if (
+                    self._high_feerate > 0
+                    and self.make_int(fee_rate, r=1) > self._high_feerate
+                ):
+                    raise TemporaryError(
+                        f"{self.coin_name()} electrum fee estimate {fee_rate} is above high_feerate {self._high_feerate}"
+                    )
+                return max(fee_rate, self.getHardMinFee()[0]), "electrum"
 
             now: float = time.time()
             cached = self._rpc_fee_rate_cache.get(conf_target)
@@ -1454,7 +1462,7 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
         # An explicit operator override is exempt.
         if fee_src == "override_feerate":
             return
-        if self._high_feerate > 0 and self.make_int(fee_rate) > self._high_feerate:
+        if self._high_feerate > 0 and self.make_int(fee_rate, r=1) > self._high_feerate:
             raise ValueError(
                 f"{self.coin_name()} fee rate {fee_rate} ({fee_src}) exceeds "
                 f"maximum {self._high_feerate}; refusing to build transaction. "
@@ -3988,14 +3996,15 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
 
     def _setLockVoutElectrum(
         self, backend, txid: bytes, dest_address: str, bid_amount: int, rv: dict
-    ) -> None:
+    ) -> bool:
+        # False when the tx could not be read, a tx read without an output to dest_address is True with no index
         try:
             tx_info = backend.getTransaction(txid.hex())
             tx_hex = tx_info.get("hex") if isinstance(tx_info, dict) else None
             if not tx_hex:
                 tx_hex = backend.getTransactionRaw(txid.hex())
             if not tx_hex:
-                return
+                return False
             tx = self.loadTx(bytes.fromhex(tx_hex))
             dest_script = self.getDestForAddress(dest_address)
             paying = [
@@ -4004,14 +4013,16 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
                 if txout.scriptPubKey == dest_script
             ]
             if not paying:
-                return
+                return True
             idx = next(
                 (i for i in paying if tx.vout[i].nValue == bid_amount), paying[0]
             )
             rv["index"] = idx
             rv["value"] = tx.vout[idx].nValue
+            return True
         except Exception as e:
             self._log.debug(f"getLockTxHeight electrum index lookup error: {e}")
+            return False
 
     def _getLockTxHeightElectrum(
         self,
@@ -4056,10 +4067,10 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
                 else:
                     confirmations = max(1, chain_height - block_height + 1)
                 rv = {"depth": confirmations, "height": block_height}
-                if find_index:
-                    self._setLockVoutElectrum(
-                        backend, txid, dest_address, bid_amount, rv
-                    )
+                if find_index and not self._setLockVoutElectrum(
+                    backend, txid, dest_address, bid_amount, rv
+                ):
+                    return None
                 if return_txid:
                     rv["txid"] = txid.hex()
                 return rv
@@ -4131,8 +4142,10 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
             )
             return None
 
-        if find_index:
-            self._setLockVoutElectrum(backend, txid, dest_address, bid_amount, rv)
+        if find_index and not self._setLockVoutElectrum(
+            backend, txid, dest_address, bid_amount, rv
+        ):
+            return None
 
         if return_txid:
             rv["txid"] = txid.hex()

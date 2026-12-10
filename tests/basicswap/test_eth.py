@@ -74,6 +74,95 @@ def _refund(ci, swap, secret):
     return ci.sendTx(lambda n: c.sign_refund(ci.account, swap, secret, n), "refund")
 
 
+class StubEndpoint:
+    endpoint_uri = "http://stub.invalid"
+
+    def __init__(self, replies: dict):
+        self.replies = replies
+
+    def make_request(self, method, params):
+        reply = self.replies[method]
+        return reply.pop(0) if isinstance(reply, list) else reply
+
+
+class RpcReplyTest(unittest.TestCase):
+    def client(self, replies: dict, chain_id=None, on_reject=None) -> EthRpcClient:
+        from basicswap.interface.evm.rpc import FailoverProvider
+
+        rpc = EthRpcClient.__new__(EthRpcClient)
+        rpc.provider = FailoverProvider(
+            [StubEndpoint(replies)], chain_id=chain_id, on_reject=on_reject
+        )
+        return rpc
+
+    def test_chain_id_reply_without_result_is_asked_again(self):
+        from basicswap.util import TemporaryError
+
+        rate_limited = {"jsonrpc": "2.0", "id": 1, "error": {"code": 429}}
+        rpc = self.client(
+            {
+                "eth_chainId": [rate_limited, {"result": "0x1"}],
+                "eth_blockNumber": {"result": "0x10"},
+            },
+            chain_id=1,
+        )
+        with self.assertRaises(TemporaryError):
+            rpc.get_block_number()
+        self.assertEqual(rpc.get_block_number(), 16)
+
+    def test_wrong_chain_is_kept(self):
+        rejected = []
+        rpc = self.client(
+            {"eth_chainId": {"result": "0x5"}},
+            chain_id=1,
+            on_reject=rejected.append,
+        )
+        for _ in range(2):
+            with self.assertRaises(WrongChainError):
+                rpc.get_block_number()
+        self.assertEqual(len(rejected), 1)
+
+    def test_malformed_replies_are_temporary(self):
+        from basicswap.interface.evm.rpc import RpcError
+        from basicswap.util import TemporaryError
+
+        for reply in ([1, 2], {"jsonrpc": "2.0"}, {"result": None}):
+            with self.assertRaises(TemporaryError):
+                self.client({"eth_getBalance": reply}).get_balance("0x" + "00" * 20)
+        with self.assertRaises(RpcError):
+            self.client({"eth_gasPrice": {"error": "boom"}}).gas_price()
+        with self.assertRaises(TemporaryError):
+            self.client({"eth_call": {"result": "0x"}}).eth_call("0x" + "00" * 20, b"")
+        self.assertEqual(
+            self.client({"eth_call": {"result": "0x01"}}).eth_call(
+                "0x" + "00" * 20, b""
+            ),
+            b"\x01",
+        )
+
+    def test_short_eth_call_data_is_temporary(self):
+        from types import SimpleNamespace
+        from basicswap.interface.evm.base import EVMInterface
+        from basicswap.interface.evm.swapcreator import SwapCreator
+        from basicswap.util import TemporaryError
+
+        def rpc(data: bytes):
+            return SimpleNamespace(eth_call=lambda to, call_data, block="latest": data)
+
+        contract = SwapCreator(rpc(b"\x01"), "0x" + "11" * 20)
+        with self.assertRaises(TemporaryError):
+            contract.call("swaps", b"\x00" * 32)
+        contract = SwapCreator(rpc((1).to_bytes(32, "big")), "0x" + "11" * 20)
+        self.assertEqual(contract.call("swaps", b"\x00" * 32), 1)
+
+        ci = EVMInterface.__new__(EVMInterface)
+        ci._blocklist = "0x" + "22" * 20
+        ci._blocklist_function = "isBlocked(address)"
+        ci._rpc = rpc(b"\x00" * 31)
+        with self.assertRaises(TemporaryError):
+            ci.isBlocked("0x" + "33" * 20)
+
+
 @unittest.skipUnless(REQUIREMENTS_MET, SKIP_REASON)
 class EthSettlementTest(unittest.TestCase):
     VALUE = 1 * 10**18

@@ -55,7 +55,6 @@ class Test(TestNostr2):
             cls.nostr_keys.append(PrivateKey().to_hex())
 
         settings["networks"] = []
-        settings["smsg_payload_version"] = 2
         if node_id in (0, 2):
             network = getNostrNetworkConfig(
                 node_id,

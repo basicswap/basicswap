@@ -80,12 +80,6 @@ class TestFunctions(BaseTest):
     node_b_id = 1
     node_c_id = 2
 
-    @classmethod
-    def prepareExtraCoins(cls):
-        # Save sent messages so tests can count them
-        for sc in cls.swap_clients:
-            sc._smsg_add_to_outbox = True
-
     def callnoderpc(self, method, params=[], wallet=None, node_id=0):
         return callnoderpc(node_id, method, params, wallet, self.base_rpc_port)
 
@@ -139,8 +133,6 @@ class TestFunctions(BaseTest):
         reverse_bid: bool = swap_clients[0].is_reverse_ads_bid(coin_from, coin_to)
         ci_from = swap_clients[id_offerer].ci(coin_from)
         ci_to = swap_clients[id_bidder].ci(coin_to)
-        ci_part0 = swap_clients[id_offerer].ci(Coins.PART)
-        ci_part1 = swap_clients[id_bidder].ci(Coins.PART)
 
         self.prepare_balance(
             coin_from, 100.0, 1800 + id_offerer, 1801 if reverse_bid else 1800
@@ -160,18 +152,10 @@ class TestFunctions(BaseTest):
         js_1 = read_json_api(1800 + id_bidder, "wallets")
         node1_from_before: float = self.getBalance(js_1, coin_from)
 
-        node0_sent_messages_before: int = ci_part0.rpc(
-            "smsgoutbox",
-            [
-                "count",
-            ],
-        )["num_messages"]
-        node1_sent_messages_before: int = ci_part1.rpc(
-            "smsgoutbox",
-            [
-                "count",
-            ],
-        )["num_messages"]
+        node0_sent_messages_before: int = swap_clients[
+            id_offerer
+        ].num_smsg_messages_sent
+        node1_sent_messages_before: int = swap_clients[id_bidder].num_smsg_messages_sent
 
         amt_swap = ci_from.make_int(random.uniform(0.1, 2.0), r=1)
         rate_swap = ci_to.make_int(random.uniform(0.2, 20.0), r=1)
@@ -259,18 +243,8 @@ class TestFunctions(BaseTest):
         if False:  # TODO: set stakeaddress and xmr rewards to non wallet addresses
             assert node1_to_after < node1_to_before - amount_to_float
 
-        node0_sent_messages_after: int = ci_part0.rpc(
-            "smsgoutbox",
-            [
-                "count",
-            ],
-        )["num_messages"]
-        node1_sent_messages_after: int = ci_part1.rpc(
-            "smsgoutbox",
-            [
-                "count",
-            ],
-        )["num_messages"]
+        node0_sent_messages_after: int = swap_clients[id_offerer].num_smsg_messages_sent
+        node1_sent_messages_after: int = swap_clients[id_bidder].num_smsg_messages_sent
         node0_sent_messages: int = (
             node0_sent_messages_after - node0_sent_messages_before
         )
@@ -517,31 +491,43 @@ class TestFunctions(BaseTest):
         follower = swap_clients[id_follower]
         ci_from = follower.ci(chain_a_coin)
 
-        wait_for_event(
-            test_delay_event,
-            follower,
-            Concepts.BID,
-            bid_id,
-            event_type=EventLogTypes.LOCK_TX_A_REFUND_SWIPE_TX_PUBLISHED,
-            wait_for=(self.extra_wait_time + 240),
-        )
-
-        bid, xmr_swap = follower.getXmrBid(bid_id)
-        swipe_txid: str = ci_from.getTxid(xmr_swap.a_lock_refund_swipe_tx).hex()
-
-        # The swipe must not carry the keyshare itself any more
-        swipe_raw = self.callnoderpc(
-            "getrawtransaction", [swipe_txid, True], None, id_follower
-        )
-        assert (
-            ci_from.extractMercyKeyshare(swipe_raw) is None
-        ), "Swipe tx still carries the keyshare"
-
         # Hold the swipe unconfirmed.  Without this the swipe confirms sooner
         # than the send action's own delay, so nothing would be observed even
         # with the gate removed.
+        mining_addr = self.getMiningAddr()
         self.pauseMining()
         try:
+            for _i in range(self.extra_wait_time + 240):
+                if test_delay_event.is_set():
+                    raise ValueError("Test stopped.")
+                # The follower publishes the swipe holding its db lock, so it
+                # can't go out between this check and the block
+                cursor = follower.openDB()
+                try:
+                    if self._has_bid_event(
+                        follower,
+                        bid_id,
+                        EventLogTypes.LOCK_TX_A_REFUND_SWIPE_TX_PUBLISHED,
+                    ):
+                        break
+                    self.callnoderpc("generatetoaddress", [1, mining_addr])
+                finally:
+                    follower.closeDB(cursor, commit=False)
+                test_delay_event.wait(1)
+            else:
+                raise ValueError("Swipe tx not published")
+
+            bid, xmr_swap = follower.getXmrBid(bid_id)
+            swipe_txid: str = ci_from.getTxid(xmr_swap.a_lock_refund_swipe_tx).hex()
+
+            # The swipe must not carry the keyshare itself any more
+            swipe_raw = self.callnoderpc(
+                "getrawtransaction", [swipe_txid, True], None, id_follower
+            )
+            assert (
+                ci_from.extractMercyKeyshare(swipe_raw) is None
+            ), "Swipe tx still carries the keyshare"
+
             for _i in range(75):
                 if test_delay_event.is_set():
                     raise ValueError("Test stopped.")
@@ -792,7 +778,7 @@ class TestFunctions(BaseTest):
             assert len(redeemed_txid) == 64
 
     def do_test_04_follower_recover_b_lock_tx(
-        self, coin_from, coin_to, lock_value: int = 32
+        self, coin_from, coin_to, lock_value: int = 64
     ):
         logging.info(
             f"---------- Test {coin_from.name} to {coin_to.name} follower recovers coin b lock tx"

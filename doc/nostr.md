@@ -98,9 +98,7 @@ This adds a section to `basicswap.json`:
 }
 ```
 
-Multiple networks can be enabled at the same time.  When more than one
-network is active, set `"smsg_payload_version": 2` so messages can be
-deduplicated across networks.
+Multiple networks can be enabled at the same time.
 
 Networks can also be enabled/disabled and configured from the
 Settings -> Networks tab in the UI, and inspected through the
@@ -111,6 +109,12 @@ them for other nodes by setting the top-level `"bridge_networks": true`
 setting (also available as "Network Bridging" on the Settings -> Networks
 tab).  This is not required to send and receive on multiple networks
 yourself, only to help nodes on disjoint networks reach each other.
+
+Every message carries the proof of work SMSG requires, also when it goes
+out only on Nostr or Simplex, so that a portal can carry it into SMSG.  A
+node can skip that work for messages that go to SMSG neither directly nor
+through a portal by setting the top-level `"smsg_pow_without_smsg": false`.
+It is `true` by default.
 
 To disable:
 

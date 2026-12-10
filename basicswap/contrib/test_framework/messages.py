@@ -2087,15 +2087,54 @@ class msg_smsgInv:
 
 
 class msg_smsgShow:
-    pass
+    __slots__ = ("data")
+    msgtype = b"smsgShow"
+
+    def __init__(self, data=None):
+        self.data = data
+
+    def deserialize(self, f):
+        self.data = deser_string(f)
+
+    def serialize(self):
+        return ser_string(self.data)
+
+    def __repr__(self):
+        return "smsgShow"
 
 
 class msg_smsgHave:
-    pass
+    __slots__ = ("data")
+    msgtype = b"smsgHave"
+
+    def __init__(self, data=None):
+        self.data = data
+
+    def deserialize(self, f):
+        self.data = deser_string(f)
+
+    def serialize(self):
+        return ser_string(self.data)
+
+    def __repr__(self):
+        return "smsgHave"
 
 
 class msg_smsgWant:
-    pass
+    __slots__ = ("data")
+    msgtype = b"smsgWant"
+
+    def __init__(self, data=None):
+        self.data = data
+
+    def deserialize(self, f):
+        self.data = deser_string(f)
+
+    def serialize(self):
+        return ser_string(self.data)
+
+    def __repr__(self):
+        return "smsgWant"
 
 
 class msg_smsgMsg:

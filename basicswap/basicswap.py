@@ -92,7 +92,11 @@ from .oracles import (
     rate_source_names,
     rate_sources_ordered,
 )
-from .db_util import remove_expired_data
+from .db_util import (
+    remove_expired_data,
+    remove_message_events,
+    remove_unaccepted_bids,
+)
 from .http_server import HttpThread
 from .rpc import RPCError, escape_rpcauth
 from .rpc_xmr import make_xmr_rpc2_func
@@ -132,7 +136,11 @@ from .util.network import (
     is_origin_allowed,
     normalize_allowed_hosts,
 )
-from .util.smsg import smsgGetID
+from .util.smsg import (
+    SMSG_VERSION_HEADER_SIGNED,
+    SMSG_VERSION_LEGACY,
+    smsgGetID,
+)
 from .interface.base import Curves
 from .interface.evm.base import (
     EvmTxStates,
@@ -142,6 +150,7 @@ from .interface.evm.base import (
 )
 from .interface.part.part import PARTInterface, PARTInterfaceAnon, PARTInterfaceBlind
 from .script import OpCodes
+from .contrib.test_framework.script import CScript
 from .messages_npb import (
     ADSBidIntentAcceptMessage,
     ADSBidIntentMessage,
@@ -167,6 +176,7 @@ from .db import (
     CURRENT_DB_VERSION,
     DirectMessageRouteLink,
     EventLog,
+    EvmSignedTx,
     EvmXmrSwap,
     getOrderByStr,
     KnownIdentity,
@@ -220,15 +230,18 @@ import basicswap.protocols.atomic_swap_1 as atomic_swap_1
 import basicswap.protocols.xmr_swap_1 as xmr_swap_1
 import basicswap.protocols.evm_xmr_swap_1 as evm_xmr_swap_1
 
-PROTOCOL_VERSION_SECRET_HASH = 5
+PROTOCOL_VERSION_SECRET_HASH = 6
 MINPROTO_VERSION_SECRET_HASH = 4
 
-PROTOCOL_VERSION_ADAPTOR_SIG = 8
+PROTOCOL_VERSION_ADAPTOR_SIG = 9
 MINPROTO_VERSION_ADAPTOR_SIG = 8
 # Split messages to a peer at this version or later carry parent_msg_id
 PROTOCOL_VERSION_SPLIT_PARENT = 7
 # secp256k1 coin B key share proofs and kal_sig at this version or later sign a hash that includes the key
 PROTOCOL_VERSION_KEY_PROOFS = 8
+# Peers at these versions or later read smsg 2.3
+PROTOCOL_VERSION_SECRET_HASH_HEADER_SIGNED = 6
+PROTOCOL_VERSION_ADAPTOR_SIG_HEADER_SIGNED = 9
 
 MINPROTO_VERSION = min(
     MINPROTO_VERSION_SECRET_HASH,
@@ -238,6 +251,12 @@ MINPROTO_VERSION = min(
 MAXPROTO_VERSION = 10
 
 MSG_TIME_LEEWAY = 2 * 60
+MAX_PROOF_ADDRESS_LEN = 128
+WS_SEND_QUEUE_BYTES = 1024 * 1024
+DEFAULT_MAX_DELAYED_BIDS = 100
+DEFAULT_MAX_DELAYED_BIDS_PER_SENDER = 3
+DEFAULT_MAX_RECEIVING_BIDS = 100
+DEFAULT_MAX_RECEIVING_BIDS_PER_SENDER = 3
 
 
 def validOfferStateToReceiveBid(offer_state):
@@ -588,6 +607,12 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         self.check_progress_seconds = self.get_int_setting(
             "check_progress_seconds", 60, 1, 10 * 60
         )
+        self.check_smsg_send_queue_seconds = self.get_int_setting(
+            "check_smsg_send_queue_seconds", 60, 1, 10 * 60
+        )
+        self._smsg_max_send_work = self.get_int_setting(
+            "smsg_max_send_work", 127, 0, 0xFFFFFFFF
+        )
         self.check_watched_seconds = self.get_int_setting(
             "check_watched_seconds", 60, 1, 10 * 60
         )
@@ -627,6 +652,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         self._pending_sweeps = {}
         self._possibly_revoked_offers = collections.deque([], maxlen=1000)
         self._expired_offer_revokes = collections.deque([], maxlen=1000)
+        self._unread_ptx_spends = collections.deque([], maxlen=1000)
         self._expiring_bids = []  # List of bids expiring soon
         self._expiring_offers = []  # List of offers expiring soon
         self._updating_wallets_info = {}
@@ -658,6 +684,12 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         self._expire_db_records = self.settings.get("expire_db_records", False)
         self._expire_db_records_after = self.get_int_setting(
             "expire_db_records_after", 7 * 86400, 0, 315600000
+        )  # Seconds
+        self._expire_message_events_after = self.get_int_setting(
+            "expire_message_events_after", 7 * 86400, 0, 315600000
+        )  # Seconds
+        self._expire_unaccepted_bids_after = self.get_int_setting(
+            "expire_unaccepted_bids_after", 7 * 86400, 0, 315600000
         )  # Seconds
         self._sc_lock_tx_timeout = self.get_int_setting(
             "sc_lock_tx_timeout", 1200, 1200, 48 * 3600
@@ -742,6 +774,12 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
 
         # TODO: Adjust ranges
         self.min_delay_event = self.get_int_setting("min_delay_event", 10, 0, 20 * 60)
+        self.max_receiving_bids = self.get_int_setting(
+            "max_receiving_bids", DEFAULT_MAX_RECEIVING_BIDS, 1
+        )
+        self.max_receiving_bids_per_sender = self.get_int_setting(
+            "max_receiving_bids_per_sender", DEFAULT_MAX_RECEIVING_BIDS_PER_SENDER, 1
+        )
         self.max_delay_event = self.get_int_setting(
             "max_delay_event", 60, self.min_delay_event, 20 * 60
         )
@@ -917,6 +955,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
 
         self.delay_event.set()
         self.chainstate_delay_event.set()
+        self._smsg_send_event.set()
 
         for cc in self.coin_clients.values():
             for event_name in ("electrum_refresh_event", "electrum_header_event"):
@@ -1523,12 +1562,15 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
 
     def start(self):
         import platform
+        import coincurve
 
         self.log.info(
             f"Starting BasicSwap {__version__}, database v{self.db_version}\n\n"
         )
         self.log.info(f"Python version: {platform.python_version()}")
         self.log.info(f"SQLite version: {sqlite3.sqlite_version}")
+        coincurve_version: str = getattr(coincurve, "__version__", "")
+        self.log.info(f"Coincurve version: {coincurve_version}")
         self.log.debug(f"Timezone offset: {time.timezone} ({time.tzname[0]})")
         gil_status: bool = True
         if sys.version_info >= (3, 13):
@@ -1538,7 +1580,23 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         MIN_SQLITE_VERSION = (3, 35, 0)  # Upsert
         if sqlite3.sqlite_version_info < MIN_SQLITE_VERSION:
             raise RuntimeError(
-                "SQLite {} or higher required.".format(".".join(MIN_SQLITE_VERSION))
+                "SQLite {} or higher required.".format(
+                    ".".join(map(str, MIN_SQLITE_VERSION))
+                )
+            )
+
+        # 21.0.6 fixes a remotely triggered abort in secp256k1
+        MIN_COINCURVE_VERSION = (21, 0, 6)
+        try:
+            coincurve_version_info = tuple(
+                int(p) for p in coincurve_version.split(".")[:3]
+            )
+        except ValueError:
+            coincurve_version_info = ()
+        if coincurve_version_info < MIN_COINCURVE_VERSION:
+            raise RuntimeError(
+                f"coincurve 21.0.6 or higher required, found {coincurve_version}. "
+                "Update with: pip3 install -r requirements.txt --require-hashes"
             )
 
         self._ensureOnion()
@@ -1694,9 +1752,8 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             "encoding": "hex",
             "max_results": self._smsg_rpc_bulk_limit,
             "offset": 0,
+            "pubkey_from": True,
         }
-        if self._can_use_smsg_payload2:
-            options["pubkey_from"] = True
         nm: int = 0
         while True:
             # Reading an smsg sets it read, but only if it decrypted ("hex" present).
@@ -1817,6 +1874,8 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             self.ws_server.client_port = self.settings.get(
                 "wsclientport", self.settings["wsport"]
             )
+            self.ws_server.send_queue_bytes = WS_SEND_QUEUE_BYTES
+            self.ws_server.max_clients = self.get_int_setting("ws_max_clients", 64, 0)
             self.ws_server.set_fn_new_client(self.ws_new_client)
             self.ws_server.set_fn_client_left(self.ws_client_left)
             self.ws_server.set_fn_message_received(self.ws_message_received)
@@ -4562,6 +4621,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         self.validateOfferLockValue(
             swap_type, coin_from_t, coin_to_t, lock_type, lock_value
         )
+        self.validateRedeemMargin(swap_type, coin_to_t, lock_type, lock_value)
 
         valid_for_seconds: int = extra_options.get("valid_for_seconds", 60 * 60)
         self.validateOfferValidTime(
@@ -4744,7 +4804,13 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             msg_valid: int = max(self.SMSG_SECONDS_IN_HOUR, valid_for_seconds)
             # Send offers to active and bridged networks
             offer_id: bytes = self.sendMessage(
-                offer_addr, offer_addr_to, payload_hex, msg_valid, cursor
+                offer_addr,
+                offer_addr_to,
+                payload_hex,
+                msg_valid,
+                cursor,
+                linked_type=Concepts.OFFER,
+                header_signed=self.headerSignedForAll(swap_type),
             )
 
             security_token = extra_options.get("security_token", None)
@@ -4886,13 +4952,15 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 payload_hex,
                 msg_valid,
                 cursor,
-                payload_version=offer.smsg_payload_version,
+                linked_type=Concepts.OFFER,
+                linked_id=offer_id,
+                header_signed=self.headerSignedForAll(offer.swap_type),
             )
             self.log.debug(
                 f"Revoked offer {self.log.id(offer_id)} in msg {self.log.id(msg_id)}"
             )
         finally:
-            self.closeDB(cursor, commit=False)
+            self.closeDB(cursor)
 
         if self.ws_server:
             self.ws_server.send_message_to_all(
@@ -6213,7 +6281,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             )
 
             bid = Bid(
-                protocol_version=PROTOCOL_VERSION_SECRET_HASH,
+                protocol_version=self.bidProtocolVersion(PROTOCOL_VERSION_SECRET_HASH),
                 active_ind=1,
                 offer_id=offer_id,
                 amount=amount,  # amount of coin_from
@@ -6250,6 +6318,12 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     cursor,
                     timestamp=bid.created_at,
                     deterministic=True,
+                    difficulty_target=self.routeSmsgDifficulty(),
+                    smsg_version=(
+                        SMSG_VERSION_HEADER_SIGNED
+                        if self.headerSignedForPeers(offer, bid)
+                        else SMSG_VERSION_LEGACY
+                    ),
                 )
                 bid_id = smsgGetID(encrypted_msg)
                 bid.setState(BidStates.CONNECT_REQ_SENT)
@@ -6600,6 +6674,10 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 canAcceptBidState(bid.state),
                 "Wrong bid state: {}".format(BidStates(bid.state).name),
             )
+            if not funds_committed:
+                self.validateRedeemMargin(
+                    offer.swap_type, offer.coin_to, offer.lock_type, offer.lock_value
+                )
 
             if offer.swap_type == SwapTypes.XMR_SWAP:
                 ensure(
@@ -6794,8 +6872,10 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     payload_hex,
                     msg_valid,
                     use_cursor,
+                    linked_type=Concepts.BID,
+                    linked_id=bid_id,
                     message_nets=bid.message_nets,
-                    payload_version=offer.smsg_payload_version,
+                    header_signed=self.headerSignedForPeers(offer, bid),
                 )
 
                 self.addMessageLink(
@@ -6827,8 +6907,8 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         bid_msg_ids,
         cursor,
         message_nets,
-        payload_version,
         parent_msg_id: bytes = b"",
+        header_signed: bool = False,
     ) -> None:
 
         dleag_split_size_init, dleag_split_size = xmr_swap.getMsgSplitInfo()
@@ -6854,8 +6934,10 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 payload_hex,
                 msg_valid,
                 cursor,
+                linked_type=Concepts.BID,
+                linked_id=xmr_swap.bid_id,
                 message_nets=message_nets,
-                payload_version=payload_version,
+                header_signed=header_signed,
             )
             num_sent += 1
             sent_bytes += size_to_send
@@ -6871,8 +6953,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
 
         # Set msg_buf.message_nets to let the remote node know what networks to respond on.
         # bid.message_nets is a local field denoting the network/s to send to
-        if offer.smsg_payload_version is not None and offer.smsg_payload_version > 1:
-            msg_buf.message_nets = self.getMessageNetsString()
+        msg_buf.message_nets = self.getMessageNetsString()
 
         return msg_buf
 
@@ -6894,10 +6975,12 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             payload_hex,
             msg_valid,
             cursor,
+            linked_type=Concepts.BID,
+            linked_id=bid.bid_id,
             timestamp=bid.created_at,
             deterministic=(False if bid.bid_id is None else True),
             message_nets=bid.message_nets,
-            payload_version=offer.smsg_payload_version,
+            header_signed=self.headerSignedForPeers(offer, bid),
         )
 
     def getXmrBidMessage(self, bid, xmr_swap, offer) -> XmrBidMessage:
@@ -6921,8 +7004,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
 
         # Set msg_buf.message_nets to let the remote node know what networks to respond on.
         # bid.message_nets is a local field denoting the network/s to send to
-        if offer.smsg_payload_version is not None and offer.smsg_payload_version > 1:
-            msg_buf.message_nets = self.getMessageNetsString()
+        msg_buf.message_nets = self.getMessageNetsString()
 
         return msg_buf
 
@@ -6948,10 +7030,12 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             payload_hex,
             msg_valid,
             cursor,
+            linked_type=Concepts.BID,
+            linked_id=bid.bid_id,
             timestamp=bid.created_at,
             deterministic=(False if bid.bid_id is None else True),
             message_nets=bid.message_nets,
-            payload_version=offer.smsg_payload_version,
+            header_signed=self.headerSignedForPeers(offer, bid),
         )
         bid_id = bid_msg_id
         if bid.bid_id and bid_msg_id != bid.bid_id:
@@ -6973,12 +7057,12 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 bid_msg_ids,
                 cursor,
                 message_nets=bid.message_nets,
-                payload_version=offer.smsg_payload_version,
                 parent_msg_id=(
                     bid_id
                     if offer.protocol_version >= PROTOCOL_VERSION_SPLIT_PARENT
                     else b""
                 ),
+                header_signed=self.headerSignedForPeers(offer, bid),
             )
         for k, msg_id in bid_msg_ids.items():
             self.addMessageLink(
@@ -7013,8 +7097,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
 
         # Set msg_buf.message_nets to let the remote node know what networks to respond on.
         # bid.message_nets is a local field denoting the network/s to send to
-        if offer.smsg_payload_version is not None and offer.smsg_payload_version > 1:
-            msg_buf.message_nets = self.getMessageNetsString()
+        msg_buf.message_nets = self.getMessageNetsString()
 
         return msg_buf
 
@@ -7036,10 +7119,12 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             payload_hex,
             msg_valid,
             cursor,
+            linked_type=Concepts.BID,
+            linked_id=bid.bid_id,
             timestamp=bid.created_at,
             deterministic=(False if bid.bid_id is None else True),
             message_nets=bid.message_nets,
-            payload_version=offer.smsg_payload_version,
+            header_signed=self.headerSignedForPeers(offer, bid),
         )
         if bid.bid_id and bid_msg_id != bid.bid_id:
             self.log.warning(
@@ -7248,7 +7333,9 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     self.log.debug(f"Destination {xmr_swap.dest_bl}")
 
                 bid = Bid(
-                    protocol_version=PROTOCOL_VERSION_ADAPTOR_SIG,
+                    protocol_version=self.bidProtocolVersion(
+                        PROTOCOL_VERSION_ADAPTOR_SIG
+                    ),
                     active_ind=1,
                     offer_id=offer_id,
                     amount=amount_to,
@@ -7275,6 +7362,12 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                         cursor,
                         timestamp=bid.created_at,
                         deterministic=True,
+                        difficulty_target=self.routeSmsgDifficulty(),
+                        smsg_version=(
+                            SMSG_VERSION_HEADER_SIGNED
+                            if self.headerSignedForPeers(offer, bid)
+                            else SMSG_VERSION_LEGACY
+                        ),
                     )
                     bid_id = smsgGetID(encrypted_msg)
                     bid.setState(BidStates.CONNECT_REQ_SENT)
@@ -7417,7 +7510,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 ensure(xmr_swap.pkasf == ci_from.getPubkey(kbsf), "pkasf != kbsf")
 
             bid = Bid(
-                protocol_version=PROTOCOL_VERSION_ADAPTOR_SIG,
+                protocol_version=self.bidProtocolVersion(PROTOCOL_VERSION_ADAPTOR_SIG),
                 active_ind=1,
                 offer_id=offer_id,
                 amount=amount,
@@ -7443,6 +7536,12 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     cursor,
                     timestamp=bid.created_at,
                     deterministic=True,
+                    difficulty_target=self.routeSmsgDifficulty(),
+                    smsg_version=(
+                        SMSG_VERSION_HEADER_SIGNED
+                        if self.headerSignedForPeers(offer, bid)
+                        else SMSG_VERSION_LEGACY
+                    ),
                 )
                 bid_id = smsgGetID(encrypted_msg)
                 bid.setState(BidStates.CONNECT_REQ_SENT)
@@ -7594,6 +7693,8 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             xmr_swap.pkbvl = ci_to.getPubkey(kbvl)
             xmr_swap.pkbsl = ci_to.getPubkey(kbsl)
 
+            # Bids received before 0.19.5 stored vkbvf without a length check
+            ensure(ci_to.verifyKey(xmr_swap.vkbvf), "Invalid key, vkbvf")
             xmr_swap.vkbv = ci_to.sumKeys(kbvl, xmr_swap.vkbvf)
             ensure(ci_to.verifyKey(xmr_swap.vkbv), "Invalid key, vkbv")
             xmr_swap.pkbv = ci_to.sumPubkeys(xmr_swap.pkbvl, xmr_swap.pkbvf)
@@ -7855,8 +7956,10 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             payload_hex,
             msg_valid,
             cursor,
+            linked_type=Concepts.BID,
+            linked_id=bid_id,
             message_nets=bid.message_nets,
-            payload_version=offer.smsg_payload_version,
+            header_signed=self.headerSignedForPeers(offer, bid),
         )
 
         if ci_to.curve_type() == Curves.ed25519:
@@ -7870,13 +7973,13 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 bid_msg_ids,
                 cursor,
                 bid.message_nets,
-                payload_version=offer.smsg_payload_version,
                 parent_msg_id=(
                     bid_msg_ids[0]
                     if (offer if reverse_bid else bid).protocol_version
                     >= PROTOCOL_VERSION_SPLIT_PARENT
                     else b""
                 ),
+                header_signed=self.headerSignedForPeers(offer, bid),
             )
 
         with self.dbSavepoint(cursor, "accept_xmr_bid"):
@@ -8053,8 +8156,10 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             payload_hex,
             msg_valid,
             cursor,
+            linked_type=Concepts.BID,
+            linked_id=bid.bid_id,
             message_nets=bid.message_nets,
-            payload_version=offer.smsg_payload_version,
+            header_signed=self.headerSignedForPeers(offer, bid),
         )
 
         if ci_to.curve_type() == Curves.ed25519:
@@ -8068,12 +8173,12 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 bid_msg_ids,
                 cursor,
                 message_nets=bid.message_nets,
-                payload_version=offer.smsg_payload_version,
                 parent_msg_id=(
                     bid_msg_ids[0]
                     if bid.protocol_version >= PROTOCOL_VERSION_SPLIT_PARENT
                     else b""
                 ),
+                header_signed=self.headerSignedForPeers(offer, bid),
             )
 
         bid.setState(BidStates.BID_REQUEST_ACCEPTED)
@@ -8111,7 +8216,37 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             if cursor is None:
                 self.closeDB(use_cursor)
 
+    def bidHasLockTx(self, bid, cursor) -> bool:
+        for tx in (
+            bid.initiate_tx,
+            bid.participate_tx,
+            bid.xmr_a_lock_tx,
+            bid.xmr_b_lock_tx,
+        ):
+            # TX_NONE is a lock tx still awaited
+            if tx is not None and tx.state != TxStates.TX_NONE:
+                return True
+        evm_swap = self.queryOne(EvmXmrSwap, cursor, {"bid_id": bid.bid_id})
+        if evm_swap is not None and (evm_swap.evm_lock_tx_id or evm_swap.b_lock_tx_id):
+            return True
+        evm_lock = self.queryOne(
+            EvmSignedTx, cursor, {"bid_id": bid.bid_id, "kind": "lock"}
+        )
+        return evm_lock is not None
+
     def abandonBid(self, bid_id: bytes) -> None:
+        if not self.debug:
+            cursor = self.openDB()
+            try:
+                bid = self.getBid(bid_id, cursor)
+                ensure(bid is not None, "Bid not found")
+                has_lock_tx: bool = self.bidHasLockTx(bid, cursor)
+            finally:
+                self.closeDB(cursor, commit=False)
+            if has_lock_tx:
+                raise ValueError(
+                    "the bid has a lock tx, and abandoning it stops the refund; that needs debug mode"
+                )
         self.log.info(f"Abandoning Bid {self.log.id(bid_id)}")
         self.deactivateBidForReason(bid_id, BidStates.BID_ABANDONED)
 
@@ -8338,6 +8473,48 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 atomic_swap_1.extractScriptLockValue(bid.initiate_tx.script)
                 - ptx_unlock
             )
+        return None
+
+    def validateRedeemMargin(
+        self, swap_type, coin_to, lock_type, lock_value: int
+    ) -> None:
+        if swap_type in (
+            SwapTypes.XMR_SWAP,
+            SwapTypes.XMR_BCH_SWAP,
+            SwapTypes.EVM_XMR_SWAP,
+        ) or lock_type not in (
+            TxLockTypes.SEQUENCE_LOCK_TIME,
+            TxLockTypes.ABS_LOCK_TIME,
+        ):
+            return
+        # The seller redeems the participate txn, locked for half the offer's lock, only while its refund is further off than the confirm allowance
+        ci_to = self.ci(coin_to)
+        confirm_time: int = (
+            ci_to.blocks_confirmed * ci_to.chainparams()["blocks_target"]
+        )
+        min_ptx_lock: int = self.getConfirmAllowance(ci_to) + confirm_time
+        ensure(
+            lock_value // 2 > min_ptx_lock,
+            f"lock_value too short for blocks_confirmed {ci_to.blocks_confirmed} on {ci_to.coin_name()}, minimum {2 * (min_ptx_lock + 1)}s",
+        )
+
+    def getPTxRefundRemaining(self, bid, offer) -> int | None:
+        """Seconds until the participate txn refund unlocks, or None for the block
+        lock types."""
+        ptx = bid.participate_tx
+        if offer.lock_type == TxLockTypes.SEQUENCE_LOCK_TIME:
+            ci_to = self.ci(offer.coin_to)
+            remaining = ci_to.csvLockRemaining(
+                offer.lock_type,
+                ci_to.getExpectedSequence(offer.lock_type, offer.lock_value // 2),
+                ptx.block_height,
+                ptx.block_time,
+            )
+            if remaining is None:
+                raise TemporaryError("Participate txn refund lock remaining unknown")
+            return remaining
+        if offer.lock_type == TxLockTypes.ABS_LOCK_TIME:
+            return atomic_swap_1.extractScriptLockValue(ptx.script) - self.getTime()
         return None
 
     def ensurePTxLockMargin(self, bid, offer, participate_script: bytearray) -> None:
@@ -8918,6 +9095,11 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             coin_type, bid_id, txid_hex, vout, BidStates.SWAP_PARTICIPATING
         )
 
+    def setPTxConfirmed(self, bid) -> None:
+        # A spend seen before this pass already moved the participate txn past confirmed
+        if bid.getPTxState() not in (TxStates.TX_REDEEMED, TxStates.TX_REFUNDED):
+            bid.setPTxState(TxStates.TX_CONFIRMED)
+
     def participateTxnConfirmed(self, bid_id: bytes, bid, offer) -> None:
         self.log.debug(f"participateTxnConfirmed for bid {self.log.id(bid_id)}")
 
@@ -8925,12 +9107,26 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             self.log.debug(f"Not confirming PTX for debugging {self.log.id(bid_id)}")
             return
 
-        bid.setState(BidStates.SWAP_PARTICIPATING)
-        bid.setPTxState(TxStates.TX_CONFIRMED)
+        if bid.was_received:
+            # Before the state changes, so an unknown lock time is retried
+            ptx_refund_remaining = self.getPTxRefundRemaining(bid, offer)
 
         # Seller redeems from participate txn
         if bid.was_received:
             ci_to = self.ci(offer.coin_to)
+            if (
+                ptx_refund_remaining is not None
+                and ptx_refund_remaining <= self.getConfirmAllowance(ci_to)
+            ):
+                # The secret would be revealed while the buyer can already refund
+                msg: str = (
+                    f"Not redeeming the participate txn, its refund unlocks in {ptx_refund_remaining}s"
+                )
+                self.log.warning(f"Bid {self.log.id(bid_id)}: {msg}")
+                self.logBidEvent(bid.bid_id, EventLogTypes.SYSTEM_WARNING, msg, None)
+                bid.setState(BidStates.SWAP_PARTICIPATING)
+                self.setPTxConfirmed(bid)
+                return
             txn = self.createRedeemTxn(ci_to.coin_type(), bid)
             redeem_tx = self.publishRedeemTxn(
                 ci_to, bid, TxTypes.PTX_REDEEM, bytes.fromhex(txn)
@@ -8943,6 +9139,9 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             )
             # TX_REDEEMED will be set when spend is detected
 
+        # After the redeem, so a failure building it is retried from the current state
+        bid.setState(BidStates.SWAP_PARTICIPATING)
+        self.setPTxConfirmed(bid)
         # bid saved in checkBidState
 
     def publishRedeemTxn(self, ci, bid, tx_type, txn: bytes) -> SwapTx:
@@ -9216,6 +9415,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     f"Updating {ci_to.coin_name()} lock txid: {self.log.id(found_txid)}"
                 )
                 bid.xmr_b_lock_tx.txid = found_txid
+                bid.xmr_b_lock_tx.vout = found_vout
 
             bid.xmr_b_lock_tx.chain_height = found_tx["height"]
             bid_changed = True
@@ -10578,6 +10778,30 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         else:
             self.log.warning(f"checkBidState unknown state {state}")
 
+        if (
+            bid.was_sent
+            and bid.getPTxState() == TxStates.TX_REDEEMED
+            and bid.recovered_secret is not None
+            and bid.initiate_tx is not None
+            and bid.initiate_tx.spend_txid is None
+            and bid.debug_ind != DebugTypes.DONT_SPEND_ITX
+        ):
+            # The participate txn's spend queued the only redeem of the initiate txn once
+            cursor = self.openDB()
+            try:
+                if self.countQueuedActions(cursor, bid_id, ActionTypes.REDEEM_ITX) == 0:
+                    self.log.info(
+                        f"Queuing the initiate txn redeem again for bid {self.log.id(bid_id)}."
+                    )
+                    self.createActionInSession(
+                        self.get_delay_event_seconds(),
+                        ActionTypes.REDEEM_ITX,
+                        bid_id,
+                        cursor,
+                    )
+            finally:
+                self.closeDB(cursor)
+
         if state > BidStates.BID_ACCEPTED:
             redeems_confirmed: bool = self.checkRedeemTxns(bid, offer)
             # Wait for spend of all known swap txns
@@ -10707,14 +10931,14 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
     def extractSecret(self, coin_type, bid, spend_in):
         secret_hash = atomic_swap_1.extractScriptSecretHash(bid.initiate_tx.script)
         try:
-            if coin_type in (Coins.DCR,):
-                pushes = spend_in["scriptSig"]["asm"].split(" ")
-            elif (
+            if coin_type not in (Coins.DCR,) and (
                 coin_type in (Coins.PART,) or self.coin_clients[coin_type]["use_segwit"]
             ):
                 pushes = spend_in["txinwitness"]
             else:
-                pushes = spend_in["scriptSig"]["asm"].split(" ")
+                # asm prints a push shaped like a signature as "<hex>[ALL]", so read the bytes
+                script = CScript(bytes.fromhex(spend_in["scriptSig"]["hex"]))
+                pushes = [op.hex() for op in script if isinstance(op, bytes)]
         except Exception:
             return None
         # Block validity doesn't fix the item count, so find the secret by its hash
@@ -10895,13 +11119,33 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             bid = self.swaps_in_progress[bid_id][0]
             offer = self.swaps_in_progress[bid_id][1]
 
+            spend_in = spend_txn["vin"][spend_n]
+            coin_to = Coins(offer.coin_to)
+            secret = self.extractSecret(coin_to, bid, spend_in)
+
+            if (
+                secret is None
+                and bid.was_sent
+                and (
+                    bid.participate_txn_refund is None
+                    or self.ci(coin_to).getTxid(bid.participate_txn_refund).hex()
+                    != spend_txid
+                )
+            ):
+                # Only this node's own refund spends it without the secret. The output stays watched: Electrum and spent index nodes read the spend again each pass, a block scanning node after a restart
+                msg: str = (
+                    f"Participate txn spend {spend_txid} shows no secret and is not this node's refund, checking it again"
+                )
+                self.log.warning(f"Bid {self.log.id(bid_id)}: {msg}")
+                if (bid_id, spend_txid) not in self._unread_ptx_spends:
+                    self._unread_ptx_spends.append((bid_id, spend_txid))
+                    self.logBidEvent(
+                        bid.bid_id, EventLogTypes.SYSTEM_WARNING, msg, None
+                    )
+                return
+
             bid.participate_tx.spend_txid = bytes.fromhex(spend_txid)
             bid.participate_tx.spend_n = spend_n
-            spend_in = spend_txn["vin"][spend_n]
-
-            coin_to = Coins(offer.coin_to)
-
-            secret = self.extractSecret(coin_to, bid, spend_in)
             if secret is None:
                 self.log.info(
                     f"Bid {self.log.id(bid_id)} participate txn refunded by {self.logIDT(spend_txid)} {spend_n}."
@@ -11961,6 +12205,8 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         if self._is_locked is True:
             self.log.debug("Not expiring database records while system locked.")
             return
+        remove_message_events(self, self._expire_message_events_after)
+        remove_unaccepted_bids(self, self._expire_unaccepted_bids_after)
         if self._expire_unused_offers:
             remove_expired_data(
                 self, self._expire_unused_offers_after, unused_offers_only=True
@@ -12152,6 +12398,9 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                                 )
                                 bid.setState(new_state)
                                 self.saveBidInSession(bid_id, bid, cursor)
+                    elif action_type == ActionTypes.REDEEM_ITX:
+                        # checkBidState queues the redeem again while the initiate txn is unspent
+                        pass
                     else:
                         bid = self.getBid(bid_id, cursor)
                         if bid:
@@ -12338,7 +12587,6 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
     def processOffer(self, msg) -> None:
         offer_bytes = self.getSmsgMsgBytes(msg)
 
-        msg_payload_version = self.getSmsgMsgPayloadVersion(msg)
         offer_data = OfferMessage(init_all=False)
         try:
             offer_data.from_bytes(offer_bytes[:2], init_all=False)
@@ -12526,7 +12774,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                         else None
                     ),
                     message_nets=offer_data.message_nets,
-                    smsg_payload_version=msg_payload_version,
+                    smsg_payload_version=msg.get("payloadversion", 2),
                 )
                 offer.setState(OfferStates.OFFER_RECEIVED)
                 self.add(offer, cursor)
@@ -12898,7 +13146,13 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 )
 
             if isinstance(e, AutomationConstraintTemporary):
-                bid.setState(BidStates.BID_AACCEPT_DELAY)
+                if self.delayedAutoAcceptFull(offer, bid, opts, use_cursor):
+                    self.log.info(
+                        f"Not delaying bid {self.log.id(bid.bid_id)}, too many delayed bids."
+                    )
+                    bid.setState(BidStates.BID_AACCEPT_FAIL)
+                else:
+                    bid.setState(BidStates.BID_AACCEPT_DELAY)
             else:
                 bid.setState(BidStates.BID_AACCEPT_FAIL)
             self.updateDB(
@@ -12916,6 +13170,136 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         finally:
             if cursor is None:
                 self.closeDB(use_cursor)
+
+    def delayedAutoAcceptFull(self, offer, bid, opts, cursor) -> bool:
+        query: str = (
+            "SELECT COUNT(*) FROM bids WHERE offer_id = :offer_id AND state = :state"
+            " AND bid_id != :bid_id"
+        )
+        query_data: dict = {
+            "offer_id": offer.offer_id,
+            "state": int(BidStates.BID_AACCEPT_DELAY),
+            "bid_id": bid.bid_id,
+        }
+        num_delayed: int = cursor.execute(query, query_data).fetchone()[0]
+        if num_delayed >= opts.get("max_delayed_bids", DEFAULT_MAX_DELAYED_BIDS):
+            return True
+        query += " AND bid_addr = :bid_addr"
+        query_data["bid_addr"] = bid.bid_addr
+        num_delayed = cursor.execute(query, query_data).fetchone()[0]
+        return num_delayed >= opts.get(
+            "max_delayed_bids_per_sender", DEFAULT_MAX_DELAYED_BIDS_PER_SENDER
+        )
+
+    def headerSignedVersions(self, swap_type: int) -> tuple[int, int]:
+        if swap_type == SwapTypes.XMR_SWAP:
+            return (
+                PROTOCOL_VERSION_ADAPTOR_SIG_HEADER_SIGNED,
+                MINPROTO_VERSION_ADAPTOR_SIG,
+            )
+        if swap_type == SwapTypes.EVM_XMR_SWAP:
+            return (
+                evm_xmr_swap_1.PROTOCOL_VERSION_EVM_XMR_HEADER_SIGNED,
+                evm_xmr_swap_1.MINPROTO_VERSION_EVM_XMR,
+            )
+        return PROTOCOL_VERSION_SECRET_HASH_HEADER_SIGNED, MINPROTO_VERSION_SECRET_HASH
+
+    def bidProtocolVersion(self, protocol_version: int) -> int:
+        # TODO: remove once the pinned particld reads smsg 2.3, a lower bid version keeps the swap on 2.1
+        part_version = self.coin_clients.get(Coins.PART, {}).get("core_version")
+        if part_version is not None and part_version < 27020700:
+            return protocol_version - 1
+        return protocol_version
+
+    def headerSignedForPeers(self, offer, bid) -> bool:
+        signed_version, _ = self.headerSignedVersions(offer.swap_type)
+        versions = (offer.protocol_version or 0, bid.protocol_version or 0)
+        return min(versions) >= signed_version
+
+    def headerSignedForAll(self, swap_type: int) -> bool:
+        # Offers and revokes reach every node, older ones too
+        signed_version, min_version = self.headerSignedVersions(swap_type)
+        return min_version >= signed_version
+
+    def ensureHeaderSigned(self, msg, offer, bid_protocol_version: int) -> None:
+        signed_version, _ = self.headerSignedVersions(offer.swap_type)
+        if min(offer.protocol_version or 0, bid_protocol_version or 0) < signed_version:
+            return
+        ensure(
+            msg.get("smsg_version") == SMSG_VERSION_HEADER_SIGNED,
+            "Swap message between peers at the new protocol versions is not smsg 2.3",
+        )
+
+    def knownGoodBidder(self, bid_addr: str, cursor) -> bool:
+        identity = self.queryOne(KnownIdentity, cursor, {"address": bid_addr})
+        if identity is None:
+            return False
+        if identity.automation_override == AutomationOverrideOptions.NEVER_ACCEPT:
+            return False
+        if identity.visibility_override in (
+            VisibilityOverrideOptions.HIDE,
+            VisibilityOverrideOptions.BLOCK,
+        ):
+            return False
+        num_successful: int = identity.num_sent_bids_successful or 0
+        return num_successful >= 1 and num_successful > (
+            identity.num_sent_bids_failed or 0
+        )
+
+    def evictReceivingBid(self, offer_id: bytes, cursor) -> bool:
+        rows = cursor.execute(
+            "SELECT bid_id, bid_addr FROM bids WHERE offer_id = :offer_id AND state = :state ORDER BY created_at ASC",
+            {"offer_id": offer_id, "state": int(BidStates.BID_RECEIVING)},
+        ).fetchall()
+        for bid_id, bid_addr in rows:
+            if self.knownGoodBidder(bid_addr, cursor):
+                continue
+            bid = self.queryOne(Bid, cursor, {"bid_id": bid_id})
+            self.log.info(
+                f"Evicting partially received bid {self.log.id(bid_id)} for a bid from a known bidder, offer {self.log.id(offer_id)}."
+            )
+            self.logEvent(
+                Concepts.BID,
+                bid_id,
+                EventLogTypes.ERROR,
+                "Evicted for a known bidder (partially received bid)",
+                cursor,
+            )
+            bid.setState(BidStates.BID_ERROR)
+            self.updateDB(bid, cursor, ["bid_id"])
+            return True
+        return False
+
+    def receivingBidsFull(self, offer_id: bytes, bid_addr: str) -> bool:
+        cursor = self.openDB()
+        evicted: bool = False
+        try:
+            query: str = (
+                "SELECT COUNT(*) FROM bids WHERE offer_id = :offer_id AND state = :state"
+            )
+            query_data: dict = {
+                "offer_id": offer_id,
+                "state": int(BidStates.BID_RECEIVING),
+                "bid_addr": bid_addr,
+            }
+            if (
+                cursor.execute(
+                    query + " AND bid_addr = :bid_addr", query_data
+                ).fetchone()[0]
+                >= self.max_receiving_bids_per_sender
+            ):
+                return True
+            if (
+                cursor.execute(query, query_data).fetchone()[0]
+                < self.max_receiving_bids
+            ):
+                return False
+            evicted = self.knownGoodBidder(bid_addr, cursor) and self.evictReceivingBid(
+                offer_id, cursor
+            )
+            return not evicted
+        finally:
+            self.closeDB(cursor, commit=evicted)
 
     def addRecvBidNetworkLink(self, msg, bid_id, cursor=None):
         if "chat_type" not in msg or msg["chat_type"] != "direct":
@@ -12966,6 +13350,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         offer_id = bid_data.offer_msg_id
         offer = self.getOffer(offer_id)
         ensure(offer and offer.was_sent, "Unknown offer")
+        self.ensureHeaderSigned(msg, offer, bid_data.protocol_version)
 
         ensure(offer.state == OfferStates.OFFER_RECEIVED, "Bad offer state")
         ensure(msg["to"] == offer.addr_from, "Received on incorrect address")
@@ -13002,6 +13387,10 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         # TODO: Allow higher bids
         # assert (bid_data.rate != offer['data'].rate), 'Bid rate mismatch'
 
+        ensure(
+            len(bid_data.proof_address) <= MAX_PROOF_ADDRESS_LEN,
+            "Bad proof_address length",
+        )
         swap_type = offer.swap_type
         if swap_type == SwapTypes.SELLER_FIRST:
             ensure(len(bid_data.pkhash_buyer) == 20, "Bad pkhash_buyer length")
@@ -13070,7 +13459,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             received_on_net: str = networkTypeToID(msg.get("type", "smsg"))
             self.addMessageNetworkLink(
                 Concepts.BID,
-                offer_id,
+                bid_id,
                 MessageNetworkLinkTypes.RECEIVED_ON,
                 received_on_net,
                 cursor,
@@ -13113,6 +13502,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         bid, offer = self.getBidAndOffer(bid_id)
         ensure(bid is not None and bid.was_sent is True, "Unknown bid_id")
         ensure(offer, f"Offer not found: {self.log.id(bid.offer_id)}.")
+        self.ensureHeaderSigned(msg, offer, bid.protocol_version)
 
         ensure(bid.expire_at > now + self._bid_expired_leeway, "Bid expired")
         ensure(msg["to"] == bid.bid_addr, "Received on incorrect address")
@@ -13253,6 +13643,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     addr_expect_from,
                     addr_expect_to,
                     xmr_swap,
+                    self.headerSignedForPeers(offer, bid),
                 )
 
             if not ci_to.verifyDLEAG(xmr_swap.kbsf_dleag):
@@ -13335,6 +13726,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     addr_from,
                     addr_to,
                     xmr_swap,
+                    self.headerSignedForPeers(offer, bid),
                 )
             if not ci_to.verifyDLEAG(xmr_swap.kbsl_dleag):
                 raise ValueError("Invalid DLEAG proof.")
@@ -13428,6 +13820,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         offer, xmr_offer = self.getXmrOffer(offer_id)
         ensure(offer and offer.was_sent, f"Offer not found: {self.log.id(offer_id)}")
         ensure(offer.swap_type == SwapTypes.XMR_SWAP, "Bid/offer swap type mismatch")
+        self.ensureHeaderSigned(msg, offer, bid_data.protocol_version)
         ensure(xmr_offer, f"Adaptor-sig offer not found: {self.log.id(offer_id)}")
         if offer.protocol_version < MINPROTO_VERSION_ADAPTOR_SIG:
             raise IncompatibleProtocol(
@@ -13473,6 +13866,11 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         bid, xmr_swap = self.getXmrBid(bid_id)
         pk_from: bytes = getMsgPubkey(self, msg)
         if bid is None:
+            if self.receivingBidsFull(offer_id, msg["from"]):
+                self.log.info(
+                    f"Ignoring adaptor-sig bid {self.log.id(bid_id)}, offer {self.log.id(offer_id)} has too many bids still being received."
+                )
+                return
             bid = Bid(
                 active_ind=1,
                 bid_id=bid_id,
@@ -13523,7 +13921,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             received_on_net: str = networkTypeToID(msg.get("type", "smsg"))
             self.addMessageNetworkLink(
                 Concepts.BID,
-                offer_id,
+                bid_id,
                 MessageNetworkLinkTypes.RECEIVED_ON,
                 received_on_net,
                 cursor,
@@ -13557,6 +13955,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
 
         offer, xmr_offer = self.getXmrOffer(bid.offer_id)
         ensure(offer, f"Offer not found: {self.log.id(bid.offer_id)}.")
+        self.ensureHeaderSigned(msg, offer, bid.protocol_version)
         ensure(xmr_offer, f"Adaptor-sig offer not found: {self.log.id(bid.offer_id)}.")
 
         reverse_bid: bool = self.is_reverse_ads_bid(offer.coin_from, offer.coin_to)
@@ -13915,8 +14314,10 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 payload_hex,
                 msg_valid,
                 cursor,
+                linked_type=Concepts.BID,
+                linked_id=bid_id,
                 message_nets=bid.message_nets,
-                payload_version=offer.smsg_payload_version,
+                header_signed=self.headerSignedForPeers(offer, bid),
             )
             self.addMessageLink(
                 Concepts.BID,
@@ -14679,8 +15080,10 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             payload_hex,
             msg_valid,
             cursor,
+            linked_type=Concepts.BID,
+            linked_id=bid_id,
             message_nets=bid.message_nets,
-            payload_version=offer.smsg_payload_version,
+            header_signed=self.headerSignedForPeers(offer, bid),
         )
         self.addMessageLink(
             Concepts.BID,
@@ -15393,8 +15796,10 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             payload_hex,
             msg_valid,
             cursor,
+            linked_type=Concepts.BID,
+            linked_id=bid_id,
             message_nets=bid.message_nets,
-            payload_version=offer.smsg_payload_version,
+            header_signed=self.headerSignedForPeers(offer, bid),
         )
 
         bid.setState(BidStates.XMR_SWAP_MSG_SCRIPT_LOCK_SPEND_TX)
@@ -15426,6 +15831,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
 
         offer, xmr_offer = self.getXmrOffer(bid.offer_id)
         ensure(offer, f"Offer not found: {self.log.id(bid.offer_id)}.")
+        self.ensureHeaderSigned(msg, offer, bid.protocol_version)
         ensure(xmr_offer, f"Adaptor-sig offer not found: {self.log.id(bid.offer_id)}.")
 
         reverse_bid: bool = self.is_reverse_ads_bid(offer.coin_from, offer.coin_to)
@@ -15581,6 +15987,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
 
         offer, xmr_offer = self.getXmrOffer(bid.offer_id)
         ensure(offer, f"Offer not found: {self.log.id(bid.offer_id)}.")
+        self.ensureHeaderSigned(msg, offer, bid.protocol_version)
         ensure(xmr_offer, f"Adaptor-sig offer not found: {self.log.id(bid.offer_id)}.")
 
         reverse_bid: bool = self.is_reverse_ads_bid(offer.coin_from, offer.coin_to)
@@ -15646,7 +16053,14 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         self.swaps_in_progress[bid_id] = (bid, offer)
 
     def splitDleag(
-        self, cursor, bid_id: bytes, msg_type, addr_from: str, addr_to: str, xmr_swap
+        self,
+        cursor,
+        bid_id: bytes,
+        msg_type,
+        addr_from: str,
+        addr_to: str,
+        xmr_swap,
+        header_signed: bool,
     ) -> bytes:
         q = self.query(
             XmrSplitData,
@@ -15659,7 +16073,12 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             },
             order_by={"msg_sequence": "asc"},
         )
-        return b"".join(row.dleag for row in q if self.splitDataBelongs(row, xmr_swap))
+        return b"".join(
+            row.dleag
+            for row in q
+            if self.splitDataBelongs(row, xmr_swap)
+            and (not header_signed or row.smsg_version == SMSG_VERSION_HEADER_SIGNED)
+        )
 
     def splitDataBelongs(self, row, xmr_swap) -> bool:
         # Chunks from a peer before PROTOCOL_VERSION_SPLIT_PARENT carry no parent
@@ -15816,6 +16235,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 dbr.addr_from = msg["from"]
                 dbr.addr_to = msg["to"]
                 dbr.bid_id = msg_data.msg_id
+                dbr.smsg_version = msg.get("smsg_version")
                 dbr.msg_type = msg_data.msg_type
                 dbr.msg_sequence = msg_data.sequence
                 dbr.dleag = msg_data.dleag
@@ -15850,6 +16270,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
 
         offer, xmr_offer = self.getXmrOffer(bid.offer_id)
         ensure(offer, f"Offer not found: {self.log.id(bid.offer_id)}.")
+        self.ensureHeaderSigned(msg, offer, bid.protocol_version)
         ensure(xmr_offer, f"Adaptor-sig offer not found: {self.log.id(bid.offer_id)}.")
 
         reverse_bid: bool = self.is_reverse_ads_bid(offer.coin_from, offer.coin_to)
@@ -15953,6 +16374,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         offer, xmr_offer = self.getXmrOffer(offer_id)
         ensure(offer and offer.was_sent, f"Offer not found: {self.log.id(offer_id)}")
         ensure(offer.swap_type == SwapTypes.XMR_SWAP, "Bid/offer swap type mismatch")
+        self.ensureHeaderSigned(msg, offer, bid_data.protocol_version)
         ensure(xmr_offer, f"Adaptor-sig offer not found: {self.log.id(offer_id)}")
         if offer.protocol_version < MINPROTO_VERSION_ADAPTOR_SIG:
             raise IncompatibleProtocol(
@@ -16077,6 +16499,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
 
         offer, xmr_offer = self.getXmrOffer(bid.offer_id)
         ensure(offer, f"Offer not found: {self.log.id(bid.offer_id)}")
+        self.ensureHeaderSigned(msg, offer, bid.protocol_version)
         ensure(xmr_offer, f"Adaptor-sig offer not found: {self.log.id(bid.offer_id)}")
         reverse_bid: bool = self.is_reverse_ads_bid(offer.coin_from, offer.coin_to)
         ensure(reverse_bid is True, f"Offer: {self.log.id(bid.offer_id)} not reversed")
@@ -16181,6 +16604,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             cursor = self.openDB()
             offer = self.getOffer(offer_id, cursor)
             ensure(offer, f"Offer not found: {self.log.id(offer_id)}.")
+            ensure(offer.was_sent, "Offer is not ours")
             ensure(offer.expire_at > self.getTime(), "Offer has expired")
             ensure(msg["from"] == bidder_addr, "Mismatched from address")
             ensure(msg["to"] == offer.addr_from, "Mismatched to address")
@@ -16249,10 +16673,18 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                         )
                     raise ValueError("Invalid msg received {}.".format(msg["msgid"]))
                 return
+            if msg.get("payloadversion", 2) < 2:
+                self.log.debug(
+                    "Ignoring message {} with payload version 1.".format(msg["msgid"])
+                )
+                return
 
             network_type: str = msg.get("msg_net", "smsg")
             if network_type == "smsg":
                 self.num_smsg_messages_received += 1
+                msg["smsg_version"] = (
+                    bytes.fromhex(msg["version"]) if "version" in msg else None
+                )
             elif network_type in ("simplex", "nostr"):
                 pass  # Counted when parsed
             else:
@@ -16597,12 +17029,19 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             if self.checkDue(
                 now, self._last_checked_expired, self.check_expired_seconds
             ):
-                self.expireMessages()
-                self.expireMessageRoutes()
-                self.retireUnusedSMSGAddresses()
-                self.expireDBRecords()
-                self.checkAcceptedBids()
-                self.checkStandingOfferWalletFloors()
+                # One failing step must not stop the rest, or the update loop after it
+                for expiry_step in (
+                    self.expireMessages,
+                    self.expireMessageRoutes,
+                    self.retireUnusedSMSGAddresses,
+                    self.expireDBRecords,
+                    self.checkAcceptedBids,
+                    self.checkStandingOfferWalletFloors,
+                ):
+                    try:
+                        expiry_step()
+                    except Exception as ex:
+                        self.logException(f"{expiry_step.__name__} {ex}")
                 self._last_checked_expired = now
 
                 if self._wallet_manager:
@@ -18214,7 +18653,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             query_data: dict = {"state_ind": int(BidStates.BID_ACCEPTED)}
             if offer_id:
                 query += " AND offer_id = :offer_id"
-                query_data["offer_id":offer_id]
+                query_data["offer_id"] = offer_id
 
             q = cursor.execute(query, query_data).fetchone()
             return q[0]

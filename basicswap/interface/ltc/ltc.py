@@ -6,7 +6,6 @@
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
 
 import os
-from io import BytesIO
 
 from basicswap.contrib.test_framework.messages import (
     CTransaction,
@@ -14,6 +13,7 @@ from basicswap.contrib.test_framework.messages import (
     CTxInWitness,
     CTxOut,
     deser_vector,
+    StrictBytesIO,
 )
 from basicswap.interface.btc.btc import BTCInterface
 from basicswap.interface.electrum_blockchain import (
@@ -54,7 +54,7 @@ class LTCInterface(BTCInterface):
         flags: int = tx_bytes[5]
         if flags & ~(MWEB_FLAG | 1):
             raise ValueError("Unknown transaction optional data")
-        f = BytesIO(tx_bytes[6:])
+        f = StrictBytesIO(tx_bytes[6:])
         tx = CTransaction()
         tx.nVersion = int.from_bytes(tx_bytes[:4], "little")
         tx.vin = deser_vector(f, CTxIn)

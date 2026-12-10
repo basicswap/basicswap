@@ -19,10 +19,12 @@ from basicswap.network.simplex.simplex import (
     encryptMsg,
 )
 from basicswap.util.smsg import (
+    SMSG_VERSION_LEGACY,
     smsgGetID,
     smsgGetTimestamp,
     smsgGetTTL,
 )
+from basicswap.util.logging import LogCategories as LC
 
 DEFAULT_NOSTR_RELAYS = (
     "wss://relay.primal.net",
@@ -147,8 +149,9 @@ def sendNostrMsg(
     difficulty_target=0x1EFFFFFF,
     pubkey_to: bytes = None,
     sign_privkey: bytes = None,
+    smsg_version: bytes = SMSG_VERSION_LEGACY,
 ) -> bytes:
-    self.log.debug("sendNostrMsg")
+    self.logD(LC.NET, "sendNostrMsg")
 
     smsg_msg: bytes = encryptMsg(
         self,
@@ -161,6 +164,7 @@ def sendNostrMsg(
         deterministic,
         difficulty_target,
         pubkey_to=pubkey_to,
+        smsg_version=smsg_version,
     )
     smsg_id = smsgGetID(smsg_msg)
 
