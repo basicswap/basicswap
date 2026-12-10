@@ -22,6 +22,7 @@ from basicswap import __version__
 from basicswap.basicswap import BasicSwap
 from basicswap.chainparams import chainparams, Coins, isKnownCoinName
 from basicswap.network.simplex.client import startSimplexNetworkClient
+from basicswap.rpc import close_rpc_connections
 from basicswap.ui.util import getCoinName
 from basicswap.util import path_exists
 from basicswap.util.daemon import Daemon
@@ -636,6 +637,7 @@ def runClient(
         traceback.print_exc()
 
     swap_client.finalise()
+    close_rpc_connections()
 
     closed_pids = []
     for d in daemons:

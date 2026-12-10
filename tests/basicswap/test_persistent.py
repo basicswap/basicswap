@@ -46,6 +46,7 @@ from basicswap.rpc_xmr import (
 )
 from basicswap.rpc import (
     callrpc,
+    close_rpc_connections,
 )
 from tests.basicswap.util.common import (
     BASE_RPC_PORT,
@@ -704,6 +705,7 @@ class BaseTestWithPrepare(unittest.TestCase):
             cls.update_thread_xmr.join()
         if cls.update_thread_dcr:
             cls.update_thread_dcr.join()
+        close_rpc_connections()
         for p in cls.processes:
             p.terminate()
         for p in cls.processes:

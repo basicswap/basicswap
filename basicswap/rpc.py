@@ -12,6 +12,7 @@ import threading
 import time
 import traceback
 import urllib
+import weakref
 from xmlrpc.client import (
     Fault,
     Transport,
@@ -175,12 +176,21 @@ class Jsonrpc:
 # the node has already closed.
 RPC_KEEPALIVE_SECONDS = 15
 _thread_rpc_conns = threading.local()
+_kept_rpc_conns = weakref.WeakSet()
+_kept_rpc_conns_lock = threading.Lock()
+
+
+class _ThreadRpcConns(dict):
+    # Freed when its thread exits
+    def __del__(self):
+        for conn, _ in self.values():
+            conn.close()
 
 
 def _thread_rpc_connection(url: str) -> Jsonrpc:
     conns = getattr(_thread_rpc_conns, "conns", None)
     if conns is None:
-        conns = _thread_rpc_conns.conns = {}
+        conns = _thread_rpc_conns.conns = _ThreadRpcConns()
     entry = conns.get(url)
     if entry is not None:
         conn, last_used = entry
@@ -189,7 +199,17 @@ def _thread_rpc_connection(url: str) -> Jsonrpc:
         conn.close()
     conn = Jsonrpc(url)
     conns[url] = (conn, 0.0)
+    with _kept_rpc_conns_lock:
+        _kept_rpc_conns.add(conn)
     return conn
+
+
+def close_rpc_connections() -> None:
+    # Litecoin Core waits out rpcservertimeout on every idle connection before it can stop
+    with _kept_rpc_conns_lock:
+        conns = list(_kept_rpc_conns)
+    for conn in conns:
+        conn.close()
 
 
 def callrpc(
