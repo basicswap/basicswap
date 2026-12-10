@@ -85,6 +85,7 @@ from basicswap.contrib.test_framework.messages import (
     CTxIn,
     CTxInWitness,
     CTxOut,
+    MAX_BIP125_RBF_SEQUENCE,
     StrictBytesIO,
 )
 from basicswap.contrib.test_framework.script import (
@@ -120,6 +121,7 @@ SEQUENCE_LOCKTIME_GRANULARITY = 9  # 512 seconds
 SEQUENCE_LOCKTIME_TYPE_FLAG = 1 << 22
 SEQUENCE_LOCKTIME_MASK = 0x0000FFFF
 MAX_PROOF_UTXOS = 4
+CPFP_URGENT_MULTIPLIER = 1.5
 
 
 def ensure_op(v, err_string="Bad opcode"):
@@ -686,6 +688,105 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
                     return tx_hex
             return None
         return self.rpc("getrawtransaction", [txid.hex()])
+
+    def bumpTxCPFP(self, tx: bytes, urgent: bool = False) -> tuple | None:
+        """Spend this wallet's output of unconfirmed tx so the pair reaches the
+        2-block feerate, with a premium when urgent. A tx the node rejected for
+        its fee goes in as a package. (child txid, sat/vB) if bumped."""
+        if self.coin_type() != Coins.BTC:
+            return None
+        parent = self.loadTx(tx)
+        parent.rehash()
+        n = next(
+            (
+                i
+                for i, o in enumerate(parent.vout)
+                if bytes(o.scriptPubKey[:2]) == b"\x00\x14"
+                and self.isAddressMine(self.getAddressFromScriptPubKey(o.scriptPubKey))
+            ),
+            None,
+        )
+        if n is None:
+            return None
+        state = self._cpfpParentState(parent, n)
+        if state is None:
+            return None
+        parent_fee, child_fee, in_mempool = state
+
+        target: int = self.make_int(self.get_fee_rate(2)[0], r=1)
+        if urgent:
+            target = int(target * CPFP_URGENT_MULTIPLIER)
+        child = CTransaction()
+        child.nVersion = self.txVersion()
+        child.vin.append(
+            CTxIn(COutPoint(parent.sha256, n), nSequence=MAX_BIP125_RBF_SEQUENCE)
+        )
+        child.vout.append(self.txoType()(0, parent.vout[n].scriptPubKey))
+        child_vsize: int = self.getTxVSize(
+            child,
+            add_witness_bytes=self.getWitnessStackSerialisedLength(
+                [self.getP2WPKHDummyWitness()]
+            ),
+        )
+        package_vsize: int = self.getTxVSize(parent) + child_vsize
+        if (parent_fee + child_fee) * 1000 >= target * package_vsize:
+            return None
+        fee: int = self.feeForVSize(target, package_vsize) - parent_fee
+        if child_fee:
+            # BIP125 replacement pays the incremental relay fee, 1 sat/vB
+            fee = max(fee, child_fee + child_vsize)
+        child.vout[0].nValue = parent.vout[n].nValue - fee
+        if child.vout[0].nValue <= self.getdustlimit():
+            return None
+        # An unconfirmed Electrum receive output can't be spent, so a re-bump
+        # can't evict a tx built on the child
+        dest_addr: str = (
+            self.getNewAddress(True)
+            if self.useBackend()
+            else self.rpc_wallet("getrawchangeaddress", ["bech32"])
+        )
+        child.vout[0].scriptPubKey = self.getDestForAddress(dest_addr)
+
+        prevtx = {
+            "txid": parent.hash,
+            "vout": n,
+            "scriptPubKey": parent.vout[n].scriptPubKey.hex(),
+            "amount": self.format_amount(parent.vout[n].nValue),
+        }
+        signed: bytes = self.signTxWithWallet(child.serialize(), [prevtx])
+        if in_mempool:
+            child_txid = self.publishTx(signed)
+        else:
+            rv = self.rpc("submitpackage", [[tx.hex(), signed.hex()]])
+            ensure(rv["package_msg"] == "success", f"submitpackage: {rv}")
+            child_txid = self.getTxid(signed).hex()
+        return child_txid, target / 1000
+
+    def _cpfpParentState(self, parent, n: int) -> tuple | None:
+        """(parent fee, fee of its children, in mempool) if a child can help."""
+        txid: str = parent.hash
+        if self.useBackend():
+            history = self.getBackend().getScriptHistory(
+                bytes(parent.vout[n].scriptPubKey)
+            )
+            fees = {h["txid"]: h["fee"] for h in history if h["height"] <= 0}
+            if txid not in fees:
+                return None
+            return fees.pop(txid), sum(fees.values()), True
+        try:
+            entry = self.rpc("getmempoolentry", [txid])
+            base: int = self.make_int(entry["fees"]["base"])
+            return base, self.make_int(entry["fees"]["descendant"]) - base, True
+        except RPCError:
+            pass
+        reason = self.rpc("testmempoolaccept", [[parent.serialize().hex()]])[0].get(
+            "reject-reason"
+        )
+        if reason != "mempool min fee not met":
+            return None
+        prevout = parent.vin[0].prevout
+        spent = self.getTxOut(prevout.hash.to_bytes(32, "big"), prevout.n)
+        return spent.nValue - sum(o.nValue for o in parent.vout), 0, False
 
     def getBlockHeaderFromHeight(self, height):
         if self._connection_type == "electrum":
@@ -2973,11 +3074,11 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
             if "expected unspent output" not in str(e):
                 raise
 
-    def signTxWithWallet(self, tx: bytes) -> bytes:
+    def signTxWithWallet(self, tx: bytes, prevtxs: list | None = None) -> bytes:
         if self.useBackend():
             return self._signTxWithWalletElectrum(tx)
 
-        rv = self.rpc_wallet("signrawtransactionwithwallet", [tx.hex()])
+        rv = self.rpc_wallet("signrawtransactionwithwallet", [tx.hex(), prevtxs or []])
         ensure(
             rv.get("complete", False),
             "Wallet could not sign tx: {}".format(rv.get("errors", "")),
