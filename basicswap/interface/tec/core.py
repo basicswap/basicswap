@@ -10,7 +10,6 @@ import tarfile
 import zipfile
 
 from basicswap.interface.prepare_util import (
-    CoinPrepareModule,
     PrepareContext,
     ensureFileHashInFile,
     getFileHash,
@@ -94,7 +93,7 @@ class TECPrepare(XMRPrepare):
                 )
             return (
                 f"TecnoCoin-v{self.version}-windows.zip",
-                f"SHA256SUMS-windows.txt",
+                "SHA256SUMS-windows.txt",
             )
         if os_name == "osx":
             raise ValueError(
@@ -106,7 +105,7 @@ class TECPrepare(XMRPrepare):
             )
         return (
             f"TecnoCoin-v{self.version}-linux-x86_64.tar.gz",
-            f"SHA256SUMS-linux.txt",
+            "SHA256SUMS-linux.txt",
         )
 
     def downloadCore(
