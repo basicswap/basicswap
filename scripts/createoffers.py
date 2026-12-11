@@ -1819,8 +1819,7 @@ def process_bids(args, config, script_state) -> None:
                             wallet_from["unconfirmed"]
                         )
 
-                        # Get minimum amount from the offer
-                        offer_min_amount = float(offer.get("amount_bid_min", 0.001))
+                        offer_min_amount = float(offer["min_bid_amount"])
 
                         # Calculate available amount: balance - min_amount
                         available_amount = wallet_balance - offer_min_amount
