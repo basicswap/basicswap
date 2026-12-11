@@ -392,7 +392,7 @@ def ensureEvmFunds(self, evm_coin, amount: int, exclude_bid: bytes = None) -> No
 def xmrLockMinMargin(self, ci_xmr) -> int:
     """Least time left before timeout1 to send the XMR lock with: the EVM side
     refunds once two release margins are left without a confirmed lock."""
-    return self.getBLockMinMargin(ci_xmr) + self._sc_lock_release_min_margin
+    return self.getBLockMinMargin(ci_xmr, None) + self._sc_lock_release_min_margin
 
 
 def _confirmedHeight(self, evm_swap) -> int:

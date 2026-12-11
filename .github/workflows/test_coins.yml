@@ -73,6 +73,7 @@ jobs:
             firo) add_entry test_firo firo;;
             bch) add_entry test_bch bitcoincash;;
             doge) add_entry test_doge dogecoin;;
+            north) add_entry test_north truenorth;;
             eth) add_entry test_eth ethereum;;
             *)
               echo "Unknown coin: $1" >&2
@@ -99,7 +100,7 @@ jobs:
             exit 1
           fi
           if [ "$TEST_COINS" = "all" ]; then
-            TEST_COINS="part,ltc,dcr,nmc,wow,pivx,dash,firo,bch,doge,eth"
+            TEST_COINS="part,ltc,dcr,nmc,wow,pivx,dash,firo,bch,doge,north,eth"
           fi
           IFS=','
           for c in $TEST_COINS; do
