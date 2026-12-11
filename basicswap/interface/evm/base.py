@@ -472,19 +472,23 @@ class EVMInterface(CoinInterface):
 
     def getWalletInfo(self):
         encrypted, locked = self.isWalletEncryptedLocked()
-        # Resolve the account address first; it only needs the (unlocked)
-        # Particl seed, not the JSON-RPC node.
+        # The account comes from the Particl seed, so a locked wallet has no balance to read
         try:
             address = self.account.address
         except Exception as e:
             self._log.debug(f"EVM account not available: {e}")
-            address = ""
-
-        balance = self.fromWei(self.rpc.get_balance(address)) if address else 0
+            return {
+                "no_data": True,
+                "name": self.coin_name(),
+                "encrypted": encrypted,
+                "locked": locked,
+                "balance": 0,
+                "unconfirmed_balance": 0,
+            }
 
         return {
             "address": address,
-            "balance": self.format_amount(balance),
+            "balance": self.format_amount(self.fromWei(self.rpc.get_balance(address))),
             "unconfirmed_balance": self.format_amount(0),
             "encrypted": encrypted,
             "locked": locked,
