@@ -67,6 +67,17 @@ class AmmConfigValidationTest(unittest.TestCase):
         errors = validate_amm_config({"offers": [offer]})
         self.assertTrue(any("amount_step cannot exceed amount" in e for e in errors))
 
+    def test_amount_step_below_one_thousandth_allowed(self):
+        offer = self._valid_standing_offer()
+        offer["amount_step"] = 0.0005
+        self.assertEqual(validate_amm_config({"offers": [offer]}), [])
+
+    def test_amount_step_must_be_positive(self):
+        offer = self._valid_standing_offer()
+        offer["amount_step"] = 0
+        errors = validate_amm_config({"offers": [offer]})
+        self.assertTrue(any("greater than zero" in e for e in errors))
+
     def test_offer_valid_seconds_too_low(self):
         offer = self._valid_standing_offer()
         offer["offer_valid_seconds"] = 60
