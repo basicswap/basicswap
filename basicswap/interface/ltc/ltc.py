@@ -245,7 +245,7 @@ class LTCInterface(BTCInterface):
             if "vout" in u and u.get("spendable", False) and u.get("safe", True)
         ]
 
-    def getMWEBBalance(self) -> int:
+    def getMWEBBalance(self, min_conf: int = 0) -> int:
         if self.useBackend():
             raise ValueError("MWEB not supported in electrum mode")
 
@@ -253,7 +253,7 @@ class LTCInterface(BTCInterface):
         unspent = self.rpc_wallet(
             "listunspent",
             [
-                0,
+                min_conf,
             ],
         )
         for u in unspent:
@@ -275,14 +275,15 @@ class LTCInterface(BTCInterface):
         lock_utxos = []
         try:
             # Hack: mark all the other utxos as unspendable, alternative is to use a mweb_transfer wallet
-            utxos = self.rpc_wallet("listunspent")
+            utxos = self.rpc_wallet("listunspent", [0])
             mweb_amount: int = 0
             for utxo in utxos:
                 utxo_address: str = utxo.get("address", "")
                 if any(
                     utxo_address.startswith(prefix) for prefix in ("ltcmweb1", "tmweb1")
                 ):
-                    mweb_amount += self.make_int(utxo["amount"], r=1)
+                    if utxo["confirmations"] > 0:
+                        mweb_amount += self.make_int(utxo["amount"], r=1)
                     continue
                 utxo_op = {"txid": utxo["txid"], "vout": utxo["vout"]}
                 if utxo_op in locked_before:
@@ -355,7 +356,7 @@ class LTCInterfaceMWEB(LTCInterface):
     def getNewAddress(self, use_segwit=False, label="swap_receive") -> str:
         return self.getNewMwebAddress()
 
-    def getMWEBBalance(self) -> int:
+    def getMWEBBalance(self, min_conf: int = 0) -> int:
         # Counts MWEB outputs held in the plain wallet, to leave them out of its balances
         return 0
 
