@@ -313,7 +313,7 @@ def js_walletbalances(self, url_split, post_string, is_json) -> bytes:
 
                         coins_with_balances.append(variant_entry)
 
-                elif k == Coins.LTC:
+                elif k == Coins.LTC and v["connection_type"] != "electrum":
                     variant_balance = "0.0"
                     variant_pending = "0.0"
 
