@@ -30,7 +30,9 @@ from .basicswap_util import (
     isFailingBidState,
     isFinalBidState,
     strBidState,
+    SwapTypes,
 )
+from .chainparams import Coins
 
 
 def addBidState(self, state, now, cursor):
@@ -348,6 +350,15 @@ def upgradeDatabase(self, db_version: int):
                 )
 
         upgradeDatabaseFromSchema(self, cursor, expect_schema)
+
+        if db_version < 44:
+            # SECRET_HASH_BLSCT moved from 7 to 8 when upstream's EVM_XMR_SWAP
+            # took 7; no EVM offer involves NAV
+            cursor.execute(
+                "UPDATE offers SET swap_type = :new_type WHERE swap_type = 7"
+                + " AND (coin_from = :nav OR coin_to = :nav)",
+                {"new_type": int(SwapTypes.SECRET_HASH_BLSCT), "nav": int(Coins.NAV)},
+            )
 
         if CURRENT_DB_VERSION != db_version:
             self.db_version = CURRENT_DB_VERSION

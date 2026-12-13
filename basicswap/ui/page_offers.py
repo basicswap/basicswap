@@ -74,6 +74,8 @@ def swap_type_from_string(str_swap_type: str) -> SwapTypes:
         return SwapTypes.XMR_SWAP
     elif str_swap_type == "evm_xmr_swap":
         return SwapTypes.EVM_XMR_SWAP
+    elif str_swap_type == "secret_hash_blsct":
+        return SwapTypes.SECRET_HASH_BLSCT
     else:
         raise ValueError("Unknown swap type")
 
@@ -242,6 +244,19 @@ def parseOfferFormData(swap_client, form_data, page_data, options={}):
     ):
         parsed_data["swap_type"] = strSwapType(SwapTypes.SELLER_FIRST)
         swap_type = SwapTypes.SELLER_FIRST
+    elif Coins.NAV in (parsed_data["coin_from"], parsed_data["coin_to"]):
+        # NAV pairs use the adaptor-sig swap, as other scriptless coins; only a
+        # counterpart without segwit falls back to the BLSCT secret-hash HTLC
+        other_coin = (
+            parsed_data["coin_to"]
+            if parsed_data["coin_from"] == Coins.NAV
+            else parsed_data["coin_from"]
+        )
+        if other_coin in swap_client.coins_without_segwit:
+            swap_type = SwapTypes.SECRET_HASH_BLSCT
+        else:
+            swap_type = SwapTypes.XMR_SWAP
+        parsed_data["swap_type"] = strSwapType(swap_type)
     else:
         parsed_data["swap_type"] = strSwapType(SwapTypes.XMR_SWAP)
         swap_type = SwapTypes.XMR_SWAP

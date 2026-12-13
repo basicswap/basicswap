@@ -80,6 +80,7 @@ class MessageTypes(IntEnum):
     EVM_XMR_BID_FL = auto()
     EVM_XMR_BID_ACCEPT_LF = auto()
     EVM_XMR_LOCK = auto()
+    NAV_HTLC_PREIMAGE = auto()
 
 
 class AddressTypes(IntEnum):
@@ -99,6 +100,7 @@ class SwapTypes(IntEnum):
     XMR_SWAP = auto()
     XMR_BCH_SWAP = auto()
     EVM_XMR_SWAP = auto()
+    SECRET_HASH_BLSCT = auto()
 
 
 class OfferStates(IntEnum):
@@ -757,6 +759,8 @@ def strSwapType(swap_type) -> str:
         return "xmr_swap"
     if swap_type == SwapTypes.EVM_XMR_SWAP:
         return "evm_xmr_swap"
+    if swap_type == SwapTypes.SECRET_HASH_BLSCT:
+        return "secret_hash_blsct"
     return None
 
 
@@ -767,6 +771,8 @@ def strSwapDesc(swap_type) -> str:
         return "Adaptor Sig"
     if swap_type == SwapTypes.EVM_XMR_SWAP:
         return "Contract Escrow"
+    if swap_type == SwapTypes.SECRET_HASH_BLSCT:
+        return "Secret Hash (BLSCT)"
     return None
 
 

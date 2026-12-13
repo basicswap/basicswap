@@ -43,6 +43,7 @@ from coincurve.keys import (
 class Curves(IntEnum):
     secp256k1 = 1
     ed25519 = 2
+    bls12_381 = 3
 
 
 class CoinInterface:

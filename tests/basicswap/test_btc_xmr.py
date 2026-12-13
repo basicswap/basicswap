@@ -259,6 +259,8 @@ class TestFunctions(BaseTest):
             )
             else 0
         )
+        if Curves.bls12_381 in (ci_from.curve_type(), ci_to.curve_type()):
+            split_msgs = 3  # The BLS12-381 DLEAG proof needs one more split message
         assert node0_sent_messages == (
             3 + split_msgs if reverse_bid else 4 + split_msgs
         )

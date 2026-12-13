@@ -190,7 +190,7 @@ def getChainBRemoteSplitKey(swap_client, bid, xmr_swap, offer):
 
 
 def setDLEAG(xmr_swap, ci_to, kbsf: bytes, offer_id: bytes) -> None:
-    if ci_to.curve_type() == Curves.ed25519:
+    if ci_to.curve_type() in (Curves.ed25519, Curves.bls12_381):
         xmr_swap.kbsf_dleag = ci_to.proveDLEAG(kbsf)
         xmr_swap.pkasf = xmr_swap.kbsf_dleag[0:33]
     elif ci_to.curve_type() == Curves.secp256k1:
