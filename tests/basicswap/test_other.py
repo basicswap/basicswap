@@ -735,22 +735,22 @@ class Test(unittest.TestCase):
         ci.findTxB = lambda *args, **kwargs: lookups.pop(0)
 
         lookups.append(found)
-        self.assertTrue(sc.findTxB(ci, xmr_swap, bid, None, False))
+        self.assertTrue(sc.findTxB(ci, xmr_swap, bid, None, False)[0])
         self.assertEqual(bid.xmr_b_lock_tx.chain_height, 100)
 
         lookups.append(None)
-        self.assertTrue(sc.findTxB(ci, xmr_swap, bid, None, False))
+        self.assertTrue(sc.findTxB(ci, xmr_swap, bid, None, False)[0])
         self.assertEqual(bid.xmr_b_lock_tx.chain_height, 0)
         lookups.append(None)
-        self.assertFalse(sc.findTxB(ci, xmr_swap, bid, None, False))
+        self.assertFalse(sc.findTxB(ci, xmr_swap, bid, None, False)[0])
 
         lookups.append(dict(found, height=103))
-        self.assertTrue(sc.findTxB(ci, xmr_swap, bid, None, False))
+        self.assertTrue(sc.findTxB(ci, xmr_swap, bid, None, False)[0])
         self.assertEqual(bid.xmr_b_lock_tx.chain_height, 103)
 
         # Replaced by an output of another amount
         lookups.append(dict(found, value=amount_to - 1))
-        self.assertTrue(sc.findTxB(ci, xmr_swap, bid, None, False))
+        self.assertTrue(sc.findTxB(ci, xmr_swap, bid, None, False)[0])
         self.assertEqual(bid.xmr_b_lock_tx.chain_height, 0)
 
     def test_lock_release_waits_for_a_lock_tx_b_that_left_the_chain(self):

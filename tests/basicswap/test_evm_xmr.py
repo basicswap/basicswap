@@ -105,6 +105,9 @@ class FakeXmr(XMRInterface):
             return None
         return {"txid": lock[0].hex(), "amount": amount, "height": 10}
 
+    def seenTxB(self, kbv, Kbs, amount, restore_height):
+        return False
+
     def findPendingBLockTx(self, kbv, Kbs):
         lock = self.ledger.locks.get(self._addr(kbv, Kbs))
         return None if lock is None else lock[0]
@@ -139,6 +142,8 @@ class FakeNode:
     headerSignedVersions = BasicSwap.headerSignedVersions
     headerSignedForPeers = BasicSwap.headerSignedForPeers
     ensureHeaderSigned = BasicSwap.ensureHeaderSigned
+    seenLockB = BasicSwap.seenLockB
+    holdLateCompletion = BasicSwap.holdLateCompletion
     _sc_lock_release_min_margin = RELEASE_MARGIN
     _evm_xmr_lock_wait = LOCK_WAIT
 
@@ -238,6 +243,15 @@ class FakeNode:
 
     def countBidEvents(self, bid, event_type, cursor):
         return self.events.count(event_type)
+
+    def rateCheckLink(self, offer, cursor):
+        return None, None
+
+    def noteLateLock(self, *args):
+        pass
+
+    def noteLateRelease(self, *args):
+        pass
 
     def getBLockMinMargin(self, ci_to):
         return B_LOCK_MARGIN

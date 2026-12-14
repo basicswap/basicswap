@@ -9377,7 +9377,10 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             return sum_unspent
         return None
 
-    def findTxB(self, ci_to, xmr_swap, bid, cursor, bid_sender: bool) -> bool:
+    def findTxB(
+        self, ci_to, xmr_swap, bid, cursor, bid_sender: bool
+    ) -> tuple[bool, bool]:
+        """(bid changed, valid lock tx B found)"""
         found_tx = None
         check_amount: bool = (
             False if bid.debug_ind == DebugTypes.B_LOCK_TX_MISSED_SEND else True
@@ -9409,7 +9412,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             )
         return self.recordTxB(
             ci_to, xmr_swap, bid, found_tx, bid.amount_to, check_amount, cursor
-        )[0]
+        )
 
     def recordTxB(
         self, ci_to, xmr_swap, bid, found_tx, amount: int, check_amount: bool, cursor
@@ -9879,7 +9882,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     and (
                         bid.xmr_b_lock_tx is None or not bid.xmr_b_lock_tx.chain_height
                     )
-                    and self.findTxB(ci_to, xmr_swap, bid, cursor, was_sent)
+                    and self.findTxB(ci_to, xmr_swap, bid, cursor, was_sent)[0]
                 ):
                     self.saveBidInSession(bid_id, bid, cursor, xmr_swap)
                 if bid.xmr_b_lock_tx is None:
@@ -10068,8 +10071,11 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 BidStates.XMR_SWAP_SCRIPT_TX_PREREFUND,
             ):
                 bid_changed: bool = False
+                b_found: bool | None = None
                 try:
-                    bid_changed = self.findTxB(ci_to, xmr_swap, bid, cursor, was_sent)
+                    bid_changed, b_found = self.findTxB(
+                        ci_to, xmr_swap, bid, cursor, was_sent
+                    )
                 except Exception as e:
                     if isinstance(e, ChainNotSyncedError):
                         self.log.warning(
@@ -10184,8 +10190,25 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     state == BidStates.XMR_SWAP_SCRIPT_COIN_LOCKED
                     and not reverse_bid
                     and was_received
+                    and b_found is not None
                 ):
-                    self.noteLateLock(offer, bid, ci_from, ci_to, xmr_swap, cursor)
+                    self.noteLateLock(
+                        offer,
+                        bid,
+                        ci_from,
+                        bid.xmr_a_lock_tx.chain_height if bid.xmr_a_lock_tx else None,
+                        ci_to,
+                        lambda: b_found
+                        or self.seenLockB(
+                            ci_to,
+                            bid,
+                            xmr_swap.vkbv,
+                            xmr_swap.pkbs,
+                            bid.amount_to,
+                            cursor,
+                        ),
+                        cursor,
+                    )
 
                 if state == BidStates.XMR_SWAP_SCRIPT_TX_PREREFUND:
                     if TxTypes.XMR_SWAP_A_LOCK_REFUND in bid.txns:
@@ -13218,17 +13241,19 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             cursor,
         )
 
-    def noteLateLock(self, offer, bid, ci_a, ci_b, xmr_swap, cursor) -> None:
-        lock_tx = bid.xmr_a_lock_tx
+    def seenLockB(self, ci_b, bid, kbv, Kbs, amount: int, cursor) -> bool:
+        if not ci_b.seenTxB(kbv, Kbs, amount, bid.chain_b_height_start):
+            return False
+        if self.countBidEvents(bid, EventLogTypes.LOCK_TX_B_IN_MEMPOOL, cursor) < 1:
+            self.logBidEvent(bid.bid_id, EventLogTypes.LOCK_TX_B_IN_MEMPOOL, "", cursor)
+        return True
+
+    def noteLateLock(
+        self, offer, bid, ci_a, lock_height: int, ci_b, seen_b, cursor
+    ) -> None:
         # Confirmed at a depth of blocks_confirmed, the lock's block counting as one
-        if (
-            lock_tx is None
-            or not lock_tx.chain_height
-            or not self.lateGraceEnded(
-                ci_a,
-                lock_tx.chain_height + ci_a.blocks_confirmed - 1,
-                bid.state_time,
-            )
+        if not lock_height or not self.lateGraceEnded(
+            ci_a, lock_height + ci_a.blocks_confirmed - 1, bid.state_time
         ):
             return
         key: str = bid.bid_id.hex()
@@ -13241,18 +13266,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 late_drift[key] is None or key in data.get("late_seen", [])
             ):
                 return
-            seen: bool = bid.xmr_b_lock_tx is not None
-            if not seen and ci_b.seenTxB(
-                xmr_swap.vkbv, xmr_swap.pkbs, bid.amount_to, bid.chain_b_height_start
-            ):
-                seen = True
-                if (
-                    self.countBidEvents(bid, EventLogTypes.LOCK_TX_B_IN_MEMPOOL, cursor)
-                    < 1
-                ):
-                    self.logBidEvent(
-                        bid.bid_id, EventLogTypes.LOCK_TX_B_IN_MEMPOOL, "", cursor
-                    )
+            seen: bool = seen_b()
             if key not in late_drift:
                 if seen or not self.lateBlockBPassed(ci_b, bid, link, data, cursor):
                     return
@@ -13324,8 +13338,8 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             return "Completing", "no price to judge by. Completing"
         return judged(drift)
 
-    def holdLateCompletion(self, offer, bid, action_type, cursor) -> bool:
-        """True when held, with action_type queued to check again."""
+    def holdLateCompletion(self, offer, bid, retry_action, cursor) -> bool:
+        """True when held, with retry_action, if given, queued to check again."""
         try:
             link, data = self.rateCheckLink(offer, cursor)
             if link is None:
@@ -13348,7 +13362,10 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             )
             return False
         self.log.debug(f"Late completion for bid {self.log.id(bid.bid_id)}: {result}.")
-        self.createActionInSession(LATE_RETRY_SECONDS, action_type, bid.bid_id, cursor)
+        if retry_action is not None:
+            self.createActionInSession(
+                LATE_RETRY_SECONDS, retry_action, bid.bid_id, cursor
+            )
         return True
 
     def shouldAutoAcceptBid(self, offer, bid, cursor=None) -> bool:
@@ -15028,7 +15045,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 )
             return
 
-        if self.findTxB(ci_to, xmr_swap, bid, cursor, was_sent) is True:
+        if self.findTxB(ci_to, xmr_swap, bid, cursor, was_sent)[0] is True:
             self.clearStringKV(f"b_lock_tx:{bid_id.hex()}", cursor)
             self.saveBidInSession(bid_id, bid, cursor, xmr_swap, save_in_progress=offer)
             return
@@ -15166,7 +15183,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             leg_offer, _ = self.getXmrOfferFromSession(cursor, leg.offer_id)
             leg_sent: bool = leg.was_received if reverse_bid else leg.was_sent
             # A leg whose lock is already on chain must not be paid a second time.
-            if self.findTxB(ci_to, leg.xmr_swap, leg, cursor, leg_sent) is True:
+            if self.findTxB(ci_to, leg.xmr_swap, leg, cursor, leg_sent)[0] is True:
                 self.saveBidInSession(
                     leg.bid_id, leg, cursor, leg.xmr_swap, save_in_progress=leg_offer
                 )
