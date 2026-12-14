@@ -6,7 +6,22 @@
 
 import json
 
+from basicswap.basicswap_util import AddressTypes
 from basicswap.db import getOrderByStr
+from basicswap.util import zeroIfNone
+
+
+def ownSMSGAddressesQuery() -> tuple:
+    return (
+        "SELECT addr FROM smsgaddresses"
+        + " WHERE use_type IN (:offer_type, :bid_type, :recv_offer_type, :portal_local_type)",
+        {
+            "offer_type": int(AddressTypes.OFFER),
+            "bid_type": int(AddressTypes.BID),
+            "recv_offer_type": int(AddressTypes.RECV_OFFER),
+            "portal_local_type": int(AddressTypes.PORTAL_LOCAL),
+        },
+    )
 
 
 class UIApp:
@@ -26,6 +41,29 @@ class UIApp:
     def clearFilters(self, prefix) -> None:
         key_str = "saved_filters_" + prefix
         self.clearStringKV(key_str)
+
+    def getIdentitiesSummary(self) -> dict:
+        """Counterparties only: each swap is counted once."""
+        own_query, query_data = ownSMSGAddressesQuery()
+        try:
+            cursor = self.openDB()
+            row = cursor.execute(
+                "SELECT"
+                + " SUM(COALESCE(num_recv_bids_successful, 0) + COALESCE(num_recv_bids_failed, 0) > 0),"
+                + " SUM(COALESCE(num_sent_bids_successful, 0) + COALESCE(num_sent_bids_failed, 0) > 0),"
+                + " SUM(COALESCE(num_sent_bids_successful, 0) + COALESCE(num_recv_bids_successful, 0)),"
+                + " SUM(COALESCE(num_sent_bids_failed, 0) + COALESCE(num_recv_bids_failed, 0))"
+                + f" FROM knownidentities WHERE active_ind = 1 AND address NOT IN ({own_query})",
+                query_data,
+            ).fetchone()
+            return {
+                "num_makers": zeroIfNone(row[0]),
+                "num_takers": zeroIfNone(row[1]),
+                "num_successful": zeroIfNone(row[2]),
+                "num_failed": zeroIfNone(row[3]),
+            }
+        finally:
+            self.closeDB(cursor, commit=False)
 
     def listMessageRoutes(self, filters={}, action=None):
         cursor = self.openDB()

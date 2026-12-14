@@ -103,7 +103,7 @@ from .http_server import HttpThread
 from .rpc import RPCError, escape_rpcauth
 from .rpc_xmr import make_xmr_rpc2_func
 from .types import WatchedTransaction, WatchedScript, WatchedOutput
-from .ui.app import UIApp
+from .ui.app import UIApp, ownSMSGAddressesQuery
 from .ui.util import getCoinName
 from .util import (
     AutomationConstraint,
@@ -4375,23 +4375,27 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
 
             own = filters.get("own", None)
             if own is not None:
+                own_query, own_data = ownSMSGAddressesQuery()
+                query_str += f" AND address {'' if own else 'NOT '}IN ({own_query}) "
+                query_data.update(own_data)
+
+            # A maker received our bids, a taker sent us theirs
+            side = {"maker": "recv", "taker": "sent"}.get(filters.get("role"))
+            if side is not None:
                 query_str += (
-                    f" AND address {'' if own else 'NOT '}IN (SELECT addr FROM smsgaddresses"
-                    + " WHERE use_type IN (:offer_type, :bid_type, :recv_offer_type, :portal_local_type)) "
-                )
-                query_data.update(
-                    {
-                        "offer_type": int(AddressTypes.OFFER),
-                        "bid_type": int(AddressTypes.BID),
-                        "recv_offer_type": int(AddressTypes.RECV_OFFER),
-                        "portal_local_type": int(AddressTypes.PORTAL_LOCAL),
-                    }
+                    f" AND COALESCE(num_{side}_bids_successful, 0)"
+                    + f" + COALESCE(num_{side}_bids_failed, 0) > 0 "
                 )
 
             if filters.get("sort_by") == "num_successful":
+                if side is None:
+                    successful = "COALESCE(num_sent_bids_successful, 0) + COALESCE(num_recv_bids_successful, 0)"
+                    failed = "COALESCE(num_sent_bids_failed, 0) + COALESCE(num_recv_bids_failed, 0)"
+                else:
+                    successful = f"COALESCE(num_{side}_bids_successful, 0)"
+                    failed = f"COALESCE(num_{side}_bids_failed, 0)"
                 query_str += (
-                    " ORDER BY COALESCE(num_sent_bids_successful, 0)"
-                    + " + COALESCE(num_recv_bids_successful, 0) DESC, created_at DESC"
+                    f" ORDER BY {successful} DESC, {failed} ASC, created_at DESC"
                 )
             else:
                 query_str += getOrderByStr(filters)
@@ -18735,6 +18739,11 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 query_suffix += " AND coin_to = :filter_coin_to"
                 query_data["filter_coin_to"] = int(filter_coin_to)
 
+            filter_addr_from = filters.get("addr_from", None)
+            if filter_addr_from is not None:
+                query_suffix += " AND addr_from = :filter_addr_from"
+                query_data["filter_addr_from"] = filter_addr_from
+
             filter_include_sent = filters.get("include_sent", None)
             if filter_include_sent is not None and filter_include_sent is not True:
                 query_suffix += " AND was_sent = 0"
@@ -18827,6 +18836,14 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 query_str += "AND bids.was_sent = 1 "
             else:
                 query_str += "AND bids.was_received = 1 "
+
+            counterparty = filters.get("counterparty", None)
+            if counterparty is not None:
+                query_str += (
+                    "AND ((bids.was_received = 1 AND bids.bid_addr = :counterparty) "
+                    + "OR (bids.was_sent = 1 AND offers.addr_from = :counterparty)) "
+                )
+                query_data["counterparty"] = counterparty
 
             bid_state_ind = filters.get("bid_state_ind", -1)
             if bid_state_ind != -1:

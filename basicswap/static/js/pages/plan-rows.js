@@ -218,6 +218,96 @@ window.PlanRows = (function () {
         `;
     };
 
+    const coinCell = (coin, amount, edge) => `
+            <td class="p-3${edge}">
+                <div class="flex items-center min-w-max">
+                    <img class="w-8 h-8 mr-2" src="${coinImage(coin)}" alt="${coin}"
+                         onerror="this.src='/static/images/coins/default.png'">
+                    <div>
+                        <div class="text-sm font-medium monospace">${amount}</div>
+                        <div class="text-xs opacity-75 monospace">${coin}</div>
+                    </div>
+                </div>
+            </td>`;
+
+    // A sent bid pays the offer's coin_to; legOf nests the row under that plan.
+    const createBidRow = (bid, options = {}) => {
+        const { isSent = true, legOf = null, isLast = false, rowClass = '', showSource = false } = options;
+        const edge = legOf && isLast ? ' border-b-2 border-blue-500' : '';
+        const source = showSource
+            ? `<span class="ml-1 px-1.5 py-0.5 text-xs font-medium ${isSent ? 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-300' : 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-300'} rounded">${isSent ? 'Sent' : 'Received'}</span>`
+            : '';
+        return `
+        <tr class="${rowClass} text-gray-500 dark:text-gray-100 hover:bg-coolGray-200 dark:hover:bg-gray-600"${legOf ? ` data-plan-id="${legOf}"` : ''}>
+            <td class="${legOf ? 'py-3 pl-8 pr-3 border-l-4 border-blue-500' : 'py-3 pl-6 pr-3'}${edge}">
+                <div class="flex items-center min-w-max">
+                    <svg class="w-5 h-5 mr-5" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+                        <g stroke-linecap="round" stroke-width="2" fill="none" stroke="${getTimeStrokeColor(bid.expire_at)}" stroke-linejoin="round">
+                            <circle cx="12" cy="12" r="11"></circle>
+                            <polyline points="12,6 12,12 18,12"></polyline>
+                        </g>
+                    </svg>
+                    <div class="text-xs flex items-center">${formatTime(bid.created_at)}${source}</div>
+                </div>
+            </td>
+            <td class="p-3 hidden lg:table-cell${edge}">
+                <div class="font-mono text-xs opacity-75">
+                    <a href="/offer/${bid.offer_id}">Offer: ${bid.offer_id.slice(8, 20)}...</a>
+                </div>
+            </td>
+            ${isSent ? coinCell(bid.coin_to, bid.amount_to, edge) : coinCell(bid.coin_from, bid.amount_from, edge)}
+            ${isSent ? coinCell(bid.coin_from, bid.amount_from, edge) : coinCell(bid.coin_to, bid.amount_to, edge)}
+            <td class="py-3 px-6${edge}">
+                <div class="relative flex justify-center">
+                    <span class="w-full lg:w-7/8 xl:w-2/3 px-2.5 py-1 inline-flex items-center justify-center text-center rounded-full text-xs font-medium bold ${getStatusClass(bid.bid_state)}">${bid.bid_state}</span>
+                </div>
+            </td>
+            <td class="py-3 pr-4${edge}">
+                <div class="flex justify-center">
+                    <a href="/bid/${bid.bid_id}"
+                       class="inline-block w-20 py-1 px-2 font-medium text-center text-sm rounded-md bg-blue-500 text-white border border-blue-500 hover:bg-blue-600 transition duration-200">
+                        View Bid
+                    </a>
+                </div>
+            </td>
+        </tr>`;
+    };
+
+    // As the taker sees it: send the offer's coin_to, get its coin_from.
+    const createOfferRow = (offer) => `
+        <tr class="text-gray-500 dark:text-gray-100 hover:bg-coolGray-200 dark:hover:bg-gray-600">
+            <td class="py-3 pl-6 pr-3">
+                <div class="flex items-center min-w-max">
+                    <svg class="w-5 h-5 mr-5" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+                        <g stroke-linecap="round" stroke-width="2" fill="none" stroke="${getTimeStrokeColor(offer.expire_at)}" stroke-linejoin="round">
+                            <circle cx="12" cy="12" r="11"></circle>
+                            <polyline points="12,6 12,12 18,12"></polyline>
+                        </g>
+                    </svg>
+                    <div class="text-xs">${formatTime(offer.created_at)}</div>
+                </div>
+            </td>
+            <td class="p-3 hidden lg:table-cell">
+                <div class="font-mono text-xs opacity-75">
+                    <a href="/offer/${offer.offer_id}">Offer: ${offer.offer_id.slice(8, 20)}...</a>
+                </div>
+            </td>
+            ${coinCell(offer.coin_to, offer.amount_to, '')}
+            ${coinCell(offer.coin_from, offer.amount_from, '')}
+            <td class="py-3 px-6">
+                <div class="text-sm font-medium monospace">${offer.rate}</div>
+                <div class="text-xs opacity-75 monospace">${offer.coin_to}/${offer.coin_from}</div>
+            </td>
+            <td class="py-3 pr-4">
+                <div class="flex justify-center">
+                    <a href="/offer/${offer.offer_id}"
+                       class="inline-block w-20 py-1 px-2 font-medium text-center text-sm rounded-md bg-blue-500 text-white border border-blue-500 hover:bg-blue-600 transition duration-200">
+                        View Offer
+                    </a>
+                </div>
+            </td>
+        </tr>`;
+
     return {
         formatTime,
         getTimeStrokeColor,
@@ -226,6 +316,8 @@ window.PlanRows = (function () {
         groupBids,
         planSummary,
         createPlanRow,
+        createBidRow,
+        createOfferRow,
         PLAN_SETTLED_STATES
     };
 })();
