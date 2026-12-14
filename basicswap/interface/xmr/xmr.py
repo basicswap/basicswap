@@ -745,6 +745,42 @@ class XMRInterface(CoinInterface):
             )
             return bytes.fromhex(rv["tx_hash"]), list(range(len(destinations)))
 
+    def _openSwapWallet(self, kbv, Kbs, restore_height: int) -> None:
+        Kbv = self.getPubkey(kbv)
+        address_b58 = xmr_util.encode_address(Kbv, Kbs, self._addr_prefix)
+
+        kbv_le = kbv[::-1]
+        params = {
+            "restore_height": restore_height,
+            "filename": address_b58,
+            "address": address_b58,
+            "viewkey": b2h(kbv_le),
+        }
+
+        try:
+            self.openWallet(address_b58)
+        except Exception as e:  # noqa: F841
+            self.createWallet(params)
+            self.openWallet(address_b58)
+
+        self._log.debug(f"Refreshing {self.coin_name()} wallet")
+        self.rpc_wallet("refresh")
+
+        try:
+            open_wallet_addr = self.rpc_wallet("get_address")["address"]
+        except Exception:
+            open_wallet_addr = "UNKNOWN"
+        if open_wallet_addr != address_b58:
+            raise TemporaryError(
+                f"Open wallet {open_wallet_addr} does not match swap shared wallet {address_b58}; refusing to check coin B lock amount"
+            )
+
+    def seenTxB(self, kbv, Kbs, cb_swap_value: int, restore_height: int) -> bool:
+        with self._mx_wallet:
+            self._openSwapWallet(kbv, Kbs, restore_height)
+            # The non-strict balance includes incoming txs still in the pool
+            return self.rpc_wallet("get_balance")["balance"] >= cb_swap_value
+
     def findTxB(
         self,
         kbv,
@@ -756,25 +792,7 @@ class XMRInterface(CoinInterface):
         check_amount: bool = True,
     ):
         with self._mx_wallet:
-            Kbv = self.getPubkey(kbv)
-            address_b58 = xmr_util.encode_address(Kbv, Kbs, self._addr_prefix)
-
-            kbv_le = kbv[::-1]
-            params = {
-                "restore_height": restore_height,
-                "filename": address_b58,
-                "address": address_b58,
-                "viewkey": b2h(kbv_le),
-            }
-
-            try:
-                self.openWallet(address_b58)
-            except Exception as e:  # noqa: F841
-                self.createWallet(params)
-                self.openWallet(address_b58)
-
-            self._log.debug(f"Refreshing {self.coin_name()} wallet")
-            self.rpc_wallet("refresh")
+            self._openSwapWallet(kbv, Kbs, restore_height)
 
             """
             # Debug
@@ -786,14 +804,6 @@ class XMRInterface(CoinInterface):
                 current_height = None  # If the transfer is available it will be deep enough
                 #   and (current_height is None or current_height - transfer['block_height'] > cb_block_confirmed):
             """
-            try:
-                open_wallet_addr = self.rpc_wallet("get_address")["address"]
-            except Exception:
-                open_wallet_addr = "UNKNOWN"
-            if open_wallet_addr != address_b58:
-                raise TemporaryError(
-                    f"findTxB open wallet {open_wallet_addr} does not match swap shared wallet {address_b58}; refusing to check coin B lock amount"
-                )
             params = {"transfer_type": "available"}
             transfers = self.rpc_wallet("incoming_transfers", params)
             rv = None

@@ -753,6 +753,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         self._price_fetch_running = False
         self._last_price_fetch = 0
         self._last_price_fetch_attempt = 0
+        self._last_price_fetch_done = 0
         self._last_price_read = int(time.time())
         self._price_refresh_requested = False
         self._price_wake = threading.Event()
@@ -10179,6 +10180,13 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     self.saveBidInSession(bid_id, bid, cursor, xmr_swap)
                     self.commitDB()
 
+                if (
+                    state == BidStates.XMR_SWAP_SCRIPT_COIN_LOCKED
+                    and not reverse_bid
+                    and was_received
+                ):
+                    self.noteLateLock(offer, bid, ci_from, ci_to, xmr_swap, cursor)
+
                 if state == BidStates.XMR_SWAP_SCRIPT_TX_PREREFUND:
                     if TxTypes.XMR_SWAP_A_LOCK_REFUND in bid.txns:
                         refund_tx = bid.txns[TxTypes.XMR_SWAP_A_LOCK_REFUND]
@@ -13044,7 +13052,9 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 raise AutomationConstraint("Bidder has too many failed swaps")
         return True
 
-    def offerMarketDrift(self, offer, bid) -> float | None:
+    def offerMarketDrift(
+        self, offer, bid, max_age: int = PRICE_TRADING_MAX_AGE
+    ) -> float | None:
         # A reverse bid's amounts are stored from the bidder's side.
         reverse_bid: bool = offer.bid_reversed
         return self.marketDriftPercent(
@@ -13052,7 +13062,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             bid.amount_to if reverse_bid else bid.amount,
             offer.coin_to,
             bid.amount if reverse_bid else bid.amount_to,
-            PRICE_TRADING_MAX_AGE,
+            max_age,
         )
 
     def logBidEventOnChange(
@@ -13160,6 +13170,22 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             and self.getTime() >= due_time + LATE_GRACE_MIN_SECONDS
         )
 
+    def lateBlockBPassed(self, ci_b, bid, link, data, cursor) -> bool:
+        # A coin B lock found only once mined is late after a coin B block past the grace
+        if not ci_b.watch_blocks_for_scripts():
+            return True
+        chain_height = self.coin_clients[ci_b.coin_type()]["chain_height"]
+        if chain_height is None:
+            return False
+        grace_heights = data.setdefault("late_b_height", {})
+        key: str = bid.bid_id.hex()
+        if key not in grace_heights:
+            grace_heights[key] = chain_height
+            link.data = json.dumps(data).encode("UTF-8")
+            self.updateDB(link, cursor, ["record_id"])
+            return False
+        return chain_height > grace_heights[key]
+
     def lateGraceText(self, ci) -> str:
         return f"{ci.blocks_confirmed} {ci.ticker()} blocks (at least {LATE_GRACE_MIN_SECONDS // 60} minutes)"
 
@@ -13192,28 +13218,111 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             cursor,
         )
 
+    def noteLateLock(self, offer, bid, ci_a, ci_b, xmr_swap, cursor) -> None:
+        lock_tx = bid.xmr_a_lock_tx
+        # Confirmed at a depth of blocks_confirmed, the lock's block counting as one
+        if (
+            lock_tx is None
+            or not lock_tx.chain_height
+            or not self.lateGraceEnded(
+                ci_a,
+                lock_tx.chain_height + ci_a.blocks_confirmed - 1,
+                bid.state_time,
+            )
+        ):
+            return
+        key: str = bid.bid_id.hex()
+        try:
+            link, data = self.rateCheckLink(offer, cursor)
+            if link is None:
+                return
+            late_drift = data.get("late_drift", {})
+            if key in late_drift and (
+                late_drift[key] is None or key in data.get("late_seen", [])
+            ):
+                return
+            seen: bool = bid.xmr_b_lock_tx is not None
+            if not seen and ci_b.seenTxB(
+                xmr_swap.vkbv, xmr_swap.pkbs, bid.amount_to, bid.chain_b_height_start
+            ):
+                seen = True
+                if (
+                    self.countBidEvents(bid, EventLogTypes.LOCK_TX_B_IN_MEMPOOL, cursor)
+                    < 1
+                ):
+                    self.logBidEvent(
+                        bid.bid_id, EventLogTypes.LOCK_TX_B_IN_MEMPOOL, "", cursor
+                    )
+            if key not in late_drift:
+                if seen or not self.lateBlockBPassed(ci_b, bid, link, data, cursor):
+                    return
+                if self.storeLateReference(offer, bid, link, data, cursor):
+                    self.logBidEvent(
+                        bid.bid_id,
+                        EventLogTypes.LATE_COMPLETION,
+                        f"{ci_b.ticker()} lock not seen within {self.lateGraceText(ci_a)} of our lock confirming",
+                        cursor,
+                    )
+                return
+            if not seen:
+                return
+            outcome, result = self.lateCompletionOutcome(offer, bid, data, False)
+            if outcome != "Retrying":
+                # Decided where the lock was first seen; a hold retries at the release
+                if outcome == "Completing":
+                    late_drift[key] = None
+                data.setdefault("late_seen", []).append(key)
+                link.data = json.dumps(data).encode("UTF-8")
+                self.updateDB(link, cursor, ["record_id"])
+        except Exception as e:
+            self.log.warning(
+                f"Late lock check for bid {self.log.id(bid.bid_id)} failed: {e}"
+            )
+            return
+        self.logBidEventOnChange(
+            bid.bid_id, EventLogTypes.LATE_COMPLETION, result, outcome, cursor
+        )
+
     def lateCompletionOutcome(
-        self, offer, bid, data, waiting_since: int
+        self, offer, bid, data, outage_completes: bool
     ) -> tuple[str, str] | None:
         late_drift = data.get("late_drift", {}).get(bid.bid_id.hex())
         if late_drift is None:
             return None
         limit = float(data["rate_check"]["drift"])
+
+        def judged(drift: float) -> tuple[str, str]:
+            moved = ((1 + drift / 100) / (1 + late_drift / 100) - 1) * 100
+            outcome = "Holding" if moved > limit else "Completing"
+            return outcome, (
+                f"market moved {abs(moved):.2f}% "
+                f"{'against you' if moved > 0 else 'in your favour'} "
+                f"since the grace ended (max drift {limit}%). {outcome}"
+            )
+
         try:
             drift = self.offerMarketDrift(offer, bid)
         except TemporaryError as e:
-            if self.getTime() - waiting_since < LATE_PRICE_WAIT_SECONDS:
-                return "Retrying", f"{e}. Retrying"
-            return "Completing", f"{e}. Completing"
+            try:
+                older = self.offerMarketDrift(offer, bid, LATE_PRICE_WAIT_SECONDS)
+            except TemporaryError:
+                # A fetch that started inside the window and still left no price
+                if (
+                    outage_completes
+                    and self._last_price_fetch_done
+                    >= int(time.time()) - LATE_PRICE_WAIT_SECONDS
+                ):
+                    return "Completing", f"{e}. Completing"
+            else:
+                # An older price may hold, only a fresh one completes
+                if older is not None:
+                    outcome, result = judged(older)
+                    if outcome == "Holding":
+                        return outcome, result
+            return "Retrying", f"{e}. Retrying"
         if drift is None:
             return "Completing", "no price to judge by. Completing"
-        moved = ((1 + drift / 100) / (1 + late_drift / 100) - 1) * 100
-        outcome = "Holding" if moved > limit else "Completing"
-        return outcome, (
-            f"market moved {abs(moved):.2f}% "
-            f"{'against you' if moved > 0 else 'in your favour'} "
-            f"since the grace ended (max drift {limit}%). {outcome}"
-        )
+        return judged(drift)
 
     def holdLateCompletion(self, offer, bid, action_type, cursor) -> bool:
         """True when held, with action_type queued to check again."""
@@ -13221,7 +13330,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             link, data = self.rateCheckLink(offer, cursor)
             if link is None:
                 return False
-            rv = self.lateCompletionOutcome(offer, bid, data, bid.state_time)
+            rv = self.lateCompletionOutcome(offer, bid, data, True)
         except Exception as e:
             self.log.warning(
                 f"Late completion check for bid {self.log.id(bid.bid_id)} failed: {e}"
@@ -15301,6 +15410,11 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     cursor,
                 )
                 return
+
+        if not reverse_bid and self.holdLateCompletion(
+            offer, bid, ActionTypes.SEND_XMR_LOCK_RELEASE, cursor
+        ):
+            return
 
         # The release can't be undone, and lock tx B may have left the chain since it was last checked
         ci_to = self.ci(Coins(offer.coin_from if reverse_bid else offer.coin_to))
@@ -19794,6 +19908,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     # Recheck bids delayed for a fresh price
                     self._last_checked_delayed_auto_accept = 0
                     with self._price_fetch_done:
+                        self._last_price_fetch_done = now
                         self._price_fetch_count += 1
                         self._price_fetch_done.notify_all()
             except Exception as e:
