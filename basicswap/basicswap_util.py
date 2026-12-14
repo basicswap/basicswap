@@ -274,6 +274,7 @@ class EventLogTypes(IntEnum):
     EVM_LOCK_TX_SENT = auto()
     SMSG_SEND_FAILED = auto()
     AUTOMATION_RATE_CHECK = auto()
+    LATE_COMPLETION = auto()
 
 
 class XmrSplitMsgTypes(IntEnum):
@@ -699,6 +700,8 @@ def describeEventEntry(event_type, event_msg):
         return "EVM claim gas sent to the XMR side"
     if event_type == EventLogTypes.SMSG_SEND_FAILED:
         return "Failed to send message: " + event_msg
+    if event_type == EventLogTypes.LATE_COMPLETION:
+        return "Late completion: " + event_msg
 
 
 def getVoutByAddress(txjs, p2sh):

@@ -254,6 +254,9 @@ MINPROTO_VERSION = min(
 MAXPROTO_VERSION = 10
 
 MSG_TIME_LEEWAY = 2 * 60
+LATE_PRICE_WAIT_SECONDS = 5 * 60
+LATE_GRACE_MIN_SECONDS = 15 * 60
+LATE_RETRY_SECONDS = 60
 MAX_PROOF_ADDRESS_LEN = 128
 WS_SEND_QUEUE_BYTES = 1024 * 1024
 DEFAULT_MAX_DELAYED_BIDS = 100
@@ -10207,6 +10210,9 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                         if self._checkMercyWatch(ci_from, bid, cursor):
                             self.saveBidInSession(bid_id, bid, cursor, xmr_swap)
                             self.commitDB()
+            elif state == BidStates.XMR_SWAP_NOSCRIPT_COIN_LOCKED:
+                if reverse_bid and was_sent:
+                    self.noteLateRelease(offer, bid, ci_to, cursor)
             elif state == BidStates.XMR_SWAP_LOCK_RELEASED:
                 # Wait for script spend tx to confirm
                 # TODO: Use explorer to get tx / block hash for getrawtransaction
@@ -13038,21 +13044,39 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 raise AutomationConstraint("Bidder has too many failed swaps")
         return True
 
+    def offerMarketDrift(self, offer, bid) -> float | None:
+        # A reverse bid's amounts are stored from the bidder's side.
+        reverse_bid: bool = offer.bid_reversed
+        return self.marketDriftPercent(
+            offer.coin_from,
+            bid.amount_to if reverse_bid else bid.amount,
+            offer.coin_to,
+            bid.amount if reverse_bid else bid.amount_to,
+            PRICE_TRADING_MAX_AGE,
+        )
+
+    def logBidEventOnChange(
+        self, bid_id: bytes, event_type: int, event_msg: str, outcome: str, cursor
+    ) -> None:
+        last_event = cursor.execute(
+            "SELECT event_msg FROM eventlog WHERE linked_type = :linked_type AND linked_id = :linked_id "
+            "AND event_type = :event_type ORDER BY event_id DESC LIMIT 1",
+            {
+                "linked_type": int(Concepts.BID),
+                "linked_id": bid_id,
+                "event_type": int(event_type),
+            },
+        ).fetchone()
+        if last_event is None or not last_event[0].endswith(outcome):
+            self.logEvent(Concepts.BID, bid_id, event_type, event_msg, cursor)
+
     def checkAutoAcceptRate(self, offer, bid, link_data: bytes, cursor) -> None:
         try:
             rate_check = json.loads(link_data.decode("UTF-8")).get("rate_check")
             if not rate_check:
                 return
-            # A reverse bid's amounts are stored from the bidder's side.
-            reverse_bid: bool = offer.bid_reversed
             try:
-                drift = self.marketDriftPercent(
-                    offer.coin_from,
-                    bid.amount_to if reverse_bid else bid.amount,
-                    offer.coin_to,
-                    bid.amount if reverse_bid else bid.amount_to,
-                    PRICE_TRADING_MAX_AGE,
-                )
+                drift = self.offerMarketDrift(offer, bid)
             except TemporaryError as e:
                 outcome = "Retrying"
                 result = f"{e}. {outcome}"
@@ -13090,26 +13114,133 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             )
             raise AutomationConstraintTemporary(f"rate check failed: {e}")
 
-        last_event = cursor.execute(
-            "SELECT event_msg FROM eventlog WHERE linked_type = :linked_type AND linked_id = :linked_id "
-            "AND event_type = :event_type ORDER BY event_id DESC LIMIT 1",
-            {
-                "linked_type": int(Concepts.BID),
-                "linked_id": bid.bid_id,
-                "event_type": int(EventLogTypes.AUTOMATION_RATE_CHECK),
-            },
-        ).fetchone()
-        if last_event is None or not last_event[0].endswith(outcome):
-            self.logEvent(
-                Concepts.BID,
-                bid.bid_id,
-                EventLogTypes.AUTOMATION_RATE_CHECK,
-                result,
-                cursor,
-            )
+        self.logBidEventOnChange(
+            bid.bid_id, EventLogTypes.AUTOMATION_RATE_CHECK, result, outcome, cursor
+        )
         if outcome != "Accepting":
             raise AutomationConstraintTemporary(f"rate check: {result}")
         self.log.info(f"Rate check for bid {self.log.id(bid.bid_id)}: {result}.")
+
+    def rateCheckLink(self, offer, cursor):
+        link = self.queryOne(
+            AutomationLink,
+            cursor,
+            {
+                "active_ind": 1,
+                "linked_type": int(Concepts.OFFER),
+                "linked_id": offer.offer_id,
+            },
+        )
+        if link is None or not link.data:
+            return None, None
+        data = json.loads(link.data.decode("UTF-8"))
+        if not data.get("rate_check"):
+            return None, None
+        return link, data
+
+    def storeLateReference(self, offer, bid, link, data, cursor) -> bool:
+        late_drift = data.setdefault("late_drift", {})
+        if bid.bid_id.hex() in late_drift:
+            return False
+        try:
+            drift = self.offerMarketDrift(offer, bid)
+        except TemporaryError:
+            return False
+        late_drift[bid.bid_id.hex()] = drift
+        link.data = json.dumps(data).encode("UTF-8")
+        self.updateDB(link, cursor, ["record_id"])
+        return True
+
+    def lateGraceEnded(self, ci, due_height: int, due_time: int) -> bool:
+        # Our confirmations again after the lock reached them, at least LATE_GRACE_MIN_SECONDS
+        chain_height = self.coin_clients[ci.coin_type()]["chain_height"]
+        return (
+            chain_height is not None
+            and chain_height >= due_height + ci.blocks_confirmed
+            and self.getTime() >= due_time + LATE_GRACE_MIN_SECONDS
+        )
+
+    def lateGraceText(self, ci) -> str:
+        return f"{ci.blocks_confirmed} {ci.ticker()} blocks (at least {LATE_GRACE_MIN_SECONDS // 60} minutes)"
+
+    def noteLateRelease(self, offer, bid, ci_b, cursor) -> None:
+        lock_tx = bid.xmr_b_lock_tx
+        # Confirmed once the chain height is blocks_confirmed past the lock's
+        if (
+            lock_tx is None
+            or not lock_tx.chain_height
+            or not self.lateGraceEnded(
+                ci_b, lock_tx.chain_height + ci_b.blocks_confirmed, bid.state_time
+            )
+        ):
+            return
+        try:
+            link, data = self.rateCheckLink(offer, cursor)
+            if link is None or not self.storeLateReference(
+                offer, bid, link, data, cursor
+            ):
+                return
+        except Exception as e:
+            self.log.warning(
+                f"Late release check for bid {self.log.id(bid.bid_id)} failed: {e}"
+            )
+            return
+        self.logBidEvent(
+            bid.bid_id,
+            EventLogTypes.LATE_COMPLETION,
+            f"release not received within {self.lateGraceText(ci_b)} of our lock confirming",
+            cursor,
+        )
+
+    def lateCompletionOutcome(
+        self, offer, bid, data, waiting_since: int
+    ) -> tuple[str, str] | None:
+        late_drift = data.get("late_drift", {}).get(bid.bid_id.hex())
+        if late_drift is None:
+            return None
+        limit = float(data["rate_check"]["drift"])
+        try:
+            drift = self.offerMarketDrift(offer, bid)
+        except TemporaryError as e:
+            if self.getTime() - waiting_since < LATE_PRICE_WAIT_SECONDS:
+                return "Retrying", f"{e}. Retrying"
+            return "Completing", f"{e}. Completing"
+        if drift is None:
+            return "Completing", "no price to judge by. Completing"
+        moved = ((1 + drift / 100) / (1 + late_drift / 100) - 1) * 100
+        outcome = "Holding" if moved > limit else "Completing"
+        return outcome, (
+            f"market moved {abs(moved):.2f}% "
+            f"{'against you' if moved > 0 else 'in your favour'} "
+            f"since the grace ended (max drift {limit}%). {outcome}"
+        )
+
+    def holdLateCompletion(self, offer, bid, action_type, cursor) -> bool:
+        """True when held, with action_type queued to check again."""
+        try:
+            link, data = self.rateCheckLink(offer, cursor)
+            if link is None:
+                return False
+            rv = self.lateCompletionOutcome(offer, bid, data, bid.state_time)
+        except Exception as e:
+            self.log.warning(
+                f"Late completion check for bid {self.log.id(bid.bid_id)} failed: {e}"
+            )
+            return False
+        if rv is None:
+            return False
+        outcome, result = rv
+        self.logBidEventOnChange(
+            bid.bid_id, EventLogTypes.LATE_COMPLETION, result, outcome, cursor
+        )
+        if outcome == "Completing":
+            self.log.info(
+                f"Late completion for bid {self.log.id(bid.bid_id)}: {result}."
+            )
+            return False
+        self.log.debug(f"Late completion for bid {self.log.id(bid.bid_id)}: {result}.")
+        self.createActionInSession(LATE_RETRY_SECONDS, action_type, bid.bid_id, cursor)
+        return True
 
     def shouldAutoAcceptBid(self, offer, bid, cursor=None) -> bool:
         try:
@@ -15282,6 +15413,11 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     cursor,
                 )
                 return
+
+        if reverse_bid and self.holdLateCompletion(
+            offer, bid, ActionTypes.REDEEM_XMR_SWAP_LOCK_TX_A, cursor
+        ):
+            return
 
         for_ed25519: bool = True if ci_to.curve_type() == Curves.ed25519 else False
         kbsf = self.getPathKey(
