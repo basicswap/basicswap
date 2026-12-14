@@ -59,6 +59,7 @@ from .multibid import (
     DEFAULT_SLIP_PERCENT,
     MAX_CONFIRM_WAIT_SECONDS,
     MIN_LEG_TIMEOUT_SECONDS,
+    NEW_ADDRESS,
     describePlan,
     placeMultiBid,
     planMultiBid,
@@ -896,8 +897,10 @@ def js_bids(self, url_split, post_string: str, is_json: bool) -> bytes:
             addr_from = None
             if have_data_entry(post_data, "addr_from"):
                 addr_from = get_data_entry(post_data, "addr_from")
-                if addr_from == "-1":
+                if addr_from == NEW_ADDRESS:
                     addr_from = None
+            else:
+                addr_from = swap_client.getBidAddressForMaker(offer.addr_from)
 
             if have_data_entry(post_data, "validmins"):
                 valid_for_seconds = int(get_data_entry(post_data, "validmins")) * 60

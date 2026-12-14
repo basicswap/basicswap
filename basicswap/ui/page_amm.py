@@ -1209,7 +1209,7 @@ def page_amm(self, _, post_string):
                             "max_concurrent": 1,  # Maximum number of bids to have active at once
                             "amount_variable": True,  # Can send bids below the set amount where possible
                             # "max_coin_from_balance": 100.0,  # Won't send bids if wallet amount would be above this
-                            "address": "auto",  # Address bid is sent from (auto = generate new address per bid)
+                            "address": "auto",  # Address bid is sent from (auto = the address last bid from to the maker, or a new address if none; -1 = always a new address)
                             "min_swap_amount": 0.001,  # Minimum swap amount
                             # "use_balance_bidding": False,  # Calculate bid amount as (wallet_balance - offer_min_amount) instead of using template amount
                         }
