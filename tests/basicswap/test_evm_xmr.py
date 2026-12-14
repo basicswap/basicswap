@@ -510,7 +510,7 @@ class EvmXmrDriverTest(unittest.TestCase):
         evm, xmr, ledger = self._locked()
 
         self.anvil.warp(LOCK_DURATION - 30)
-        self.assertEqual(xmr.step(), BidStates.XMR_SWAP_SCRIPT_COIN_LOCKED)
+        self.assertEqual(xmr.step(), BidStates.XMR_SWAP_NOSCRIPT_COIN_LOCKED)
         self.anvil.warp(60)
         self.assertEqual(xmr.step(), BidStates.XMR_SWAP_LOCK_RELEASED)
         self.assertEqual(xmr.step(), BidStates.XMR_SWAP_SCRIPT_TX_REDEEMED)
@@ -701,7 +701,7 @@ class EvmXmrDriverTest(unittest.TestCase):
         self.assertEqual(evm.step(), BidStates.XMR_SWAP_LOCK_RELEASED)
         # setReady is in the latest block, below the XMR side's confirmed height
         xmr._eth.blocks_confirmed = 2
-        self.assertEqual(xmr.step(), BidStates.XMR_SWAP_SCRIPT_COIN_LOCKED)
+        self.assertEqual(xmr.step(), BidStates.XMR_SWAP_NOSCRIPT_COIN_LOCKED)
 
         # A reorg drops setReady and a hostile EVM side refunds before timeout1
         self.anvil.rpc.request("evm_revert", [snapshot])

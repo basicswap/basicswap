@@ -1924,7 +1924,9 @@ def checkEvmXmrBidState(self, bid_id: bytes, bid, offer):
                 _xmrCheckEvmLock(self, bid_id, bid, offer, evm_swap, cursor)
 
         elif state == BidStates.XMR_SWAP_NOSCRIPT_COIN_LOCKED:
-            if we_are_evm:
+            if not we_are_evm:
+                _xmrCheckEvmLock(self, bid_id, bid, offer, evm_swap, cursor)
+            else:
                 _queueDrip(self, bid_id, evm_swap, cursor)
                 _queueAction(
                     self,
@@ -2076,6 +2078,14 @@ def _xmrCheckEvmLock(self, bid_id, bid, offer, evm_swap, cursor) -> None:
         return
     if _lockEnded(self, bid_id, bid, offer, evm_swap, state_name, False, cursor):
         return
+    if bid.state == BidStates.XMR_SWAP_SCRIPT_COIN_LOCKED:
+        try:
+            _trackXmrLock(self, offer, bid, evm_swap, cursor)
+        except Exception as e:
+            # setReady and timeout1 don't depend on it
+            self.log.warning(
+                f"Looking up our {_xmrInterface(self, offer).ticker_mainnet()} lock for bid {self.log.id(bid_id)} failed: {e}"
+            )
     if state_name == "READY":
         # A reorg could swap setReady for a refund, reverting our claim and leaking its secret
         state_name = _contract(self, evm_swap).stage(
@@ -2092,6 +2102,22 @@ def _xmrCheckEvmLock(self, bid_id, bid, offer, evm_swap, cursor) -> None:
         self.commitDB()
 
 
+def _trackXmrLock(self, offer, bid, evm_swap, cursor) -> bool | None:
+    """Record the XMR lock, moving to NOSCRIPT_COIN_LOCKED once it's confirmed; _findXmrLock's result."""
+    found: bool | None = _findXmrLock(self, offer, bid, evm_swap, cursor)
+    if found:
+        ci_xmr = _xmrInterface(self, offer)
+        lock_height = bid.xmr_b_lock_tx.chain_height
+        if lock_height > 0 and (
+            ci_xmr.getChainHeight() - lock_height >= ci_xmr.blocks_confirmed
+        ):
+            self.logBidEvent(bid.bid_id, EventLogTypes.LOCK_TX_B_CONFIRMED, "", cursor)
+            bid.setState(BidStates.XMR_SWAP_NOSCRIPT_COIN_LOCKED)
+        self.saveBidInSession(bid.bid_id, bid, cursor, evm_swap)
+        self.commitDB()
+    return found
+
+
 def _evmCheckMoneroLock(self, bid_id, bid, offer, evm_swap, cursor) -> None:
     """EVM side: wait for the XMR lock, refund before timeout1 if it doesn't confirm."""
     _, state_name, _ = _evmLock(self, offer, bid, evm_swap)
@@ -2102,19 +2128,9 @@ def _evmCheckMoneroLock(self, bid_id, bid, offer, evm_swap, cursor) -> None:
 
     ci_xmr = _xmrInterface(self, offer)
     try:
-        found: bool | None = _findXmrLock(self, offer, bid, evm_swap, cursor)
-        if found:
-            lock_height = bid.xmr_b_lock_tx.chain_height
-            confirmed = lock_height > 0 and (
-                ci_xmr.getChainHeight() - lock_height >= ci_xmr.blocks_confirmed
-            )
-            if confirmed:
-                self.logBidEvent(bid_id, EventLogTypes.LOCK_TX_B_CONFIRMED, "", cursor)
-                bid.setState(BidStates.XMR_SWAP_NOSCRIPT_COIN_LOCKED)
-            self.saveBidInSession(bid.bid_id, bid, cursor, evm_swap)
-            self.commitDB()
-            if confirmed:
-                return
+        found: bool | None = _trackXmrLock(self, offer, bid, evm_swap, cursor)
+        if bid.state == BidStates.XMR_SWAP_NOSCRIPT_COIN_LOCKED:
+            return
     except Exception as e:
         # Unknown: past timeout1 the peer can claim without a lock, so the
         # refunds that don't depend on it must still fire
