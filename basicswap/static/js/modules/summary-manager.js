@@ -20,7 +20,6 @@ const SummaryManager = (function() {
   };
 
   let refreshTimer = null;
-  let webSocket = null;
   let fetchRetryCount = 0;
   let lastSuccessfulData = null;
   let wsRefreshTimer = null;
@@ -307,45 +306,6 @@ const SummaryManager = (function() {
     }
   }
 
-  function setupWebSocket() {
-    if (webSocket) {
-      webSocket.close();
-    }
-
-    const wsPort = window.config?.wsPort ||
-                   (typeof determineWebSocketPort === 'function' ? determineWebSocketPort() : '11700');
-
-    const wsUrl = "ws://" + window.location.hostname + ":" + wsPort;
-    webSocket = new WebSocket(wsUrl);
-
-    webSocket.onopen = () => {
-      publicAPI.fetchSummaryData()
-        .then(() => {})
-        .catch(() => {});
-    };
-
-    webSocket.onmessage = (event) => {
-      let data;
-
-      try {
-        data = JSON.parse(event.data);
-      } catch (error) {
-        if (window.logger && window.logger.error) {
-          window.logger.error('WebSocket message processing error: ' + error.message);
-        }
-        return;
-      }
-
-      if (data.event) {
-        handleWebSocketEvent(data);
-      }
-    };
-
-    webSocket.onclose = () => {
-      CleanupManager.setTimeout(setupWebSocket, 5000);
-    };
-  }
-
   function ensureSwapTemplates() {
     if (!document.getElementById('swap-in-progress-template')) {
       const template = document.createElement('template');
@@ -395,17 +355,11 @@ const SummaryManager = (function() {
         updateUIFromData(cachedData);
       }
 
-      if (window.WebSocketManager && typeof window.WebSocketManager.initialize === 'function') {
-        const wsManager = window.WebSocketManager;
-
-        if (!wsManager.isConnected()) {
-          wsManager.connect();
-        }
-
-        wsManager.addMessageHandler('message', handleWebSocketEvent);
-      } else {
-        setupWebSocket();
+      const wsManager = window.WebSocketManager;
+      if (!wsManager.isConnected()) {
+        wsManager.connect();
       }
+      wsManager.addMessageHandler('message', handleWebSocketEvent);
 
       startRefreshTimer();
 
@@ -498,11 +452,6 @@ const SummaryManager = (function() {
         wsRefreshTimer = null;
       }
 
-      if (webSocket && webSocket.readyState === WebSocket.OPEN) {
-        webSocket.close();
-      }
-
-      webSocket = null;
       fetchInFlight = null;
     }
   };
