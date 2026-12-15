@@ -4939,7 +4939,15 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         self.log.info(f"Sent OFFER {self.log.id(offer_id)}")
 
         if self.ws_server:
-            self.ws_server.send_message_to_all('{"event": "offer_created"}')
+            self.ws_server.send_message_to_all(
+                json.dumps(
+                    {
+                        "event": "offer_created",
+                        "coin_from": int(coin_from),
+                        "coin_to": int(coin_to),
+                    }
+                )
+            )
 
         return offer_id
 
