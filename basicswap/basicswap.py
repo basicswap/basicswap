@@ -707,7 +707,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             "sc_lock_release_min_margin", 3600, 600, 24 * 3600
         )  # Seconds
         self._evm_xmr_lock_wait = self.get_int_setting(
-            "evm_xmr_lock_wait", 7200, 3600, 24 * 3600
+            "evm_xmr_lock_wait", 3600, 3600, 24 * 3600
         )  # Seconds the XMR side has to send its lock, its coin's confirm allowance is added
         self._redeem_rebroadcast_seconds = self.get_int_setting(
             "redeem_rebroadcast_seconds", 10 * 60, 1, 24 * 3600
