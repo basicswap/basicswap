@@ -69,6 +69,9 @@ from basicswap.util.smsg import (
     smsgTargetFromCompact,
 )
 
+# Above this multiple of the floor's work, messages go on networks without SMSG proof of work
+SMSG_SWITCH_WORK: int = 16
+
 # particld's smsgsend refusals that a later send can get past, once the difficulty changes
 SMSG_SEND_TEMPORARY_ERRORS = (
     "Difficulty above maxSendWork",
@@ -571,6 +574,26 @@ class BSXNetwork:
     def selectMessageNetStringForConcept(
         self, linked_type: int, linked_id: bytes, remote_message_nets: str, cursor
     ) -> str:
+        local_network_ids = {
+            networkTypeToID(network["type"]) for network in self.active_networks
+        }
+        remote_active_network_ids, _ = self.expandMessageNets(remote_message_nets)
+        # TODO: revisit the preference between nostr and simplex
+        shared_network_ids = [
+            network_id
+            for network_id in (MessageNetworks.NOSTR, MessageNetworks.SIMPLEX)
+            if network_id in local_network_ids
+            and network_id in remote_active_network_ids
+        ]
+        if (
+            MessageNetworks.SMSG in local_network_ids
+            and len(shared_network_ids) > 0
+            and self.smsgWorkAboveSwitch(self.callrpc("smsggetdifficulty", [-1, True]))
+        ):
+            network_type: str = networkIDToType(shared_network_ids[0])
+            self.log.info(f"SMSG work above {SMSG_SWITCH_WORK}x, using {network_type}.")
+            return network_type
+
         received_on_network_ids = set()
         query = """SELECT network_id FROM message_network_links
                    WHERE linked_type = :linked_type AND linked_id = :linked_id AND link_type = :link_type"""
@@ -994,6 +1017,13 @@ class BSXNetwork:
     def smsgWorkAboveLimit(self, difficulty_target: int) -> bool:
         return smsgSendWorkAboveLimit(
             self._smsg_max_send_work,
+            difficulty_target,
+            chainparams[Coins.PART][self.chain]["smsg_min_difficulty"],
+        )
+
+    def smsgWorkAboveSwitch(self, difficulty_target: int) -> bool:
+        return smsgSendWorkAboveLimit(
+            SMSG_SWITCH_WORK,
             difficulty_target,
             chainparams[Coins.PART][self.chain]["smsg_min_difficulty"],
         )
