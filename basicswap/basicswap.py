@@ -3703,7 +3703,6 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 BidStates.XMR_SWAP_FAILED_SWIPED,
                 BidStates.XMR_SWAP_FAILED,
                 BidStates.XMR_SWAP_FAILED_NOTHING_TO_RECOVER,
-                BidStates.SWAP_TIMEDOUT,
             ):
                 if is_offer_creator:
                     old_value = zeroIfNone(identity_stats.num_recv_bids_failed)
@@ -3991,7 +3990,6 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 BidStates.XMR_SWAP_FAILED,
                 BidStates.XMR_SWAP_FAILED_NOTHING_TO_RECOVER,
                 BidStates.SWAP_COMPLETED,
-                BidStates.SWAP_TIMEDOUT,
             ):
                 self.updateIdentityBidState(use_cursor, bid)
 
