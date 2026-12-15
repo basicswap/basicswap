@@ -1571,6 +1571,14 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 self.settings.pop(key)
                 settings_changed = True
 
+        if "networks" not in self.settings and self.chain == "mainnet":
+            self.log.info("Enabling the nostr network alongside SMSG")
+            self.settings["networks"] = [
+                {"type": "smsg", "enabled": True},
+                nostr_prepare.getNewConfig(),
+            ]
+            settings_changed = True
+
         if settings_changed:
             self._save_settings()
 
@@ -17577,10 +17585,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             if network is None:
                 if data.get("add") is True:
                     if network_type == "nostr":
-                        network = {
-                            **nostr_prepare.getConfigDefaults(),
-                            **nostr_prepare.getConfigSegment(None),
-                        }
+                        network = nostr_prepare.getNewConfig()
                     elif network_type == "smsg":
                         network = {"type": "smsg", "enabled": True}
                     else:

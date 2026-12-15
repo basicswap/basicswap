@@ -33,5 +33,8 @@ class NostrPrepare:
             "private_key": newNostrRouteKey()[0],
         }
 
+    def getNewConfig(self) -> dict:
+        return {**self.getConfigDefaults(), **self.getConfigSegment(None)}
+
 
 prepare_module = NostrPrepare()
