@@ -28,10 +28,10 @@ from basicswap.util.logging import LogCategories as LC
 
 DEFAULT_NOSTR_RELAYS = (
     "wss://relay.primal.net",
-    "wss://nos.lol",
     "wss://relay.damus.io",
-    "wss://relay.momostr.pink",
-    "wss://nostr.mom",
+    "wss://relay.snort.social",
+    "wss://relay.nostr.net",
+    "wss://nostr.data.haus",
 )
 
 
