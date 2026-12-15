@@ -761,9 +761,6 @@ def parseMultiBidRequest(swap_client, post_data):
             get_data_entry_or(post_data, "slip_percent", DEFAULT_SLIP_PERCENT)
         ),
         "max_bids": max_bids,
-        "allow_known_only": toBool(
-            get_data_entry_or(post_data, "allow_known_only", "false")
-        ),
         "allow_self_bids": toBool(
             get_data_entry_or(post_data, "allow_self_bids", "false")
         ),

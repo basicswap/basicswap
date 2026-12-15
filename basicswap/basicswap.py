@@ -46,6 +46,7 @@ from .basicswap_util import (
     inactive_states,
     isActiveBidState,
     KeyTypes,
+    knownIdentityRefusal,
     MessageNetworks,
     MessageNetworkLinkTypes,
     MessageTypes,
@@ -13019,16 +13020,14 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 raise AutomationConstraint("Unknown bidder")
 
             # TODO: More options
-            num_successful: int = zeroIfNone(
-                identity_stats.num_sent_bids_successful
-            ) + zeroIfNone(identity_stats.num_recv_bids_successful)
-            num_failed: int = zeroIfNone(
-                identity_stats.num_sent_bids_failed
-            ) + zeroIfNone(identity_stats.num_recv_bids_failed)
-            if num_successful < 1:
-                raise AutomationConstraint("Bidder has too few successful swaps")
-            if num_successful <= num_failed:
-                raise AutomationConstraint("Bidder has too many failed swaps")
+            refusal = knownIdentityRefusal(
+                zeroIfNone(identity_stats.num_sent_bids_successful)
+                + zeroIfNone(identity_stats.num_recv_bids_successful),
+                zeroIfNone(identity_stats.num_sent_bids_failed)
+                + zeroIfNone(identity_stats.num_recv_bids_failed),
+            )
+            if refusal:
+                raise AutomationConstraint(refusal)
         return True
 
     def shouldAutoAcceptBid(self, offer, bid, cursor=None) -> bool:
@@ -13281,9 +13280,12 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             VisibilityOverrideOptions.BLOCK,
         ):
             return False
-        num_successful: int = identity.num_sent_bids_successful or 0
-        return num_successful >= 1 and num_successful > (
-            identity.num_sent_bids_failed or 0
+        return (
+            knownIdentityRefusal(
+                zeroIfNone(identity.num_sent_bids_successful),
+                zeroIfNone(identity.num_sent_bids_failed),
+            )
+            is None
         )
 
     def evictReceivingBid(self, offer_id: bytes, cursor) -> bool:

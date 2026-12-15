@@ -20,6 +20,7 @@ from basicswap.bidplanner import (
     FILL_SPEND,
     compute_limit_rate,
     plan_fill,
+    REASON_UNKNOWN_TO_MAKER,
 )
 
 COIN = 10**8
@@ -43,6 +44,7 @@ class FakeOffer:
         expire_at: int = 2_000_000_000,
     ):
         self.offer_id = offer_id
+        self.addr_from = "maker"
         self.amount_from = coin(amount_from)
         self.rate = coin(rate)
         self.amount_negotiable = amount_negotiable
@@ -221,16 +223,16 @@ class TestSelectCandidates(unittest.TestCase):
 
         self.assertEqual([c.offer_id for c in candidates], [b"auto"])
 
-    def test_excludes_known_identities_only_offers_by_default(self):
+    def test_known_identities_only_offers_need_the_maker_to_know_us(self):
         offers = [
             FakeOffer(b"known", 10, 0.40, auto_accept_type=AUTO_ACCEPT_KNOWN_ONLY)
         ]
 
-        self.assertEqual(classify_offers(offers)[0], [])
-        self.assertEqual(
-            [c.offer_id for c in classify_offers(offers, allow_known_only=True)[0]],
-            [b"known"],
-        )
+        candidates, excluded = classify_offers(offers)
+        self.assertEqual(candidates, [])
+        self.assertEqual([e.reason for e in excluded], [REASON_UNKNOWN_TO_MAKER])
+        candidates = classify_offers(offers, known_to_makers=frozenset({"maker"}))[0]
+        self.assertEqual([c.offer_id for c in candidates], [b"known"])
 
     def test_a_thin_auto_accept_book_yields_a_worse_plan(self):
         offers = [

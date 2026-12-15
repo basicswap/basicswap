@@ -27,6 +27,7 @@ FILL_SPEND: str = "spend"
 REASON_OWN: str = "Your own offer"
 REASON_INACTIVE: str = "Inactive"
 REASON_NO_AUTO_ACCEPT: str = "No auto accept"
+REASON_UNKNOWN_TO_MAKER: str = "Maker accepts known bidders only"
 REASON_MIN_TOO_HIGH: str = "Minimum too high"
 REASON_OVER_LIMIT: str = "Rate too high"
 REASON_FEE_TOO_HIGH: str = "Fee too high"
@@ -102,7 +103,7 @@ def classify_offers(
     offers: Sequence,
     limit_rate: Optional[int] = None,
     require_auto_accept: bool = True,
-    allow_known_only: bool = False,
+    known_to_makers: frozenset = frozenset(),
     allow_own_offers: bool = False,
     now: Optional[int] = None,
     min_seconds_left: int = MIN_SECONDS_TO_EXPIRY,
@@ -111,10 +112,6 @@ def classify_offers(
 
     Candidates come back cheapest rate first, each exclusion with its reason.
     """
-    auto_accept_ok = {AUTO_ACCEPT_ANY}
-    if allow_known_only:
-        auto_accept_ok.add(AUTO_ACCEPT_KNOWN_ONLY)
-
     rv: List[Candidate] = []
     excluded: List[Excluded] = []
 
@@ -144,10 +141,12 @@ def classify_offers(
             continue
 
         if require_auto_accept:
-            if (
-                getattr(offer, "auto_accept_type", AUTO_ACCEPT_NONE)
-                not in auto_accept_ok
-            ):
+            auto_accept_type = getattr(offer, "auto_accept_type", AUTO_ACCEPT_NONE)
+            if auto_accept_type == AUTO_ACCEPT_KNOWN_ONLY:
+                if offer.addr_from not in known_to_makers:
+                    drop(REASON_UNKNOWN_TO_MAKER)
+                    continue
+            elif auto_accept_type != AUTO_ACCEPT_ANY:
                 drop(REASON_NO_AUTO_ACCEPT)
                 continue
 
