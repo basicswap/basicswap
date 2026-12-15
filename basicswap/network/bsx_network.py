@@ -684,6 +684,7 @@ class BSXNetwork:
         sign_privkey: bytes = None,  # Nostr only, overrides the node key
         header_signed: bool = False,  # Both peers read smsg 2.3
         expire_at: int = None,  # Nostr only, when the message is useless before its TTL ends
+        always_smsg: bool = False,  # Still queued for SMSG when other networks are used
     ) -> bytes:
         message_id: bytes = None
         active_networks_list, bridged_networks_list = self.expandMessageNets(
@@ -757,7 +758,50 @@ class BSXNetwork:
         else:
             self.log.debug("TODO, get difficulty from a portal")
 
-        if self.sendsOnActiveNetwork(networks_list, MessageNetworks.SMSG):
+        active_other_ids = []
+        other_network_ids = []
+        for network in self.active_networks:
+            network_types = [network["type"]] + [
+                bridged_network["type"]
+                for bridged_network in network.get("bridged", [])
+            ]
+            for i, network_type in enumerate(network_types):
+                network_id: int = networkTypeToID(network_type)
+                if network_id == MessageNetworks.SMSG or (
+                    len(networks_list) > 0 and network_id not in networks_list
+                ):
+                    continue
+                if i == 0:
+                    active_other_ids.append(network_id)
+                if network_id not in other_network_ids:
+                    other_network_ids.append(network_id)
+        if (
+            self.sendsOnActiveNetwork(networks_list, MessageNetworks.SMSG)
+            and len(active_other_ids) > 0
+            and self.smsgWorkAboveSwitch(smsg_difficulty)
+        ):
+            self.log.info(f"SMSG work above {SMSG_SWITCH_WORK}x, skipping SMSG.")
+            if always_smsg:
+                try:
+                    self.queueSmsg(
+                        addr_from,
+                        addr_to,
+                        payload_hex,
+                        msg_valid,
+                        cursor,
+                        linked_type,
+                        linked_id,
+                        timestamp,
+                        deterministic,
+                        networkIDToType(MessageNetworks.SMSG),
+                        smsg_version,
+                        smsg_difficulty,
+                    )
+                except TemporaryError as e:
+                    self.log.warning(f"Not sent on SMSG: {e}")
+            networks_list = other_network_ids
+            smsg_difficulty = self.routeSmsgDifficulty()
+        elif self.sendsOnActiveNetwork(networks_list, MessageNetworks.SMSG):
             return self.queueSmsg(
                 addr_from,
                 addr_to,
