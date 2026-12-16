@@ -28,6 +28,7 @@ from basicswap.db import (
     Concepts,
     DirectMessageRoute,
     NetworkPortal,
+    Offer,
     SmsgAddress,
     SmsgSendQueue,
 )
@@ -659,6 +660,7 @@ class BSXNetwork:
         message_nets=None,  # None|empty -> all
         sign_privkey: bytes = None,  # Nostr only, overrides the node key
         header_signed: bool = False,  # Both peers read smsg 2.3
+        expire_at: int = None,  # Nostr only, when the message is useless before its TTL ends
     ) -> bytes:
         message_id: bytes = None
         active_networks_list, bridged_networks_list = self.expandMessageNets(
@@ -765,6 +767,7 @@ class BSXNetwork:
             smsg_difficulty,
             linked_type,
             linked_id,
+            expire_at=expire_at,
         )
 
     def sendsOnActiveNetwork(self, networks_list: list, network_type: int) -> bool:
@@ -793,6 +796,7 @@ class BSXNetwork:
         linked_id: bytes = None,
         smsg_msg: bytes = None,
         networks_sent_to: set = None,
+        expire_at: int = None,
     ) -> bytes:
         # First network in list will set message_id
         message_id: bytes = None if smsg_msg is None else smsgGetID(smsg_msg)
@@ -836,7 +840,7 @@ class BSXNetwork:
                     )
             elif network_type == MessageNetworks.NOSTR:
                 if smsg_msg:
-                    forwardNostrMsg(self, network, smsg_msg)
+                    forwardNostrMsg(self, network, smsg_msg, expire_at)
                 else:
                     net_message_id, smsg_msg = sendNostrMsg(
                         self,
@@ -852,6 +856,7 @@ class BSXNetwork:
                         difficulty_target=smsg_difficulty,
                         sign_privkey=sign_privkey,
                         smsg_version=smsg_version,
+                        expire_at=expire_at,
                     )
             else:
                 raise ValueError("Unknown network: {}".format(network["type"]))
@@ -1175,6 +1180,11 @@ class BSXNetwork:
         )
         cursor = self.openDB()
         try:
+            offer = (
+                self.queryOne(Offer, cursor, {"offer_id": row.linked_id})
+                if row.linked_type == Concepts.OFFER
+                else None
+            )
             try:
                 self.sendToNetworks(
                     row.addr_from,
@@ -1190,6 +1200,7 @@ class BSXNetwork:
                     None,
                     smsg_msg=smsg,
                     networks_sent_to={MessageNetworks.SMSG},
+                    expire_at=None if offer is None else offer.expire_at,
                 )
             except Exception as e:
                 self.logQueuedSmsgEvent(

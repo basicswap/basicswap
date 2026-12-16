@@ -3643,7 +3643,7 @@ class Test(unittest.TestCase):
         sc._have_smsg_rpc = False
         sc.getMessageRoute = lambda *args, **kwargs: None
         sent_difficulty = []
-        sc.sendToNetworks = lambda *args: sent_difficulty.append(args[10])
+        sc.sendToNetworks = lambda *args, **kwargs: sent_difficulty.append(args[10])
 
         def difficulty_sent(pow_without_smsg: bool, networks: list, message_nets):
             sc._smsg_pow_without_smsg = pow_without_smsg
