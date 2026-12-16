@@ -3086,7 +3086,7 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
 
     def signTxWithWallet(self, tx: bytes, prevtxs: list | None = None) -> bytes:
         if self.useBackend():
-            return self._signTxWithWalletElectrum(tx)
+            return self._signTxWithWalletElectrum(tx, prevtxs)
 
         rv = self.rpc_wallet("signrawtransactionwithwallet", [tx.hex(), prevtxs or []])
         ensure(
@@ -3095,7 +3095,9 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
         )
         return bytes.fromhex(rv["hex"])
 
-    def _signTxWithWalletElectrum(self, tx: bytes) -> bytes:
+    def _signTxWithWalletElectrum(
+        self, tx: bytes, prevtxs: list | None = None
+    ) -> bytes:
         from coincurve import PrivateKey
 
         wm = self.getWalletManager()
@@ -3110,71 +3112,41 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
         if not utxos or len(utxos) != len(parsed_tx.vin):
             fetched_from_backend = True
             utxos = []
-            txids_to_fetch = [i2h(vin.prevout.hash) for vin in parsed_tx.vin]
-
-            tx_batch = {}
-            if hasattr(backend, "getTransactionBatch"):
-                tx_batch = backend.getTransactionBatch(txids_to_fetch)
-
-            needs_raw = any(
-                tx_batch.get(t) is None or not isinstance(tx_batch.get(t), dict)
-                for t in txids_to_fetch
+            known = {(p["txid"], p["vout"]): p for p in prevtxs or []}
+            tx_batch_raw = backend.getTransactionBatchRaw(
+                [
+                    i2h(vin.prevout.hash)
+                    for vin in parsed_tx.vin
+                    if (i2h(vin.prevout.hash), vin.prevout.n) not in known
+                ]
             )
 
-            if needs_raw:
-                if hasattr(backend, "getTransactionBatchRaw"):
-                    tx_batch_raw = backend.getTransactionBatchRaw(txids_to_fetch)
+            for vin in parsed_tx.vin:
+                txid_hex = i2h(vin.prevout.hash)
+                vout_n = vin.prevout.n
+                prev = known.get((txid_hex, vout_n))
+                if prev is not None:
+                    script = bytes.fromhex(prev["scriptPubKey"])
+                    value = self.make_int(prev["amount"])
                 else:
-                    tx_batch_raw = {
-                        t: backend.getTransactionRaw(t) for t in txids_to_fetch
-                    }
-
-                for vin in parsed_tx.vin:
-                    txid_hex = i2h(vin.prevout.hash)
-                    vout_n = vin.prevout.n
                     prev_tx_hex = tx_batch_raw.get(txid_hex)
-                    if prev_tx_hex:
-                        prev_tx = self.loadTx(bytes.fromhex(prev_tx_hex))
-                        if vout_n < len(prev_tx.vout):
-                            prev_out = prev_tx.vout[vout_n]
-                            addr = self.getAddressFromScriptPubKey(
-                                prev_out.scriptPubKey
-                            )
-                            utxos.append(
-                                {
-                                    "address": addr,
-                                    "value": prev_out.nValue,
-                                    "txid": txid_hex,
-                                    "vout": vout_n,
-                                }
-                            )
-            else:
-                for vin in parsed_tx.vin:
-                    txid_hex = i2h(vin.prevout.hash)
-                    vout = vin.prevout.n
-                    prev_tx = tx_batch.get(txid_hex)
-                    if prev_tx and "vout" in prev_tx:
-                        vouts = prev_tx["vout"]
-                        if vout >= len(vouts):
-                            self._log.warning(
-                                f"_signTxWithWalletElectrum: vout {vout} out of range for {txid_hex[:16]}..."
-                            )
-                            continue
-                        prev_out = vouts[vout]
-                        if "scriptPubKey" in prev_out:
-                            addr = prev_out["scriptPubKey"].get(
-                                "address",
-                                prev_out["scriptPubKey"].get("addresses", [None])[0],
-                            )
-                            value = int(prev_out.get("value", 0) * 100000000)
-                            utxos.append(
-                                {
-                                    "address": addr,
-                                    "value": value,
-                                    "txid": txid_hex,
-                                    "vout": vout,
-                                }
-                            )
+                    if not prev_tx_hex:
+                        raise ValueError(f"Previous tx {txid_hex} not found")
+                    prev_tx = self.loadTx(bytes.fromhex(prev_tx_hex))
+                    if vout_n >= len(prev_tx.vout):
+                        raise ValueError(
+                            f"Previous tx {txid_hex} has no output {vout_n}"
+                        )
+                    script = prev_tx.vout[vout_n].scriptPubKey
+                    value = prev_tx.vout[vout_n].nValue
+                utxos.append(
+                    {
+                        "address": self.getAddressFromScriptPubKey(script),
+                        "value": value,
+                        "txid": txid_hex,
+                        "vout": vout_n,
+                    }
+                )
 
         for i, (vin, utxo) in enumerate(zip(parsed_tx.vin, utxos)):
             address = utxo.get("address")
