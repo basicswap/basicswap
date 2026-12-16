@@ -155,8 +155,9 @@ jobs:
     - name: Install Python dependencies
       run: |
         python -m pip install --upgrade pip
-        pip install -r requirements.txt --require-hashes
-        pip install .[dev]
+        pip install -r requirements-build.txt --require-hashes
+        pip install -r requirements.txt --require-hashes --no-build-isolation
+        pip install --no-build-isolation .[dev]
     - name: Run flake8
       run: |
         flake8
@@ -183,8 +184,9 @@ jobs:
     - name: Install Python dependencies
       run: |
         python -m pip install --upgrade pip
-        pip install -r requirements.txt --require-hashes
-        pip install .[dev]
+        pip install -r requirements-build.txt --require-hashes
+        pip install -r requirements.txt --require-hashes --no-build-isolation
+        pip install --no-build-isolation .[dev]
     - name: Prepare core versions file
       run: |
         # Print the core versions to a file for caching
@@ -313,8 +315,9 @@ jobs:
     - name: Install Python dependencies
       run: |
         python -m pip install --upgrade pip
-        pip install -r requirements.txt --require-hashes
-        pip install .[dev]
+        pip install -r requirements-build.txt --require-hashes
+        pip install -r requirements.txt --require-hashes --no-build-isolation
+        pip install --no-build-isolation .[dev]
     - name: Prepare core versions file
       run: |
         basicswap-prepare --version --withcoins="$BASE_COINS" | tail -n +2 > core_versions.txt
@@ -364,8 +367,9 @@ jobs:
     - name: Install Python dependencies
       run: |
         python -m pip install --upgrade pip
-        pip install -r requirements.txt --require-hashes
-        pip install .[dev]
+        pip install -r requirements-build.txt --require-hashes
+        pip install -r requirements.txt --require-hashes --no-build-isolation
+        pip install --no-build-isolation .[dev]
     - name: Prepare core versions file
       run: |
         basicswap-prepare --version --withcoins="$BASE_COINS" | tail -n +2 > core_versions.txt
@@ -400,8 +404,9 @@ jobs:
     - name: Install Python dependencies
       run: |
         python -m pip install --upgrade pip
-        pip install -r requirements.txt --require-hashes
-        pip install .[dev]
+        pip install -r requirements-build.txt --require-hashes
+        pip install -r requirements.txt --require-hashes --no-build-isolation
+        pip install --no-build-isolation .[dev]
     - name: Install Foundry
       uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf  # v1.9.2
       with:
@@ -448,8 +453,9 @@ jobs:
     - name: Install Python dependencies
       run: |
         python -m pip install --upgrade pip
-        pip install -r requirements.txt --require-hashes
-        pip install .[dev]
+        pip install -r requirements-build.txt --require-hashes
+        pip install -r requirements.txt --require-hashes --no-build-isolation
+        pip install --no-build-isolation .[dev]
     - name: Prepare core versions file
       run: |
         basicswap-prepare --version --withcoins="$BASE_COINS" | tail -n +2 > core_versions.txt

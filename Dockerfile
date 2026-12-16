@@ -14,12 +14,13 @@ RUN python3 -m venv $VIRTUAL_ENV
 ENV PATH="$VIRTUAL_ENV/bin:$PATH"
 
 # Install requirements first so as to skip in subsequent rebuilds
-COPY ./requirements.txt requirements.txt
-RUN pip install -r requirements.txt --require-hashes
+COPY ./requirements-build.txt ./requirements.txt ./
+RUN pip install -r requirements-build.txt --require-hashes && \
+    pip install -r requirements.txt --require-hashes --no-build-isolation
 
 COPY . basicswap-master
 RUN cd basicswap-master; \
-    pip install .;
+    pip install --no-build-isolation .;
 
 RUN useradd -ms /bin/bash swap_user && \
     mkdir /coindata && chown swap_user -R /coindata
