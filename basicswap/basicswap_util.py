@@ -99,6 +99,7 @@ class SwapTypes(IntEnum):
     XMR_SWAP = auto()
     XMR_BCH_SWAP = auto()
     EVM_XMR_SWAP = auto()
+    GLUE_SWAP = auto()
 
 
 class OfferStates(IntEnum):
@@ -147,6 +148,7 @@ class BidStates(IntEnum):
     XMR_SWAP_FAILED_SWIPED_USING_MERCY = 37
     XMR_SWAP_FAILED_SWIPED_MERCY_UNUSED = 38
     XMR_SWAP_FAILED_SWIPED_SENDING_MERCY = 39
+    BID_REVOKED = 40
     XMR_SWAP_FAILED_NOTHING_TO_RECOVER = 41
 
 
@@ -185,6 +187,8 @@ class TxTypes(IntEnum):
 
     SWIPE_SWEEP = auto()
 
+    XMR_SWAP_A_LOCK_INPUT = auto()
+
 
 class ActionTypes(IntEnum):
     ACCEPT_BID = auto()
@@ -211,6 +215,19 @@ class ActionTypes(IntEnum):
     REFUND_EVM_LOCK = auto()
     RECOVER_XMR_FROM_EVM_REFUND = auto()
     SEND_EVM_GAS_DRIP = auto()
+
+    SEND_GS_SWAP_LOCK_TX_B = auto()
+    RECOVER_GS_SWAP_LOCK_TX_B = auto()
+    SWIPE_GS_SWAP_LOCK_TX_A = auto()
+    SEND_GS_MERCY_TX = auto()
+    REDEEM_GS_SWAP_LOCK_TX_A = auto()
+    SEND_GS_SWAP_LOCK_TX_A = auto()
+    SEND_GS_SWAP_RELEASE = auto()
+    REDEEM_GS_SWAP_LOCK_TX_B = auto()
+    REFUND_GS_SWAP_LOCK_TX_A = auto()
+    SPEND_GS_SWAP_LOCK_REFUND_TX = auto()
+    WATCH_GS_MERCY_TX = auto()
+    CHECK_GS_BRIDGED_LOCK_TX_B = auto()
 
 
 class EventLogTypes(IntEnum):
@@ -274,6 +291,9 @@ class EventLogTypes(IntEnum):
     EVM_LOCK_TX_SENT = auto()
     SMSG_SEND_FAILED = auto()
 
+    SWAP_FEES_INVALID = auto()
+    FAILED_TX_A_LOCK_PUBLISH = auto()
+
 
 class XmrSplitMsgTypes(IntEnum):
     BID = auto()
@@ -306,6 +326,14 @@ class DebugTypes(IntEnum):
     DONT_RELEASE_COIN_A_LOCK = auto()
     MAKE_INVALID_MERCY_TX = auto()
     SKIP_FIRST_REDEEM_BROADCAST = auto()
+    DROP_SWAP_RELEASE_MSG = auto()
+    DELAY_SWAP_RELEASE_MSG = auto()
+    SHORT_SEQUENCE_LOCKS = auto()
+    SHORT_LOCK_TX_A_LOCK = auto()
+    DONT_ANSWER_SWAP_REQUESTS = auto()
+    DONT_SEND_SWAP_SETUP = auto()
+    DONT_SEND_SWAP_LOCK_SIGS = auto()
+    DONT_SEND_COIN_A_LOCK = auto()
 
 
 class NotificationTypes(IntEnum):
@@ -440,6 +468,8 @@ def strBidState(state):
         return "Unknown bid state"
     if state == BidStates.BID_EXPIRED:
         return "Expired"
+    if state == BidStates.BID_REVOKED:
+        return "Revoked"
     if state == BidStates.BID_AACCEPT_DELAY:
         return "Auto accept delay"
     if state == BidStates.BID_AACCEPT_FAIL:
@@ -556,6 +586,8 @@ def strTxType(tx_type):
         return "Mercy Tx"
     if tx_type == TxTypes.SWIPE_SWEEP:
         return "Swipe Payout Sweep Tx"
+    if tx_type == TxTypes.XMR_SWAP_A_LOCK_INPUT:
+        return "Chain A Lock Tx Input"
     return "Unknown"
 
 
@@ -584,6 +616,8 @@ def getLockName(lock_type):
 def describeEventEntry(event_type, event_msg):
     if event_type == EventLogTypes.FAILED_TX_B_LOCK_PUBLISH:
         return "Failed to publish lock tx B: " + event_msg
+    if event_type == EventLogTypes.FAILED_TX_A_LOCK_PUBLISH:
+        return "Failed to publish lock tx A"
     if event_type == EventLogTypes.LOCK_TX_A_PUBLISHED:
         return "Lock tx A published"
     if event_type == EventLogTypes.LOCK_TX_B_PUBLISHED:
@@ -802,6 +836,7 @@ inactive_states = [
     BidStates.SWAP_TIMEDOUT,
     BidStates.BID_ABANDONED,
     BidStates.BID_EXPIRED,
+    BidStates.BID_REVOKED,
     BidStates.XMR_SWAP_FAILED_SWIPED_USED_MERCY,
     BidStates.XMR_SWAP_FAILED_SWIPED_MERCY_UNUSED,
     BidStates.XMR_SWAP_FAILED_NOTHING_TO_RECOVER,

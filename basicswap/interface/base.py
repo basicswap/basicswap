@@ -49,8 +49,20 @@ class CoinInterface:
     _max_mtp_cache_entries: int = 1000
 
     @staticmethod
+    def retargetInterval() -> int | None:
+        return None
+
+    @staticmethod
+    def confirmations(chain_height: int, tx_height: int) -> int:
+        """How deep a tx mined at tx_height is, by getChainHeight's chain_height."""
+        return chain_height - tx_height + 1
+
+    @staticmethod
     def watch_blocks_for_scripts() -> bool:
         return False
+
+    def watchLockTxB(self, kbv, Kbs, restore_height: int) -> None:
+        """Starts looking for a lock tx b ahead of findTxB, where the coin can."""
 
     @staticmethod
     def getVoutValue(vout) -> int:
@@ -183,6 +195,20 @@ class CoinInterface:
     def max_amount(self) -> int:
         return chainparams[self.coin_type()][self._network]["max_amount"]
 
+    @staticmethod
+    def feeOutputsNeedViewKey() -> bool:
+        """Whether a fee output in this coin is found only with its address's view key."""
+        return False
+
+    def checkFeeDest(self, address: str, view_key: str) -> bytes:
+        """The output script a fee paid to address has; raises for an address
+        fee outputs can't pay, or a view_key the coin doesn't take."""
+        ensure(view_key == "", "takes no view_key")
+        return self.getFeeDestForAddress(address)
+
+    def dust_amount(self) -> int:
+        return 1000
+
     def setWalletSeedWarning(self, value: bool) -> None:
         self._unknown_wallet_seed = value
 
@@ -266,6 +292,14 @@ class CoinInterface:
 
     def altruistic(self) -> bool:
         return self._altruistic
+
+    def walletCanFundLock(
+        self, value: int, feerate: int, lock_script: bytes | None = None, fee_outputs=()
+    ) -> bool:
+        # Without a funding dry run, the balance against a one input lock tx
+        fee: int = self.feeForVSize(feerate, self.est_lock_tx_vsize())
+        fees: int = sum(fee_out.nValue for fee_out in fee_outputs)
+        return self.getSpendableBalance() >= value + fees + fee
 
     def canSendMercyTx(self) -> bool:
         # Whether a standalone mercy tx spending the swipe's payout can be built.

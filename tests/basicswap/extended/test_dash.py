@@ -198,7 +198,7 @@ def prepareDir(datadir, nodeId, network_key, network_pubkey):
         "check_progress_seconds": 2,
         "check_watched_seconds": 4,
         "check_expired_seconds": 60,
-        "check_events_seconds": 1,
+        "check_actions_seconds": 1,
         "check_xmr_swaps_seconds": 1,
         "min_delay_event": 1,
         "max_delay_event": 3,

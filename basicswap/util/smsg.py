@@ -5,11 +5,13 @@
 # Distributed under the MIT software license, see the accompanying
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
 
+import functools
 import hashlib
 import hmac
 import secrets
 import time
 
+from collections.abc import Callable
 
 from coincurve.keys import (
     PublicKey,
@@ -236,8 +238,31 @@ def smsgEncrypt(
     return smsgSetPOW(smsg_message, difficulty_target)
 
 
+@functools.cache
+def mbsxEngineSetPow() -> Callable[..., bytes] | None:
+    """The mbsx engine's smsgSetPOW on all cores but one, None when the engine doesn't load."""
+    try:
+        from mbsx_engine import EngineError
+        from mbsx_engine.engine import loadLibrary, smsgSetPow
+
+        lib = loadLibrary()
+    except (ImportError, OSError, AttributeError):
+        return None
+
+    def setPow(smsg_message: bytes, difficulty_target: int, abort) -> bytes:
+        try:
+            return smsgSetPow(lib, smsg_message, difficulty_target, abort)
+        except EngineError as e:
+            raise ValueError(f"Proof of work: {e}") from e
+
+    return setPow
+
+
 def smsgSetPOW(smsg_message: bytes, difficulty_target: int, abort=None) -> bytes:
     ensure(len(smsg_message) > SMSG_HDR_LEN, "smsg_message shorter than header")
+    engine_set_pow = mbsxEngineSetPow()
+    if engine_set_pow is not None:
+        return engine_set_pow(smsg_message, difficulty_target, abort)
     target: int = smsgTargetFromCompact(difficulty_target)
     rest = memoryview(smsg_message)[8:]
     for nonce in range(1 << 32):
@@ -341,10 +366,10 @@ def smsgDecrypt(
 
     # Convert format from BTC
     recid = (signature[0] - 27) & 3
-    signature = signature[1:] + bytes((recid,))
+    signature_recid = signature[1:] + bytes((recid,))
 
     pubkey_signer = PublicKey.from_signature_and_message(
-        signature, payload_hash, hasher=None
+        signature_recid, payload_hash, hasher=None
     ).format()
 
     pkh_from_recovered: bytes = hash160(pubkey_signer)
@@ -359,5 +384,6 @@ def smsgDecrypt(
             "smsg_version": smsg_version,
             "hex": payload.hex(),
             "pubkey_from": pubkey_signer.hex(),
+            "signature": signature,
         }
     return payload

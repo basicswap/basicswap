@@ -49,6 +49,7 @@ from .basicswap_util import (
 )
 from .util.rfc2440 import verify_rfc2440_password
 from .util.network import allowed_entry_hostname, is_origin_allowed
+from .glue.js_endpoints import GLUE_GET_COMMANDS
 
 from .js_server import (
     js_error,
@@ -197,6 +198,7 @@ JSON_GET_ALLOWED = frozenset(
         "messageroutes",
         "networks",
         "modeswitchinfo",
+        "glue",
     }
 )
 # Read sub-commands of /wallets/<coin>/<cmd>; every other wallet sub-command
@@ -248,6 +250,10 @@ def json_requires_post(url_split) -> bool:
         route == "wallets"
         and len(url_split) > 4
         and url_split[4] not in JSON_WALLET_GET_CMDS
+    ):
+        return True
+    if route == "glue" and (
+        len(url_split) < 4 or url_split[3] not in GLUE_GET_COMMANDS
     ):
         return True
     if route == "offers" and len(url_split) > 3 and url_split[3] == "new":

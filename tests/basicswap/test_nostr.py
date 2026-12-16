@@ -283,6 +283,45 @@ class TestNostrInboundGates(unittest.TestCase):
         )
         assert self.makeClient(min_incoming_pow=-1).min_incoming_pow == 0
 
+    def test_events_without_the_work_dont_spend_the_relay_budget(self):
+        client = self.makeClient(min_incoming_pow=8)
+        relay = client.relays[0]
+        received = []
+        client.receiveEvent = lambda url, event: received.append(event)
+
+        relay.on_message(None, json.dumps(["EVENT", "sub", self.makeEvent()]))
+        relay.on_message(None, json.dumps(["EVENT", "sub", "not an event"]))
+        assert received == []
+        assert relay.num_events_below_pow == 2
+        assert relay._tokens == RELAY_EVENT_BURST
+        assert client.get_info()["relays"][0]["events_below_pow"] == 2
+
+        relay.on_message(None, json.dumps(["EVENT", "sub", self.makeEvent(pow_bits=8)]))
+        assert len(received) == 1
+        assert RELAY_EVENT_BURST - 1 <= relay._tokens < RELAY_EVENT_BURST
+
+    def test_a_priority_author_needs_no_work(self):
+        client = self.makeClient(
+            min_incoming_pow=8, author_event_burst=10, author_events_per_second=1.0
+        )
+        event = self.makeEvent()
+        client.priorityAuthor = lambda author: author == event["pubkey"]
+        relay = client.relays[0]
+        relay.on_message(None, json.dumps(["EVENT", "sub", event]))
+        assert client.queue_get() is not None
+        assert relay.num_events_below_pow == 0
+
+        client.receiveEvent("test", self.makeEvent())
+        assert client.queue_get() is None
+
+        unbudgeted = self.makeClient(min_incoming_pow=8)
+        unbudgeted.priorityAuthor = lambda author: author == event["pubkey"]
+        relay = unbudgeted.relays[0]
+        relay.on_message(None, json.dumps(["EVENT", "sub", event]))
+        assert unbudgeted.queue_get() is not None
+        assert relay.num_events_below_pow == 0
+        assert RELAY_EVENT_BURST - 1 <= relay._tokens < RELAY_EVENT_BURST
+
     def test_outgoing_pow_does_not_filter_incoming(self):
         pow_client = self.makeClient(pow_target=8)
         default_client = self.makeClient()
@@ -589,6 +628,42 @@ class TestNostrInboundGates(unittest.TestCase):
         relay.on_message(None, json.dumps(["EOSE", "sub"]))
         relay.on_message(None, json.dumps(["OK", "ab" * 32, True, ""]))
         assert relay.num_events_rate_limited == 50
+
+    def test_relay_rate_limit_per_author(self):
+        client = self.makeClient(author_event_burst=10, author_events_per_second=1.0)
+        relay = client.relays[0]
+        received = []
+        client.receiveEvent = lambda url, event: received.append(event)
+
+        busy = json.dumps(["EVENT", "sub", {"id": "ab" * 32, "pubkey": "aa" * 32}])
+        for i in range(15):
+            relay.on_message(None, busy)
+        assert len(received) == 10
+        assert relay.num_events_rate_limited == 5
+        # Another key still gets through, and the relay-wide budget wasn't spent on the drops
+        relay.on_message(
+            None, json.dumps(["EVENT", "sub", {"id": "cd" * 32, "pubkey": "bb" * 32}])
+        )
+        assert len(received) == 11
+        assert RELAY_EVENT_BURST - 11 <= relay._tokens < RELAY_EVENT_BURST - 10
+
+    def test_a_priority_author_skips_the_relay_budget_but_not_its_own(self):
+        client = self.makeClient(author_event_burst=10, author_events_per_second=1.0)
+        client.priorityAuthor = lambda author: author == "aa" * 32
+        relay = client.relays[0]
+        received = []
+        client.receiveEvent = lambda url, event: received.append(event)
+        relay._tokens = 0.0
+        relay._tokens_updated = time.monotonic()
+
+        priority = json.dumps(["EVENT", "sub", {"id": "ab" * 32, "pubkey": "aa" * 32}])
+        stranger = json.dumps(["EVENT", "sub", {"id": "cd" * 32, "pubkey": "bb" * 32}])
+        relay.on_message(None, stranger)
+        assert received == []
+        for i in range(12):
+            relay.on_message(None, priority)
+        assert len(received) == 10
+        assert relay.num_events_rate_limited == 3
 
     def test_smsg_replay_dropped(self):
         # The same SMSG blob wrapped in a fresh event must not trigger

@@ -31,12 +31,17 @@ def pow_hash_header(header: dict) -> str:
 
 
 MWEB_FLAG = 0x08
+MWEB_ADDRESS_PREFIXES = ("ltcmweb1", "tmweb1")
 
 
 class LTCInterface(BTCInterface):
     @staticmethod
     def coin_type():
         return Coins.LTC
+
+    @staticmethod
+    def dustRelayFee() -> int:
+        return 30000
 
     def max_money(self) -> int:
         return 84000000 * self.COIN()
@@ -198,9 +203,7 @@ class LTCInterface(BTCInterface):
             if "address" not in u:
                 continue
             utxo_address: str = u["address"]
-            if any(
-                utxo_address.startswith(prefix) for prefix in ("ltcmweb1", "tmweb1")
-            ):
+            if utxo_address.startswith(MWEB_ADDRESS_PREFIXES):
                 continue
             if "desc" in u:
                 desc = u["desc"]
@@ -223,6 +226,14 @@ class LTCInterface(BTCInterface):
         if self.useBackend():
             return super().getSpendableBalance()
         return super().getSpendableBalance() - self.getMWEBBalance()
+
+    def listUtxos(self):
+        # listunspent names an MWEB output by its mweb address, with no scriptPubKey
+        return [
+            u
+            for u in super().listUtxos()
+            if not u.get("address", "").startswith(MWEB_ADDRESS_PREFIXES)
+        ]
 
     def getBalances(self) -> tuple[int, int]:
         spendable, total = super().getBalances()

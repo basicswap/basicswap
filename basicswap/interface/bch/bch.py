@@ -69,6 +69,10 @@ class BCHInterface(BTCInterface):
     """
 
     @staticmethod
+    def retargetInterval() -> int | None:
+        return None
+
+    @staticmethod
     def coin_type():
         return Coins.BCH
 

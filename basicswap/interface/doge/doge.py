@@ -20,6 +20,10 @@ from basicswap.contrib.test_framework.script import (
 
 class DOGEInterface(BTCInterface):
     @staticmethod
+    def retargetInterval() -> int | None:
+        return None
+
+    @staticmethod
     def coin_type():
         return Coins.DOGE
 

@@ -480,14 +480,27 @@ class ElectrumBackend(WalletBackend):
                 raise
         return None
 
-    def getTransaction(self, txid: str) -> dict | None:
+    def findTransaction(self, txid: str) -> dict | None:
+        # None only when the server has no such transaction
         try:
             tx_info = self._call("blockchain.transaction.get", [txid, True])
+        except Exception as e:
+            error_msg = str(e).lower()
+            if (
+                "no such mempool or blockchain transaction" in error_msg
+                or "missing transaction" in error_msg
+            ):
+                return None
+            raise
+        if tx_info and not self._txMatches(txid, tx_info):
+            raise ValueError(f"Electrum server sent another tx for {txid[:16]}...")
+        return tx_info
+
+    def getTransaction(self, txid: str) -> dict | None:
+        try:
+            return self.findTransaction(txid)
         except Exception:
             return None
-        if tx_info and not self._txMatches(txid, tx_info):
-            return None
-        return tx_info
 
     def getTransactionRaw(self, txid: str) -> str | None:
         try:

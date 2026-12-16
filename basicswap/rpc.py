@@ -137,6 +137,19 @@ class Jsonrpc:
             self.__transport.close()
 
     def json_request(self, method, params, timeout=None):
+        request_body = {"method": method, "params": params, "id": self.__request_id}
+        self.__request_id += 1
+        return self._post(request_body, timeout)
+
+    def json_request_batch(self, method, params_list):
+        request_body = [
+            {"method": method, "params": params, "id": self.__request_id + i}
+            for i, params in enumerate(params_list)
+        ]
+        self.__request_id += len(request_body)
+        return self._post(request_body)
+
+    def _post(self, request_body, timeout=None):
         try:
             connection = self.__transport.make_connection(self.__host)
             if timeout is not None:
@@ -144,8 +157,6 @@ class Jsonrpc:
                 if connection.sock is not None:
                     connection.sock.settimeout(timeout)
             headers = self.__transport._extra_headers[:]
-
-            request_body = {"method": method, "params": params, "id": self.__request_id}
 
             with rpc_deadline(connection.timeout) as deadline:
                 connection.putrequest("POST", self.__handler)
@@ -160,7 +171,6 @@ class Jsonrpc:
                     connection,
                     json.dumps(request_body, default=jsonDecimal).encode("utf-8"),
                 )
-                self.__request_id += 1
                 deadline.track(connection.sock)
 
                 return connection.getresponse().read()
@@ -228,6 +238,31 @@ def callrpc(
         raise RPCError(r["error"])
 
     return r["result"]
+
+
+def callrpc_batch(
+    rpc_port, auth, method, params_list, wallet=None, host="127.0.0.1", timeout=None
+):
+    try:
+        url = Jsonrpc.constructUrl(auth, host, rpc_port, wallet)
+        x = Jsonrpc(url, timeout=timeout if timeout else 60)
+
+        v = x.json_request_batch(method, params_list)
+        x.close()
+        responses = json.loads(v.decode("utf-8"))
+    except Exception as ex:
+        raise ValueError(f"RPC server error: {ex}, method: {method}")
+
+    by_id = {}
+    for r in responses:
+        if "error" in r and r["error"] is not None:
+            raise ValueError("RPC error " + str(r["error"]))
+        by_id[r["id"]] = r["result"]
+    if len(by_id) != len(params_list):
+        raise ValueError(
+            f"RPC batch returned {len(by_id)} of {len(params_list)} results"
+        )
+    return [by_id[i] for i in sorted(by_id)]
 
 
 def openrpc(rpc_port, auth, wallet=None, host="127.0.0.1", timeout=10):

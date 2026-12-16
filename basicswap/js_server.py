@@ -2513,6 +2513,12 @@ endpoints = {
     "getsubfeebidtx": js_getsubfeebidtx,
 }
 
+# Commands owned by the glue server. Imported here rather than at the top of the
+# module: glue.js_endpoints imports getFormData from this module.
+from .glue.js_endpoints import glue_endpoints  # noqa: E402
+
+endpoints.update(glue_endpoints)
+
 
 def js_url_to_function(url_split):
     if len(url_split) > 2:

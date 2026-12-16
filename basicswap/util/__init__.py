@@ -8,6 +8,7 @@
 
 import json
 import os
+import string
 import time
 import decimal
 
@@ -182,6 +183,10 @@ def make_int(
     if not have_dp:
         rv *= ep
     return rv * sign
+
+
+def is_hex(s: str) -> bool:
+    return len(s) > 0 and all(c in string.hexdigits for c in s)
 
 
 def validate_amount(amount, scale: int = 8) -> bool:

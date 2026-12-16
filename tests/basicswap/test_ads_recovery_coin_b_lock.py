@@ -48,6 +48,7 @@ def make_xmr_interface(
     ci = XMRInterface.__new__(XMRInterface)
     ci._log = StubLog()
     ci._mx_wallet = threading.Lock()
+    ci._engine_config = None
     ci._addr_prefix = 18
     ci._rpctimeout = 60
     ci._chain_synced_until = 0

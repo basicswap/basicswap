@@ -1,0 +1,1594 @@
+{
+ "rules": {
+  "ltc_any": {
+   "coin_a": 3,
+   "coin_b": 0,
+   "priority": 0,
+   "payer": [
+    "app",
+    "provider"
+   ],
+   "collapse": false,
+   "raise_max_bps": 0,
+   "fees": [
+    {
+     "coin": 3,
+     "bps": 15,
+     "desc": "first",
+     "payer": [],
+     "address": "rltc1qqyqszqgpqyqszqgpqyqszqgpqyqszqgpjt8zj4"
+    },
+    {
+     "coin": 3,
+     "bps": 15,
+     "desc": "second",
+     "payer": [],
+     "address": "rltc1qqgpqyqszqgpqyqszqgpqyqszqgpqyqszr0p8er"
+    }
+   ]
+  },
+  "btc_any": {
+   "coin_a": 2,
+   "coin_b": 0,
+   "priority": 0,
+   "payer": [
+    "app"
+   ],
+   "collapse": false,
+   "raise_max_bps": 0,
+   "fees": [
+    {
+     "coin": 2,
+     "bps": 15,
+     "desc": "first",
+     "payer": [],
+     "address": "bcrt1qqyqszqgpqyqszqgpqyqszqgpqyqszqgpvxat9t"
+    },
+    {
+     "coin": 2,
+     "bps": 15,
+     "desc": "second",
+     "payer": [],
+     "address": "bcrt1qqgpqyqszqgpqyqszqgpqyqszqgpqyqszazmwwa"
+    }
+   ]
+  },
+  "btc_part": {
+   "coin_a": 2,
+   "coin_b": 1,
+   "priority": 1,
+   "payer": [
+    "app"
+   ],
+   "collapse": true,
+   "raise_max_bps": 100,
+   "fees": [
+    {
+     "coin": 2,
+     "bps": 15,
+     "desc": "Platform fee",
+     "payer": [],
+     "address": "bcrt1qqyqszqgpqyqszqgpqyqszqgpqyqszqgpvxat9t"
+    },
+    {
+     "coin": 2,
+     "bps": 10,
+     "desc": "Partner fee",
+     "payer": [],
+     "address": "bcrt1qqgpqyqszqgpqyqszqgpqyqszqgpqyqszazmwwa"
+    },
+    {
+     "coin": 1,
+     "bps": 20,
+     "desc": "Platform fee",
+     "payer": [
+      "app",
+      "provider"
+     ],
+     "address": "pVA6pehDweGpfaK8VKfzGrcgFbA9zCatU8"
+    }
+   ]
+  },
+  "ltc_provider": {
+   "coin_a": 3,
+   "coin_b": 0,
+   "priority": 0,
+   "payer": [
+    "provider"
+   ],
+   "collapse": false,
+   "raise_max_bps": 0,
+   "fees": [
+    {
+     "coin": 3,
+     "bps": 10,
+     "desc": "Platform fee",
+     "payer": [],
+     "address": "rltc1qqyqszqgpqyqszqgpqyqszqgpqyqszqgpjt8zj4"
+    }
+   ]
+  },
+  "ltc_nexus": {
+   "coin_a": 3,
+   "coin_b": 0,
+   "priority": 1000,
+   "payer": [
+    "app"
+   ],
+   "collapse": false,
+   "raise_max_bps": 0,
+   "fees": [
+    {
+     "coin": 3,
+     "bps": 50,
+     "desc": "Nexus Fee",
+     "payer": [],
+     "address": "rltc1qqyqszqgpqyqszqgpqyqszqgpqyqszqgpjt8zj4"
+    }
+   ]
+  },
+  "ltc_nexus_lock_builder": {
+   "coin_a": 3,
+   "coin_b": 0,
+   "priority": 1000,
+   "payer": [
+    "app",
+    "provider"
+   ],
+   "collapse": false,
+   "raise_max_bps": 0,
+   "fees": [
+    {
+     "coin": 3,
+     "bps": 50,
+     "desc": "Nexus Fee",
+     "payer": [],
+     "address": "rltc1qqyqszqgpqyqszqgpqyqszqgpqyqszqgpjt8zj4"
+    }
+   ]
+  },
+  "btc_nexus": {
+   "coin_a": 2,
+   "coin_b": 0,
+   "priority": 990,
+   "payer": [
+    "app"
+   ],
+   "collapse": false,
+   "raise_max_bps": 0,
+   "fees": [
+    {
+     "coin": 2,
+     "bps": 50,
+     "desc": "Nexus Fee",
+     "payer": [],
+     "address": "bcrt1qqyqszqgpqyqszqgpqyqszqgpqyqszqgpvxat9t"
+    }
+   ]
+  },
+  "ltc_btc_free": {
+   "coin_a": 3,
+   "coin_b": 2,
+   "priority": 2000,
+   "payer": [
+    "app"
+   ],
+   "collapse": false,
+   "raise_max_bps": 0,
+   "fees": []
+  },
+  "ltc_btc_exact": {
+   "coin_a": 3,
+   "coin_b": 2,
+   "priority": 0,
+   "payer": [
+    "app"
+   ],
+   "collapse": false,
+   "raise_max_bps": 0,
+   "fees": [
+    {
+     "coin": 2,
+     "bps": 5,
+     "desc": "exact",
+     "payer": [],
+     "address": "bcrt1qqgpqyqszqgpqyqszqgpqyqszqgpqyqszazmwwa"
+    }
+   ]
+  },
+  "any_free": {
+   "coin_a": 0,
+   "coin_b": 0,
+   "priority": 0,
+   "payer": [
+    "app"
+   ],
+   "collapse": false,
+   "raise_max_bps": 0,
+   "fees": []
+  },
+  "ltc_collapse_1": {
+   "coin_a": 3,
+   "coin_b": 0,
+   "priority": 0,
+   "payer": [
+    "app",
+    "provider"
+   ],
+   "collapse": true,
+   "raise_max_bps": 0,
+   "fees": [
+    {
+     "coin": 3,
+     "bps": 1,
+     "desc": "fee one",
+     "payer": [],
+     "address": "rltc1q59gte95gc03ylr8xq547klaphvj6k7z665wgsv"
+    },
+    {
+     "coin": 3,
+     "bps": 1,
+     "desc": "fee two",
+     "payer": [],
+     "address": "rltc1qv5q5zslrvmhhf0txhw9wfc06k750zzwxx8xnp9"
+    }
+   ]
+  },
+  "ltc_collapse_2": {
+   "coin_a": 3,
+   "coin_b": 0,
+   "priority": 0,
+   "payer": [
+    "app",
+    "provider"
+   ],
+   "collapse": true,
+   "raise_max_bps": 0,
+   "fees": [
+    {
+     "coin": 3,
+     "bps": 2,
+     "desc": "fee one",
+     "payer": [],
+     "address": "rltc1q59gte95gc03ylr8xq547klaphvj6k7z665wgsv"
+    },
+    {
+     "coin": 3,
+     "bps": 2,
+     "desc": "fee two",
+     "payer": [],
+     "address": "rltc1qv5q5zslrvmhhf0txhw9wfc06k750zzwxx8xnp9"
+    }
+   ]
+  },
+  "ltc_100": {
+   "coin_a": 3,
+   "coin_b": 0,
+   "priority": 0,
+   "payer": [
+    "app",
+    "provider"
+   ],
+   "collapse": false,
+   "raise_max_bps": 0,
+   "fees": [
+    {
+     "coin": 3,
+     "bps": 100,
+     "desc": "Platform fee",
+     "payer": [],
+     "address": "rltc1q0hnu9garpz8eq9zvhvltfv8e4w7ghvj2zmufvq"
+    }
+   ]
+  },
+  "btc_provider_25": {
+   "coin_a": 2,
+   "coin_b": 0,
+   "priority": 0,
+   "payer": [
+    "provider"
+   ],
+   "collapse": false,
+   "raise_max_bps": 0,
+   "fees": [
+    {
+     "coin": 2,
+     "bps": 25,
+     "desc": "Platform fee",
+     "payer": [],
+     "address": "bcrt1q0hnu9garpz8eq9zvhvltfv8e4w7ghvj2ukxqm7"
+    }
+   ]
+  },
+  "firo_100": {
+   "coin_a": 13,
+   "coin_b": 0,
+   "priority": 0,
+   "payer": [
+    "app",
+    "provider"
+   ],
+   "collapse": false,
+   "raise_max_bps": 0,
+   "fees": [
+    {
+     "coin": 13,
+     "bps": 100,
+     "desc": "Platform fee",
+     "payer": [],
+     "address": "TMSw72V5GT7pqE2p7MH3PDx1Mwaje7Paya"
+    }
+   ]
+  }
+ },
+ "dust": [
+  {
+   "name": "BTC p2wpkh",
+   "coin": 2,
+   "script": "00140000000000000000000000000000000000000000",
+   "dust": 294
+  },
+  {
+   "name": "BTC p2wsh",
+   "coin": 2,
+   "script": "00200000000000000000000000000000000000000000000000000000000000000000",
+   "dust": 330
+  },
+  {
+   "name": "BTC p2pkh",
+   "coin": 2,
+   "script": "76a914000000000000000000000000000000000000000088ac",
+   "dust": 546
+  },
+  {
+   "name": "LTC p2wpkh",
+   "coin": 3,
+   "script": "00140000000000000000000000000000000000000000",
+   "dust": 2940
+  },
+  {
+   "name": "LTC p2wsh",
+   "coin": 3,
+   "script": "00200000000000000000000000000000000000000000000000000000000000000000",
+   "dust": 3300
+  },
+  {
+   "name": "LTC p2pkh",
+   "coin": 3,
+   "script": "76a914000000000000000000000000000000000000000088ac",
+   "dust": 5460
+  },
+  {
+   "name": "LTC op_return",
+   "coin": 3,
+   "script": "6a0100",
+   "dust": 0
+  },
+  {
+   "name": "PART p2pkh",
+   "coin": 1,
+   "script": "76a914000000000000000000000000000000000000000088ac",
+   "dust": 546
+  },
+  {
+   "name": "FIRO p2pkh",
+   "coin": 13,
+   "script": "76a914000000000000000000000000000000000000000088ac",
+   "dust": 0
+  }
+ ],
+ "ladders": [
+  {
+   "name": "by priority, the exact pair's rule first",
+   "rules": [
+    "ltc_any",
+    "btc_any",
+    "btc_part"
+   ],
+   "coins": [
+    1,
+    2
+   ],
+   "groups": [
+    {
+     "priority": 1,
+     "coin_a": 1,
+     "coin_b": 2,
+     "collapse": true,
+     "raise_max_bps": 100,
+     "fees": [
+      {
+       "coin": 2,
+       "bps": 15,
+       "desc": "Platform fee",
+       "payer": [
+        "app"
+       ],
+       "address": "bcrt1qqyqszqgpqyqszqgpqyqszqgpqyqszqgpvxat9t"
+      },
+      {
+       "coin": 2,
+       "bps": 10,
+       "desc": "Partner fee",
+       "payer": [
+        "app"
+       ],
+       "address": "bcrt1qqgpqyqszqgpqyqszqgpqyqszqgpqyqszazmwwa"
+      },
+      {
+       "coin": 1,
+       "bps": 20,
+       "desc": "Platform fee",
+       "payer": [
+        "app",
+        "provider"
+       ],
+       "address": "pVA6pehDweGpfaK8VKfzGrcgFbA9zCatU8"
+      }
+     ]
+    },
+    {
+     "priority": 0,
+     "coin_a": 1,
+     "coin_b": 2,
+     "collapse": false,
+     "raise_max_bps": 0,
+     "fees": [
+      {
+       "coin": 2,
+       "bps": 15,
+       "desc": "first",
+       "payer": [
+        "app"
+       ],
+       "address": "bcrt1qqyqszqgpqyqszqgpqyqszqgpqyqszqgpvxat9t"
+      },
+      {
+       "coin": 2,
+       "bps": 15,
+       "desc": "second",
+       "payer": [
+        "app"
+       ],
+       "address": "bcrt1qqgpqyqszqgpqyqszqgpqyqszqgpqyqszazmwwa"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "two wildcards of one priority are one rule, the lower coin's first",
+   "rules": [
+    "ltc_any",
+    "btc_any",
+    "btc_part"
+   ],
+   "coins": [
+    3,
+    2
+   ],
+   "groups": [
+    {
+     "priority": 0,
+     "coin_a": 2,
+     "coin_b": 3,
+     "collapse": false,
+     "raise_max_bps": 0,
+     "fees": [
+      {
+       "coin": 2,
+       "bps": 15,
+       "desc": "first",
+       "payer": [
+        "app"
+       ],
+       "address": "bcrt1qqyqszqgpqyqszqgpqyqszqgpqyqszqgpvxat9t"
+      },
+      {
+       "coin": 2,
+       "bps": 15,
+       "desc": "second",
+       "payer": [
+        "app"
+       ],
+       "address": "bcrt1qqgpqyqszqgpqyqszqgpqyqszqgpqyqszazmwwa"
+      },
+      {
+       "coin": 3,
+       "bps": 15,
+       "desc": "first",
+       "payer": [
+        "app",
+        "provider"
+       ],
+       "address": "rltc1qqyqszqgpqyqszqgpqyqszqgpqyqszqgpjt8zj4"
+      },
+      {
+       "coin": 3,
+       "bps": 15,
+       "desc": "second",
+       "payer": [
+        "app",
+        "provider"
+       ],
+       "address": "rltc1qqgpqyqszqgpqyqszqgpqyqszqgpqyqszr0p8er"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "a wildcard naming the other coin",
+   "rules": [
+    "ltc_any",
+    "btc_any",
+    "btc_part"
+   ],
+   "coins": [
+    1,
+    3
+   ],
+   "groups": [
+    {
+     "priority": 0,
+     "coin_a": 1,
+     "coin_b": 3,
+     "collapse": false,
+     "raise_max_bps": 0,
+     "fees": [
+      {
+       "coin": 3,
+       "bps": 15,
+       "desc": "first",
+       "payer": [
+        "app",
+        "provider"
+       ],
+       "address": "rltc1qqyqszqgpqyqszqgpqyqszqgpqyqszqgpjt8zj4"
+      },
+      {
+       "coin": 3,
+       "bps": 15,
+       "desc": "second",
+       "payer": [
+        "app",
+        "provider"
+       ],
+       "address": "rltc1qqgpqyqszqgpqyqszqgpqyqszqgpqyqszr0p8er"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "no rule for the pair",
+   "rules": [
+    "ltc_any",
+    "btc_any",
+    "btc_part"
+   ],
+   "coins": [
+    13,
+    18
+   ],
+   "groups": []
+  },
+  {
+   "name": "a rule for any pair",
+   "rules": [
+    "ltc_any",
+    "btc_any",
+    "btc_part",
+    "any_free"
+   ],
+   "coins": [
+    13,
+    18
+   ],
+   "groups": [
+    {
+     "priority": 0,
+     "coin_a": 13,
+     "coin_b": 18,
+     "collapse": false,
+     "raise_max_bps": 0,
+     "fees": []
+    }
+   ]
+  },
+  {
+   "name": "by specificity: an exact pair, one wildcard, two",
+   "rules": [
+    "ltc_any",
+    "btc_any",
+    "ltc_btc_exact",
+    "any_free"
+   ],
+   "coins": [
+    3,
+    2
+   ],
+   "groups": [
+    {
+     "priority": 0,
+     "coin_a": 2,
+     "coin_b": 3,
+     "collapse": false,
+     "raise_max_bps": 0,
+     "fees": [
+      {
+       "coin": 2,
+       "bps": 5,
+       "desc": "exact",
+       "payer": [
+        "app"
+       ],
+       "address": "bcrt1qqgpqyqszqgpqyqszqgpqyqszqgpqyqszazmwwa"
+      }
+     ]
+    },
+    {
+     "priority": 0,
+     "coin_a": 2,
+     "coin_b": 3,
+     "collapse": false,
+     "raise_max_bps": 0,
+     "fees": [
+      {
+       "coin": 2,
+       "bps": 15,
+       "desc": "first",
+       "payer": [
+        "app"
+       ],
+       "address": "bcrt1qqyqszqgpqyqszqgpqyqszqgpqyqszqgpvxat9t"
+      },
+      {
+       "coin": 2,
+       "bps": 15,
+       "desc": "second",
+       "payer": [
+        "app"
+       ],
+       "address": "bcrt1qqgpqyqszqgpqyqszqgpqyqszqgpqyqszazmwwa"
+      },
+      {
+       "coin": 3,
+       "bps": 15,
+       "desc": "first",
+       "payer": [
+        "app",
+        "provider"
+       ],
+       "address": "rltc1qqyqszqgpqyqszqgpqyqszqgpqyqszqgpjt8zj4"
+      },
+      {
+       "coin": 3,
+       "bps": 15,
+       "desc": "second",
+       "payer": [
+        "app",
+        "provider"
+       ],
+       "address": "rltc1qqgpqyqszqgpqyqszqgpqyqszqgpqyqszr0p8er"
+      }
+     ]
+    },
+    {
+     "priority": 0,
+     "coin_a": 2,
+     "coin_b": 3,
+     "collapse": false,
+     "raise_max_bps": 0,
+     "fees": []
+    }
+   ]
+  },
+  {
+   "name": "priority outranks specificity",
+   "rules": [
+    "ltc_nexus",
+    "ltc_btc_exact"
+   ],
+   "coins": [
+    3,
+    2
+   ],
+   "groups": [
+    {
+     "priority": 1000,
+     "coin_a": 2,
+     "coin_b": 3,
+     "collapse": false,
+     "raise_max_bps": 0,
+     "fees": [
+      {
+       "coin": 3,
+       "bps": 50,
+       "desc": "Nexus Fee",
+       "payer": [
+        "app"
+       ],
+       "address": "rltc1qqyqszqgpqyqszqgpqyqszqgpqyqszqgpjt8zj4"
+      }
+     ]
+    },
+    {
+     "priority": 0,
+     "coin_a": 2,
+     "coin_b": 3,
+     "collapse": false,
+     "raise_max_bps": 0,
+     "fees": [
+      {
+       "coin": 2,
+       "bps": 5,
+       "desc": "exact",
+       "payer": [
+        "app"
+       ],
+       "address": "bcrt1qqgpqyqszqgpqyqszqgpqyqszqgpqyqszazmwwa"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "wildcards by priority",
+   "rules": [
+    "ltc_nexus",
+    "btc_nexus"
+   ],
+   "coins": [
+    3,
+    2
+   ],
+   "groups": [
+    {
+     "priority": 1000,
+     "coin_a": 2,
+     "coin_b": 3,
+     "collapse": false,
+     "raise_max_bps": 0,
+     "fees": [
+      {
+       "coin": 3,
+       "bps": 50,
+       "desc": "Nexus Fee",
+       "payer": [
+        "app"
+       ],
+       "address": "rltc1qqyqszqgpqyqszqgpqyqszqgpqyqszqgpjt8zj4"
+      }
+     ]
+    },
+    {
+     "priority": 990,
+     "coin_a": 2,
+     "coin_b": 3,
+     "collapse": false,
+     "raise_max_bps": 0,
+     "fees": [
+      {
+       "coin": 2,
+       "bps": 50,
+       "desc": "Nexus Fee",
+       "payer": [
+        "app"
+       ],
+       "address": "bcrt1qqyqszqgpqyqszqgpqyqszqgpqyqszqgpvxat9t"
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "outputs": [
+  {
+   "name": "the app pays in the coin it sends, in lock a",
+   "rules": [
+    "ltc_any",
+    "btc_any",
+    "btc_part"
+   ],
+   "coin_from": 3,
+   "coin_to": 2,
+   "amount_from": 100000000,
+   "amount_to": 50000,
+   "builders": {
+    "a": "app",
+    "b": null
+   },
+   "turn": 0,
+   "outputs": [
+    {
+     "payer": "app",
+     "lock": "a",
+     "coin": 3,
+     "address": "rltc1qqyqszqgpqyqszqgpqyqszqgpqyqszqgpjt8zj4",
+     "amount": 150000,
+     "desc": "first"
+    },
+    {
+     "payer": "app",
+     "lock": "a",
+     "coin": 3,
+     "address": "rltc1qqgpqyqszqgpqyqszqgpqyqszqgpqyqszr0p8er",
+     "amount": 150000,
+     "desc": "second"
+    }
+   ]
+  },
+  {
+   "name": "the app pays in the coin it sends, the other coin",
+   "rules": [
+    "ltc_any",
+    "btc_any",
+    "btc_part"
+   ],
+   "coin_from": 2,
+   "coin_to": 3,
+   "amount_from": 1000000,
+   "amount_to": 100000000,
+   "builders": {
+    "a": "app",
+    "b": null
+   },
+   "turn": 0,
+   "outputs": [
+    {
+     "payer": "app",
+     "lock": "a",
+     "coin": 2,
+     "address": "bcrt1qqyqszqgpqyqszqgpqyqszqgpqyqszqgpvxat9t",
+     "amount": 1500,
+     "desc": "first"
+    },
+    {
+     "payer": "app",
+     "lock": "a",
+     "coin": 2,
+     "address": "bcrt1qqgpqyqszqgpqyqszqgpqyqszqgpqyqszazmwwa",
+     "amount": 1500,
+     "desc": "second"
+    }
+   ]
+  },
+  {
+   "name": "the app pays in the coin it sends, in lock b",
+   "rules": [
+    "ltc_any",
+    "btc_any",
+    "btc_part"
+   ],
+   "coin_from": 3,
+   "coin_to": 2,
+   "amount_from": 100000000,
+   "amount_to": 1000000,
+   "builders": {
+    "a": null,
+    "b": "app"
+   },
+   "turn": 0,
+   "outputs": [
+    {
+     "payer": "app",
+     "lock": "b",
+     "coin": 2,
+     "address": "bcrt1qqyqszqgpqyqszqgpqyqszqgpqyqszqgpvxat9t",
+     "amount": 1500,
+     "desc": "first"
+    },
+    {
+     "payer": "app",
+     "lock": "b",
+     "coin": 2,
+     "address": "bcrt1qqgpqyqszqgpqyqszqgpqyqszqgpqyqszazmwwa",
+     "amount": 1500,
+     "desc": "second"
+    }
+   ]
+  },
+  {
+   "name": "a provider building lock b pays no fee its rule doesn't name it for",
+   "rules": [
+    "ltc_any",
+    "btc_any",
+    "btc_part"
+   ],
+   "coin_from": 3,
+   "coin_to": 2,
+   "amount_from": 100000000,
+   "amount_to": 1000000,
+   "builders": {
+    "a": "app",
+    "b": "provider"
+   },
+   "turn": 0,
+   "provider_pays": true,
+   "outputs": [
+    {
+     "payer": "app",
+     "lock": "a",
+     "coin": 3,
+     "address": "rltc1qqyqszqgpqyqszqgpqyqszqgpqyqszqgpjt8zj4",
+     "amount": 150000,
+     "desc": "first"
+    },
+    {
+     "payer": "app",
+     "lock": "a",
+     "coin": 3,
+     "address": "rltc1qqgpqyqszqgpqyqszqgpqyqszqgpqyqszr0p8er",
+     "amount": 150000,
+     "desc": "second"
+    }
+   ]
+  },
+  {
+   "name": "a fee only a provider pays, paid by the provider",
+   "rules": [
+    "ltc_provider"
+   ],
+   "coin_from": 3,
+   "coin_to": 2,
+   "amount_from": 100000000,
+   "amount_to": 1000000,
+   "builders": {
+    "a": "provider",
+    "b": "app"
+   },
+   "turn": 0,
+   "provider_pays": true,
+   "outputs": [
+    {
+     "payer": "provider",
+     "lock": "a",
+     "coin": 3,
+     "address": "rltc1qqyqszqgpqyqszqgpqyqszqgpqyqszqgpjt8zj4",
+     "amount": 100000,
+     "desc": "Platform fee"
+    }
+   ]
+  },
+  {
+   "name": "a fee only a provider pays isn't the app's",
+   "rules": [
+    "ltc_provider"
+   ],
+   "coin_from": 3,
+   "coin_to": 2,
+   "amount_from": 100000000,
+   "amount_to": 1000000,
+   "builders": {
+    "a": "app",
+    "b": null
+   },
+   "turn": 0,
+   "outputs": []
+  },
+  {
+   "name": "a rule charging both coins, only the app's lock",
+   "rules": [
+    "ltc_any",
+    "btc_any",
+    "btc_part"
+   ],
+   "coin_from": 2,
+   "coin_to": 1,
+   "amount_from": 1000000,
+   "amount_to": 100000000,
+   "builders": {
+    "a": "app",
+    "b": null
+   },
+   "turn": 0,
+   "outputs": [
+    {
+     "payer": "app",
+     "lock": "a",
+     "coin": 2,
+     "address": "bcrt1qqyqszqgpqyqszqgpqyqszqgpqyqszqgpvxat9t",
+     "amount": 1500,
+     "desc": "Platform fee"
+    },
+    {
+     "payer": "app",
+     "lock": "a",
+     "coin": 2,
+     "address": "bcrt1qqgpqyqszqgpqyqszqgpqyqszqgpqyqszazmwwa",
+     "amount": 1000,
+     "desc": "Partner fee"
+    }
+   ]
+  },
+  {
+   "name": "the same rule from the other coin",
+   "rules": [
+    "ltc_any",
+    "btc_any",
+    "btc_part"
+   ],
+   "coin_from": 1,
+   "coin_to": 2,
+   "amount_from": 10000000000,
+   "amount_to": 1000000,
+   "builders": {
+    "a": "app",
+    "b": null
+   },
+   "turn": 0,
+   "outputs": [
+    {
+     "payer": "app",
+     "lock": "a",
+     "coin": 1,
+     "address": "pVA6pehDweGpfaK8VKfzGrcgFbA9zCatU8",
+     "amount": 20000000,
+     "desc": "Platform fee"
+    }
+   ]
+  },
+  {
+   "name": "no fee in the coin the app sends",
+   "rules": [
+    "ltc_any",
+    "btc_any",
+    "btc_part"
+   ],
+   "coin_from": 1,
+   "coin_to": 3,
+   "amount_from": 1000000000,
+   "amount_to": 100000000,
+   "builders": {
+    "a": "app",
+    "b": null
+   },
+   "turn": 0,
+   "outputs": []
+  },
+  {
+   "name": "no rule for the pair",
+   "rules": [
+    "ltc_any",
+    "btc_any",
+    "btc_part"
+   ],
+   "coin_from": 1,
+   "coin_to": 13,
+   "amount_from": 100000000,
+   "amount_to": 100000000,
+   "builders": {
+    "a": "app",
+    "b": null
+   },
+   "turn": 0,
+   "outputs": []
+  },
+  {
+   "name": "a rule nobody can pay falls through",
+   "rules": [
+    "ltc_nexus",
+    "btc_nexus"
+   ],
+   "coin_from": 2,
+   "coin_to": 3,
+   "amount_from": 1000000,
+   "amount_to": 100000000,
+   "builders": {
+    "a": "app",
+    "b": null
+   },
+   "turn": 0,
+   "outputs": [
+    {
+     "payer": "app",
+     "lock": "a",
+     "coin": 2,
+     "address": "bcrt1qqyqszqgpqyqszqgpqyqszqgpqyqszqgpvxat9t",
+     "amount": 5000,
+     "desc": "Nexus Fee"
+    }
+   ]
+  },
+  {
+   "name": "the first rule someone pays applies",
+   "rules": [
+    "ltc_nexus",
+    "btc_nexus"
+   ],
+   "coin_from": 3,
+   "coin_to": 2,
+   "amount_from": 100000000,
+   "amount_to": 1000000,
+   "builders": {
+    "a": "app",
+    "b": null
+   },
+   "turn": 0,
+   "outputs": [
+    {
+     "payer": "app",
+     "lock": "a",
+     "coin": 3,
+     "address": "rltc1qqyqszqgpqyqszqgpqyqszqgpqyqszqgpjt8zj4",
+     "amount": 500000,
+     "desc": "Nexus Fee"
+    }
+   ]
+  },
+  {
+   "name": "a rule with no fees stops the ladder",
+   "rules": [
+    "ltc_nexus",
+    "btc_nexus",
+    "ltc_btc_free"
+   ],
+   "coin_from": 2,
+   "coin_to": 3,
+   "amount_from": 1000000,
+   "amount_to": 100000000,
+   "builders": {
+    "a": "app",
+    "b": null
+   },
+   "turn": 0,
+   "outputs": []
+  },
+  {
+   "name": "a provider's fee in the other lock preempts the app's rule",
+   "rules": [
+    "ltc_nexus_lock_builder",
+    "btc_nexus"
+   ],
+   "coin_from": 2,
+   "coin_to": 3,
+   "amount_from": 1000000,
+   "amount_to": 100000000,
+   "builders": {
+    "a": "app",
+    "b": "provider"
+   },
+   "turn": 0,
+   "provider_pays": true,
+   "outputs": [
+    {
+     "payer": "provider",
+     "lock": "b",
+     "coin": 3,
+     "address": "rltc1qqyqszqgpqyqszqgpqyqszqgpqyqszqgpjt8zj4",
+     "amount": 500000,
+     "desc": "Nexus Fee"
+    }
+   ]
+  },
+  {
+   "name": "a provider's lock pays nothing unless providers pay",
+   "rules": [
+    "ltc_nexus_lock_builder",
+    "btc_nexus"
+   ],
+   "coin_from": 2,
+   "coin_to": 3,
+   "amount_from": 1000000,
+   "amount_to": 100000000,
+   "builders": {
+    "a": "app",
+    "b": "provider"
+   },
+   "turn": 0,
+   "outputs": [
+    {
+     "payer": "app",
+     "lock": "a",
+     "coin": 2,
+     "address": "bcrt1qqyqszqgpqyqszqgpqyqszqgpqyqszqgpvxat9t",
+     "amount": 5000,
+     "desc": "Nexus Fee"
+    }
+   ]
+  },
+  {
+   "name": "small: collapsed onto turn 0's recipient and raised to its dust",
+   "rules": [
+    "btc_part"
+   ],
+   "coin_from": 2,
+   "coin_to": 1,
+   "amount_from": 60000,
+   "amount_to": 100000000,
+   "builders": {
+    "a": "app",
+    "b": null
+   },
+   "turn": 0,
+   "outputs": [
+    {
+     "payer": "app",
+     "lock": "a",
+     "coin": 2,
+     "address": "bcrt1qqyqszqgpqyqszqgpqyqszqgpqyqszqgpvxat9t",
+     "amount": 294,
+     "desc": "Platform fee"
+    }
+   ]
+  },
+  {
+   "name": "small: collapsed onto turn 1's recipient",
+   "rules": [
+    "btc_part"
+   ],
+   "coin_from": 2,
+   "coin_to": 1,
+   "amount_from": 60000,
+   "amount_to": 100000000,
+   "builders": {
+    "a": "app",
+    "b": null
+   },
+   "turn": 1,
+   "outputs": [
+    {
+     "payer": "app",
+     "lock": "a",
+     "coin": 2,
+     "address": "bcrt1qqgpqyqszqgpqyqszqgpqyqszqgpqyqszazmwwa",
+     "amount": 294,
+     "desc": "Partner fee"
+    }
+   ]
+  },
+  {
+   "name": "small: each fee raised to its dust",
+   "rules": [
+    "btc_part"
+   ],
+   "coin_from": 2,
+   "coin_to": 1,
+   "amount_from": 60000,
+   "amount_to": 100000000,
+   "builders": {
+    "a": "app",
+    "b": null
+   },
+   "turn": 0,
+   "small": {
+    "collapse": false
+   },
+   "outputs": [
+    {
+     "payer": "app",
+     "lock": "a",
+     "coin": 2,
+     "address": "bcrt1qqyqszqgpqyqszqgpqyqszqgpqyqszqgpvxat9t",
+     "amount": 294,
+     "desc": "Platform fee"
+    },
+    {
+     "payer": "app",
+     "lock": "a",
+     "coin": 2,
+     "address": "bcrt1qqgpqyqszqgpqyqszqgpqyqszqgpqyqszazmwwa",
+     "amount": 294,
+     "desc": "Partner fee"
+    }
+   ]
+  },
+  {
+   "name": "small: collapsed without a raise",
+   "rules": [
+    "btc_part"
+   ],
+   "coin_from": 2,
+   "coin_to": 1,
+   "amount_from": 117600,
+   "amount_to": 100000000,
+   "builders": {
+    "a": "app",
+    "b": null
+   },
+   "turn": 0,
+   "small": {
+    "raise_max_bps": 0
+   },
+   "outputs": [
+    {
+     "payer": "app",
+     "lock": "a",
+     "coin": 2,
+     "address": "bcrt1qqyqszqgpqyqszqgpqyqszqgpqyqszqgpvxat9t",
+     "amount": 294,
+     "desc": "Platform fee"
+    }
+   ]
+  },
+  {
+   "name": "small: too small to raise within raise_max_bps",
+   "rules": [
+    "btc_part"
+   ],
+   "coin_from": 2,
+   "coin_to": 1,
+   "amount_from": 20000,
+   "amount_to": 100000000,
+   "builders": {
+    "a": "app",
+    "b": null
+   },
+   "turn": 0,
+   "refused": true
+  },
+  {
+   "name": "dust with no small settings",
+   "rules": [
+    "ltc_any",
+    "btc_any",
+    "btc_part"
+   ],
+   "coin_from": 3,
+   "coin_to": 2,
+   "amount_from": 1000000,
+   "amount_to": 50000,
+   "builders": {
+    "a": "app",
+    "b": null
+   },
+   "turn": 0,
+   "refused": true
+  },
+  {
+   "name": "a private offer's collapsed fee, turn 0",
+   "rules": [
+    "ltc_collapse_1"
+   ],
+   "coin_from": 3,
+   "coin_to": 2,
+   "amount_from": 20000000,
+   "amount_to": 10000000,
+   "builders": {
+    "a": "app",
+    "b": null
+   },
+   "turn": 0,
+   "outputs": [
+    {
+     "payer": "app",
+     "lock": "a",
+     "coin": 3,
+     "address": "rltc1q59gte95gc03ylr8xq547klaphvj6k7z665wgsv",
+     "amount": 4000,
+     "desc": "fee one"
+    }
+   ]
+  },
+  {
+   "name": "a fee on the offer's amount_from",
+   "rules": [
+    "ltc_100"
+   ],
+   "coin_from": 3,
+   "coin_to": 2,
+   "amount_from": 60000000,
+   "amount_to": 50000000,
+   "builders": {
+    "a": "app",
+    "b": null
+   },
+   "turn": 0,
+   "outputs": [
+    {
+     "payer": "app",
+     "lock": "a",
+     "coin": 3,
+     "address": "rltc1q0hnu9garpz8eq9zvhvltfv8e4w7ghvj2zmufvq",
+     "amount": 600000,
+     "desc": "Platform fee"
+    }
+   ]
+  },
+  {
+   "name": "the app's fee in lock b",
+   "rules": [
+    "firo_100"
+   ],
+   "coin_from": 2,
+   "coin_to": 13,
+   "amount_from": 50000000,
+   "amount_to": 100000000,
+   "builders": {
+    "a": null,
+    "b": "app"
+   },
+   "turn": 0,
+   "outputs": [
+    {
+     "payer": "app",
+     "lock": "b",
+     "coin": 13,
+     "address": "TMSw72V5GT7pqE2p7MH3PDx1Mwaje7Paya",
+     "amount": 1000000,
+     "desc": "Platform fee"
+    }
+   ]
+  },
+  {
+   "name": "a provider offer's collapsed fee, turn 0",
+   "rules": [
+    "ltc_collapse_2"
+   ],
+   "coin_from": 3,
+   "coin_to": 2,
+   "amount_from": 10000000,
+   "amount_to": 50000000,
+   "builders": {
+    "a": "app",
+    "b": "provider"
+   },
+   "turn": 0,
+   "provider_pays": true,
+   "outputs": [
+    {
+     "payer": "app",
+     "lock": "a",
+     "coin": 3,
+     "address": "rltc1q59gte95gc03ylr8xq547klaphvj6k7z665wgsv",
+     "amount": 4000,
+     "desc": "fee one"
+    }
+   ]
+  },
+  {
+   "name": "a provider offer's collapsed fee, turn 1",
+   "rules": [
+    "ltc_collapse_2"
+   ],
+   "coin_from": 3,
+   "coin_to": 2,
+   "amount_from": 10000000,
+   "amount_to": 50000000,
+   "builders": {
+    "a": "app",
+    "b": "provider"
+   },
+   "turn": 1,
+   "provider_pays": true,
+   "outputs": [
+    {
+     "payer": "app",
+     "lock": "a",
+     "coin": 3,
+     "address": "rltc1qv5q5zslrvmhhf0txhw9wfc06k750zzwxx8xnp9",
+     "amount": 4000,
+     "desc": "fee two"
+    }
+   ]
+  },
+  {
+   "name": "a leading provider pays in its lock a",
+   "rules": [
+    "btc_provider_25"
+   ],
+   "coin_from": 2,
+   "coin_to": 3,
+   "amount_from": 100000000,
+   "amount_to": 100000000,
+   "builders": {
+    "a": "provider",
+    "b": "app"
+   },
+   "turn": 0,
+   "provider_pays": true,
+   "outputs": [
+    {
+     "payer": "provider",
+     "lock": "a",
+     "coin": 2,
+     "address": "bcrt1q0hnu9garpz8eq9zvhvltfv8e4w7ghvj2ukxqm7",
+     "amount": 250000,
+     "desc": "Platform fee"
+    }
+   ]
+  }
+ ],
+ "minimums": [
+  {
+   "name": "collapse and raise",
+   "rules": [
+    "btc_part"
+   ],
+   "coin_from": 2,
+   "coin_to": 1,
+   "lock_script": "00200000000000000000000000000000000000000000000000000000000000000000",
+   "minimum": 29400
+  },
+  {
+   "name": "collapse only",
+   "rules": [
+    "btc_part"
+   ],
+   "coin_from": 2,
+   "coin_to": 1,
+   "lock_script": "00200000000000000000000000000000000000000000000000000000000000000000",
+   "minimum": 117600,
+   "small": {
+    "raise_max_bps": 0
+   }
+  },
+  {
+   "name": "raise only",
+   "rules": [
+    "btc_part"
+   ],
+   "coin_from": 2,
+   "coin_to": 1,
+   "lock_script": "00200000000000000000000000000000000000000000000000000000000000000000",
+   "minimum": 58800,
+   "small": {
+    "collapse": false
+   }
+  },
+  {
+   "name": "each fee its own dust",
+   "rules": [
+    "ltc_any"
+   ],
+   "coin_from": 3,
+   "coin_to": 2,
+   "lock_script": "00200000000000000000000000000000000000000000000000000000000000000000",
+   "minimum": 1960000
+  },
+  {
+   "name": "collapse only, equal dust",
+   "rules": [
+    "ltc_any"
+   ],
+   "coin_from": 3,
+   "coin_to": 2,
+   "lock_script": "00200000000000000000000000000000000000000000000000000000000000000000",
+   "minimum": 980000,
+   "small": {
+    "collapse": true
+   }
+  },
+  {
+   "name": "collapse and raise, equal dust",
+   "rules": [
+    "ltc_any"
+   ],
+   "coin_from": 3,
+   "coin_to": 2,
+   "lock_script": "00200000000000000000000000000000000000000000000000000000000000000000",
+   "minimum": 294000,
+   "small": {
+    "collapse": true,
+    "raise_max_bps": 100
+   }
+  },
+  {
+   "name": "raise only, equal dust",
+   "rules": [
+    "ltc_any"
+   ],
+   "coin_from": 3,
+   "coin_to": 2,
+   "lock_script": "00200000000000000000000000000000000000000000000000000000000000000000",
+   "minimum": 588000,
+   "small": {
+    "raise_max_bps": 100
+   }
+  },
+  {
+   "name": "a raise cap below the fees",
+   "rules": [
+    "ltc_any"
+   ],
+   "coin_from": 3,
+   "coin_to": 2,
+   "lock_script": "00200000000000000000000000000000000000000000000000000000000000000000",
+   "minimum": 1960000,
+   "small": {
+    "raise_max_bps": 20
+   }
+  }
+ ]
+}

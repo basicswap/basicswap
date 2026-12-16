@@ -141,6 +141,7 @@ from .util.network import (
 from .util.smsg import (
     SMSG_VERSION_HEADER_SIGNED,
     SMSG_VERSION_LEGACY,
+    mbsxEngineSetPow,
     smsgGetID,
 )
 from .interface.base import Curves
@@ -578,8 +579,26 @@ def threadPollElectrumChainState(swap_client, coin_type):
     swap_client.log.info(f"Electrum polling thread exiting for {ci.ticker()}")
 
 
+def mbsxEngineVersion() -> str | None:
+    """The nitro-bsx tag the mbsx engine was installed from, else its install url or package version."""
+    import re
+    from importlib import metadata
+
+    try:
+        dist = metadata.distribution("mbsx-engine")
+    except metadata.PackageNotFoundError:
+        return None
+    url: str = json.loads(dist.read_text("direct_url.json") or "{}").get("url", "")
+    match = re.search(r"/tags/([^/]+)\.zip$", url)
+    if match:
+        return match.group(1)
+    return url or dist.version
+
+
 class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
     ws_server = None
+    glue_server = None
+    halted: bool = False
     protocolInterfaces = {
         SwapTypes.SELLER_FIRST: atomic_swap_1.AtomicSwapInterface(),
         SwapTypes.XMR_SWAP: xmr_swap_1.XmrSwapInterface(),
@@ -945,6 +964,12 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 self.ws_server.shutdown_gracefully()
             except Exception as e:  # noqa: F841
                 traceback.print_exc()
+        if self.glue_server:
+            try:
+                self.log.info("Stopping glue websocket server.")
+                self.glue_server.shutdown_gracefully()
+            except Exception as e:  # noqa: F841
+                traceback.print_exc()
 
         self._price_fetch_running = False
         self._price_wake.set()
@@ -1135,6 +1160,8 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             "automatically_select_daemon",
             "account",
             "min_amount",
+            "use_mbsx_engine",
+            "mbsx_engine_watch_idle_seconds",
         ):
             if setting_name in chain_client_settings:
                 self.coin_clients[coin][setting_name] = chain_client_settings[
@@ -1585,6 +1612,11 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         self.log.info(f"SQLite version: {sqlite3.sqlite_version}")
         coincurve_version: str = getattr(coincurve, "__version__", "")
         self.log.info(f"Coincurve version: {coincurve_version}")
+        engine_version: str | None = mbsxEngineVersion()
+        if engine_version is not None:
+            self.log.info(f"mbsx engine version: {engine_version}")
+        if mbsxEngineSetPow() is not None:
+            self.log.info("SMSG proof of work runs in the mbsx engine")
         self.log.debug(f"Timezone offset: {time.timezone} ({time.tzname[0]})")
         gil_status: bool = True
         if sys.version_info >= (3, 13):
@@ -1894,6 +1926,28 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             self.ws_server.set_fn_client_left(self.ws_client_left)
             self.ws_server.set_fn_message_received(self.ws_message_received)
             self.ws_server.run_forever(threaded=True)
+
+        glue_settings = self.settings.get("glue_server", {})
+        if "host" in glue_settings:
+            from basicswap.glue.server import GlueServer
+
+            glue_tls_key = glue_settings.get("tls_key")
+            glue_tls_cert = glue_settings.get("tls_cert")
+            glue_url = "{}://{}:{}".format(
+                "wss" if glue_tls_cert else "ws",
+                glue_settings["host"],
+                glue_settings["port"],
+            )
+            self.log.info(f"Starting glue server at {glue_url}")
+
+            self.glue_server = GlueServer(
+                glue_settings["host"],
+                glue_settings["port"],
+                self,
+                key=glue_tls_key,
+                cert=glue_tls_cert,
+            )
+            self.glue_server.run_forever(threaded=True)
 
     def stopDaemon(self, coin) -> None:
         if coin in self.xmr_based_coins + (Coins.DCR,):
@@ -4009,8 +4063,23 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         bid_cursor = None
         try:
             cursor = self.openDB()
+            bridged_bid_ids = set()
+            if cursor.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'glue_swap_bridges'"
+            ).fetchone():
+                bridged_bid_ids = {
+                    bytes(row[0])
+                    for row in cursor.execute(
+                        "SELECT bid_id FROM glue_swap_bridges"
+                    ).fetchall()
+                }
             bid_cursor = self.getNewDBCursor()
             for bid in self.query(Bid, bid_cursor):
+                if bid.bid_id in bridged_bid_ids:
+                    self.log.debug(
+                        f"Not activating bridged bid {self.log.id(bid.bid_id)}"
+                    )
+                    continue
                 activate_bid = bid.in_progress == 1 or (
                     bid.state
                     and bid.state > BidStates.BID_RECEIVED
@@ -7318,10 +7387,11 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 fee_rate_to, ci_to.est_lock_tx_vsize()
             )
 
-            # A plan leg's reserved outputs were sized to fund its lock.
+            # Reserved outputs fund a plan leg's lock, and the peer a bridged bid's
             if (
                 "prefunded_tx" not in extra_options
                 and "reserved_prevouts" not in extra_options
+                and not extra_options.get("lock_funded_by_peer", False)
             ):
                 self.ensureWalletCanSend(
                     ci_to,
@@ -9632,9 +9702,15 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                         self.log.debug(
                             f"A_LOCK_REFUND tx: {self.logIDT(refund_tx.txid)} block height not known, bid: {self.log.id(bid_id)}"
                         )
-                        refund_tx_info = ci_from.getTxOutInfo(
-                            refund_tx.txid, refund_tx.vout
-                        )
+                        try:
+                            refund_tx_info = ci_from.getTxOutInfo(
+                                refund_tx.txid, refund_tx.vout
+                            )
+                        except Exception as e:
+                            self.log.warning(
+                                f"Reading A_LOCK_REFUND tx {self.logIDT(refund_tx.txid)} failed, bid: {self.log.id(bid_id)}: {e}"
+                            )
+                            refund_tx_info = None
                         if refund_tx_info:
                             refund_tx.block_hash = refund_tx_info["block_hash"]
                             refund_tx.block_height = refund_tx_info["block_height"]
@@ -10420,7 +10496,12 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
 
         # Not getMercyPrevout, that only finds an output the wallet owns.
         swipe_n: int = ci_from.getMercyWatchVouts(swipe_tx.txid.hex())[0]
-        swipe_out = ci_from.getTxOutInfo(swipe_tx.txid, swipe_n)
+        try:
+            swipe_out = ci_from.getTxOutInfo(swipe_tx.txid, swipe_n)
+        except Exception as e:
+            raise TemporaryError(
+                f"Reading swipe tx {self.logIDT(swipe_tx.txid)} failed: {e}"
+            )
         return swipe_tx, swipe_out, ka_swipe
 
     def _spendSwipePayout(
@@ -10933,9 +11014,15 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 f"PTX: {self.logIDT(bid.participate_tx.txid)} block time not known, bid: {self.log.id(bid_id)}"
             )
             # An invalid ptx, won't be confirmed, check block height here
-            ptx_info = ci_to.getTxOutInfo(
-                bid.participate_tx.txid, bid.participate_tx.vout
-            )
+            try:
+                ptx_info = ci_to.getTxOutInfo(
+                    bid.participate_tx.txid, bid.participate_tx.vout
+                )
+            except Exception as e:
+                self.log.warning(
+                    f"Reading PTX {self.logIDT(bid.participate_tx.txid)} failed, bid: {self.log.id(bid_id)}: {e}"
+                )
+                ptx_info = None
             if ptx_info:
                 bid.participate_tx.block_hash = ptx_info["block_hash"]
                 bid.participate_tx.block_height = ptx_info["block_height"]
@@ -11294,6 +11381,10 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                         "",
                         use_cursor,
                     )
+                    if self.glue_server:
+                        self.glue_server.processBridgedLockASpend(
+                            bid, xmr_swap, use_cursor
+                        )
 
                     # The spend won't be seen in the wallet, there is nothing to wait for
                     if (
@@ -11527,13 +11618,23 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         block_height: int,
         chain_blocks: int,
     ):
-        self.log.warning(
-            f"Unknown swap_type for found transaction: {self.logIDT(bytes.fromhex(watched_txn.txid_hex))}."
-        )
+        if watched_txn.swap_type == SwapTypes.GLUE_SWAP:
+            self.glue_server.processFoundTransaction(
+                watched_txn, block_hash_hex, block_height, chain_blocks
+            )
+        else:
+            self.log.warning(
+                f"Unknown swap_type for found transaction: {self.logIDT(bytes.fromhex(watched_txn.txid_hex))}."
+            )
 
     def processSpentOutput(
-        self, coin_type, watched_output, spend_txid_hex, spend_n, spend_txn
+        self, coin_type, watched_output, spend_txid_hex, spend_n, spend_txn, height: int
     ) -> None:
+        if watched_output.swap_type == SwapTypes.GLUE_SWAP:
+            self.glue_server.processSpentOutput(
+                coin_type, watched_output, spend_txid_hex, spend_n, spend_txn, height
+            )
+            return
         if watched_output.swap_type == SwapTypes.XMR_SWAP:
             if watched_output.tx_type == TxTypes.XMR_SWAP_A_LOCK:
                 self.process_XMR_SWAP_A_LOCK_tx_spend(
@@ -11857,7 +11958,12 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     )
                     spend_txn = ci.rpc("getrawtransaction", [spend_txid, True])
                     self.processSpentOutput(
-                        coin_type, o, spend_txid, spend_n, spend_txn
+                        coin_type,
+                        o,
+                        spend_txid,
+                        spend_n,
+                        spend_txn,
+                        found_spend["height"],
                     )
             for t in c["watched_transactions"]:
                 if t.block_hash is not None:
@@ -11965,7 +12071,9 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                             self.log.debug(
                                 f"Found spend from search {self.logIDT(o.txid_hex)} {o.vout} in {self.logIDT(txid)} {i}."
                             )
-                            self.processSpentOutput(coin_type, o, txid, i, tx)
+                            self.processSpentOutput(
+                                coin_type, o, txid, i, tx, last_height_checked + 1
+                            )
 
             last_height_checked += 1
             self.updateCheckedBlock(ci, c, block)
@@ -12028,7 +12136,12 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                         ],
                     }
                     self.processSpentOutput(
-                        coin_type, o, spend_info["txid"], spend_info["vin"], tx_dict
+                        coin_type,
+                        o,
+                        spend_info["txid"],
+                        spend_info["vin"],
+                        tx_dict,
+                        spend_info["height"],
                     )
                 else:
                     self.log.debug(f"No spend found for {o.txid_hex}:{o.vout}")
@@ -12138,7 +12251,12 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     f"Found spend via Electrum {self.logIDT(o.txid_hex)} {o.vout} in {self.logIDT(spend_info['txid'])} {spend_info['vin']}"
                 )
                 self.processSpentOutput(
-                    coin_type, o, spend_info["txid"], spend_info["vin"], tx_dict
+                    coin_type,
+                    o,
+                    spend_info["txid"],
+                    spend_info["vin"],
+                    tx_dict,
+                    spend_info["height"],
                 )
             except Exception as e:
                 self.log.debug(f"_processFetchedSpends output error: {e}")
@@ -12278,6 +12396,11 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 # A signed EVM lock may be out though no send was answered
                 + " AND NOT EXISTS(SELECT record_id FROM evm_signed_txs WHERE bid_id = b.bid_id AND kind = 'lock' AND state != :evm_tx_dropped)"
             )
+            # A bridged bid never logs its lock tx a, and the glue ends it itself
+            if cursor.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'glue_swap_bridges'"
+            ).fetchone():
+                query_str += " AND NOT EXISTS(SELECT 1 FROM glue_swap_bridges g WHERE g.bid_id = b.bid_id)"
             q = cursor.execute(
                 query_str,
                 {
@@ -12337,15 +12460,31 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             return
         now: int = self.getTime()
         reload_in_progress: bool = False
+        cursor = None
         try:
             cursor = self.openDB()
 
             query = "SELECT action_id, action_type, linked_id FROM actions WHERE active_ind = 1 AND trigger_at <= :now"
             rows = cursor.execute(query, {"now": now}).fetchall()
+            self.closeDB(cursor, commit=False)
+            cursor = None
             retry_action_ids = []
 
             for row in rows:
                 action_id, action_type, linked_id = row
+                # A session per action, so other threads and the glue's queues get the db between them
+                cursor = self.openDB()
+                # They can delete it after the read, as abandoning a swap deletes its actions
+                if (
+                    cursor.execute(
+                        "SELECT 1 FROM actions WHERE action_id = :action_id AND active_ind = 1",
+                        {"action_id": action_id},
+                    ).fetchone()
+                    is None
+                ):
+                    self.closeDB(cursor, commit=False)
+                    cursor = None
+                    continue
                 accepting_bid: bool = False
                 try:
                     if action_type == ActionTypes.ACCEPT_BID:
@@ -12398,6 +12537,11 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                         evm_xmr_swap_1.recoverXmrFromEvmRefund(self, linked_id, cursor)
                     elif action_type == ActionTypes.SEND_EVM_GAS_DRIP:
                         evm_xmr_swap_1.sendGasDrip(self, linked_id, cursor)
+                    elif (
+                        self.glue_server is not None
+                        and action_type in self.glue_server.action_handlers
+                    ):
+                        self.glue_server.action_handlers[action_type](linked_id, cursor)
                     else:
                         self.log.warning(f"Unknown event type: {action_type}")
                 except TemporaryError as ex:
@@ -12446,30 +12590,32 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                         if bid:
                             bid.setState(BidStates.BID_ERROR)
                             self.saveBidInSession(bid_id, bid, cursor)
-
-            if retry_action_ids:
-                placeholders = ",".join(
-                    f":retry_{i}" for i in range(len(retry_action_ids))
-                )
-                params = {"now": now}
-                for i, aid in enumerate(retry_action_ids):
-                    params[f"retry_{i}"] = aid
-                if self.debug:
-                    query = f"UPDATE actions SET active_ind = 2 WHERE trigger_at <= :now AND action_id NOT IN ({placeholders})"
-                else:
-                    query = f"DELETE FROM actions WHERE trigger_at <= :now AND action_id NOT IN ({placeholders})"
-                cursor.execute(query, params)
-            else:
-                query: str = "DELETE FROM actions WHERE trigger_at <= :now"
-                if self.debug:
-                    query = "UPDATE actions SET active_ind = 2 WHERE trigger_at <= :now"
-                cursor.execute(query, {"now": now})
+                if action_id not in retry_action_ids:
+                    cursor.execute(
+                        (
+                            "UPDATE actions SET active_ind = 2 WHERE action_id = :action_id"
+                            if self.debug
+                            else "DELETE FROM actions WHERE action_id = :action_id"
+                        ),
+                        {"action_id": action_id},
+                    )
+                self.closeDB(cursor)
+                cursor = None
+                if self.glue_server:
+                    try:
+                        self.glue_server.betweenSwapWork()
+                    except Exception as e:
+                        self.logException(f"glue_server betweenSwapWork {e}")
 
         except Exception as ex:
-            self.handleSessionErrors(ex, cursor, "checkQueuedActions")
+            if cursor is None:
+                self.logException(f"checkQueuedActions {ex}")
+            else:
+                self.handleSessionErrors(ex, cursor, "checkQueuedActions")
             reload_in_progress = True
         finally:
-            self.closeDB(cursor)
+            if cursor is not None:
+                self.closeDB(cursor)
 
         if reload_in_progress:
             self.loadFromDB()
@@ -12948,6 +13094,13 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             revoked = True
         finally:
             self.closeDB(cursor)
+
+        if revoked and self.glue_server:
+            try:
+                self.glue_server.revokeBridgedOffers(msg_data.offer_msg_id)
+            except Exception as e:
+                # The offer is already revoked; the clients are told best effort.
+                self.log.error(f"revokeBridgedOffers failed: {e}")
 
         if revoked and self.ws_server:
             self.ws_server.send_message_to_all(
@@ -13727,6 +13880,14 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
 
         bid.setState(BidStates.BID_RECEIVED)
 
+        if (
+            reverse_bid
+            and self.glue_server
+            and self.glue_server.processBridgedReverseBid(bid, xmr_swap, cursor)
+        ):
+            self.saveBidInSession(bid.bid_id, bid, cursor, xmr_swap)
+            return
+
         if reverse_bid or self.shouldAutoAcceptBid(offer, bid, cursor):
             delay = self.get_delay_event_seconds()
             self.log.info(
@@ -13807,6 +13968,11 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
 
         bid.setState(BidStates.BID_ACCEPTED)  # ADS
         self.saveBidInSession(bid.bid_id, bid, cursor, xmr_swap)
+
+        if self.glue_server and self.glue_server.processBridgedAcceptedBid(
+            bid.bid_id, cursor
+        ):
+            return
 
         if reverse_bid is False:
             self.notify(NT.BID_ACCEPTED, {"bid_id": bid.bid_id.hex()}, cursor)
@@ -14737,6 +14903,13 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             self.saveBidInSession(bid_id, bid, cursor, xmr_swap, save_in_progress=offer)
             return
 
+        if recorded is None and self.haveDebugInd(
+            bid_id, DebugTypes.DONT_SEND_COIN_B_LOCK
+        ):
+            raise TemporaryError(
+                f"Debug mode: Not sending lock b tx for bid {self.log.id(bid_id)}."
+            )
+
         unlock_time: int = 0
         if recorded is None and bid.debug_ind in (
             DebugTypes.CREATE_INVALID_COIN_B_LOCK,
@@ -15357,13 +15530,24 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         return depth is not None and depth >= ci_to.blocks_confirmed
 
     def sendBLockSpendTx(
-        self, ci_to, bid, tx_type, cursor, *args, **kwargs
+        self,
+        ci_to,
+        bid,
+        tx_type,
+        cursor,
+        lock_txid,
+        address_to,
+        kbv,
+        kbs,
+        *args,
+        **kwargs,
     ) -> tuple[bytes, bool]:
+        spend_args = (lock_txid, address_to, kbv, kbs, *args)
         if ci_to.coin_type() not in self.xmr_based_coins:
-            return ci_to.spendBLockTx(*args, **kwargs), True
+            return ci_to.spendBLockTx(*spend_args, **kwargs), True
         spend_tx = bid.txns.get(tx_type)
         if spend_tx is None:
-            txid, tx = ci_to.createBLockSpendTx(*args, **kwargs)
+            txid, tx = ci_to.createBLockSpendTx(*spend_args, **kwargs)
             if tx is None:
                 return txid, False
             spend_tx = SwapTx(bid_id=bid.bid_id, tx_type=tx_type, txid=txid, tx_data=tx)
@@ -15382,6 +15566,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             ):
                 raise
             # Built with do_not_relay, so its outputs are still unspent in the wallet
+            ci_to.dropBLockSpendTx(kbv, kbs)
             del bid.txns[tx_type]
             cursor.execute(
                 "DELETE FROM transactions WHERE bid_id = :bid_id AND tx_type = :tx_type",
@@ -15896,6 +16081,10 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         )
 
         try:
+            if self.glue_server and self.glue_server.processBridgedLockSigs(
+                bid, xmr_swap, offer, msg_data
+            ):
+                return
             xmr_swap.af_lock_refund_spend_tx_esig = (
                 msg_data.af_lock_refund_spend_tx_esig
             )
@@ -16043,6 +16232,14 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             BidStates.XMR_SWAP_MSG_SCRIPT_LOCK_TX_SIGS,
             BidStates.XMR_SWAP_MSG_SCRIPT_LOCK_SPEND_TX,
         ]
+        if self.glue_server and self.glue_server.isBridgedSwap(bid_id, cursor=None):
+            # The sigs went out through the glue's client path, which does not
+            # advance the bid row, so a bridged bid still shows the accept
+            # state here.
+            allowed_states = [
+                BidStates.BID_ACCEPTED,
+                BidStates.XMR_SWAP_MSG_SCRIPT_LOCK_SPEND_TX,
+            ]
         ensure(
             bid.state in allowed_states,
             f"Invalid state for bid {bid.state}, {strBidState(bid.state)}",
@@ -16089,6 +16286,9 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 self.log.error(traceback.format_exc())
             self.setBidError(bid, str(ex))
 
+        if self.glue_server and self.glue_server.processBridgedBidLockSpendTx(bid_id):
+            # return before saving bid in swaps_in_progress
+            return
         # Update copy of bid in swaps_in_progress
         self.swaps_in_progress[bid_id] = (bid, offer)
 
@@ -16340,6 +16540,8 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 f"Receiving ADS lock release msg for bid {self.log.id(bid_id)}, in unexpected state {bid.state}."
             )
 
+        if self.glue_server and self.glue_server.isBridgedSwap(bid_id, cursor=None):
+            allowed_states = [BidStates.XMR_SWAP_MSG_SCRIPT_LOCK_SPEND_TX]
         ensure(
             BidStates(bid.state) in allowed_states,
             f"Invalid state for bid {bid.state}, {strBidState(bid.state)}",
@@ -16372,6 +16574,11 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             if bid_id in self.swaps_in_progress:
                 self.swaps_in_progress[bid_id] = (bid, offer)
             return
+
+        if self.glue_server:
+            self.saveBid(bid_id, bid, xmr_swap=xmr_swap)
+            if self.glue_server.processBridgedLockRelease(bid_id):
+                return
 
         if self.haveDebugInd(bid_id, DebugTypes.BID_DONT_SPEND_COIN_A_LOCK):
             self.logBidEvent(
@@ -16960,6 +17167,8 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 )
 
     def update(self) -> None:
+        if self.halted:
+            return
         if self._zmq_queue_enabled and self.zmqSubscriber:
             try:
                 if self._read_zmq_queue:
@@ -16994,13 +17203,23 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             now: int = self.getTime()
             self.expireBidsAndOffers(now)
 
+            if self.glue_server:
+                try:
+                    self.glue_server.update(self, now)
+                except Exception as e:
+                    self.logException(f"glue_server update {e}")
+
             to_remove = []
             if self.checkDue(
                 now, self._last_checked_progress, self.check_progress_seconds
             ):
                 if self._activate_retry:
                     self.retryBidActivation()
-                for bid_id, v in list(self.swaps_in_progress.items()):
+                for bid_id in list(self.swaps_in_progress):
+                    # The glue handles messages between swaps, which can replace or end an entry
+                    v = self.swaps_in_progress.get(bid_id)
+                    if v is None:
+                        continue
                     bid, offer = v
                     try:
                         if self.checkBidState(bid_id, bid, offer) is True:
@@ -17022,6 +17241,11 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                         else:
                             self.log.error(f"checkBidState {self.log.id(bid_id)} {ex}.")
                             self.setBidError(bid, str(ex))
+                    if self.glue_server:
+                        try:
+                            self.glue_server.betweenSwapWork()
+                        except Exception as e:
+                            self.logException(f"glue_server betweenSwapWork {e}")
 
                 for bid_id, bid, offer in to_remove:
                     self.deactivateBid(None, offer, bid)
