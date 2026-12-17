@@ -53,8 +53,16 @@ class CoinInterface:
         return None
 
     @staticmethod
+    def confirmations(chain_height: int, tx_height: int) -> int:
+        """How deep a tx mined at tx_height is, by getChainHeight's chain_height."""
+        return chain_height - tx_height + 1
+
+    @staticmethod
     def watch_blocks_for_scripts() -> bool:
         return False
+
+    def watchLockTxB(self, kbv, Kbs, restore_height: int) -> None:
+        """Starts looking for a lock tx b ahead of findTxB, where the coin can."""
 
     @staticmethod
     def getVoutValue(vout) -> int:
@@ -293,7 +301,7 @@ class CoinInterface:
         self, value: int, feerate: int, lock_script: bytes | None = None, fee_outputs=()
     ) -> bool:
         # Without a funding dry run, the balance against a one input lock tx
-        fee: int = feerate * self.est_lock_tx_vsize() // 1000
+        fee: int = self.feeForVSize(feerate, self.est_lock_tx_vsize())
         fees: int = sum(fee_out.nValue for fee_out in fee_outputs)
         return self.getSpendableBalance() >= value + fees + fee
 

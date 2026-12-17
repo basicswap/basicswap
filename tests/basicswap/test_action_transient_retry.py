@@ -66,6 +66,8 @@ class FakeCursor:
             return FakeResult(self.action_rows)
         if query.startswith("SELECT COUNT(*) FROM actions"):
             return FakeResult([(0,)])
+        if query.startswith("SELECT 1 FROM actions WHERE action_id"):
+            return FakeResult([(1,)])
         return FakeResult([])
 
 
@@ -272,6 +274,33 @@ class TestQueuedActionRetry(unittest.TestCase):
             sc.checkQueuedActions()
         left = [row[0] for row in db.execute("SELECT action_id FROM actions")]
         self.assertEqual(left, [queued])
+
+    def test_an_action_removed_between_actions_does_not_run(self):
+        db = sqlite3.connect(":memory:")
+        db.execute(
+            "CREATE TABLE actions (action_id INTEGER PRIMARY KEY, active_ind INTEGER,"
+            " action_type INTEGER, trigger_at INTEGER, linked_id BLOB)"
+        )
+        removed = ACTION_ID + 1
+        for action_id in (ACTION_ID, removed):
+            db.execute(
+                "INSERT INTO actions VALUES (?, 1, ?, 1000, ?)",
+                (action_id, int(ActionTypes.REDEEM_ITX), BID_ID),
+            )
+        sc = make_swap_client([])
+        sc.openDB = lambda cursor=None: db.cursor()
+
+        def swap_abandoned():
+            db.execute("DELETE FROM actions WHERE action_id = ?", (removed,))
+
+        sc.glue_server = SimpleNamespace(betweenSwapWork=swap_abandoned)
+        redeemed = []
+        with patch(
+            "basicswap.basicswap.atomic_swap_1.redeemITx",
+            side_effect=lambda swap_client, bid_id, cursor: redeemed.append(bid_id),
+        ):
+            sc.checkQueuedActions()
+        self.assertEqual(redeemed, [BID_ID])
 
 
 class TestInitiateRedeemRequeue(unittest.TestCase):

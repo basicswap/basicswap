@@ -49,6 +49,21 @@ ed25519_l = 2**252 + 27742317777372353535851937790883648493
 CHAIN_SYNCED_CACHE_SECONDS: int = 30
 
 
+SEND_RAW_TX_REFUSALS = (
+    "low_mixin",
+    "double_spend",
+    "invalid_input",
+    "invalid_output",
+    "too_big",
+    "overspend",
+    "fee_too_low",
+    "too_few_outputs",
+    "sanity_check_failed",
+    "tx_extra_too_big",
+    "nonzero_unlock_time",
+)
+
+
 class XMRTxOut(NamedTuple):
     nValue: int
     scriptPubKey: bytes
@@ -90,6 +105,11 @@ class XMRInterface(CoinInterface):
     @staticmethod
     def depth_spendable() -> int:
         return 10
+
+    @staticmethod
+    def confirmations(chain_height: int, tx_height: int) -> int:
+        # getChainHeight is monerod's block count, one above the top block's height
+        return chain_height - tx_height
 
     @staticmethod
     def est_lock_tx_vsize() -> int:
@@ -399,6 +419,11 @@ class XMRInterface(CoinInterface):
         for i in range(self._num_chaininfo_retries):
             try:
                 get_height = self.rpc2("get_height", timeout=self._rpctimeout)
+                if (
+                    not isinstance(get_height, dict)
+                    or type(get_height.get("height")) is not int
+                ):
+                    raise ValueError("get_height: no height in the reply")
                 return get_height if full_output else get_height["height"]
             except Exception as e:
                 if (
@@ -1006,8 +1031,14 @@ class XMRInterface(CoinInterface):
 
     def spendBLockTx(self, *args, **kwargs) -> bytes:
         txid, tx = self.createBLockSpendTx(*args, **kwargs)
-        if tx is not None:
+        if tx is None:
+            return txid
+        try:
             self.publishTx(tx)
+        except TemporaryError:
+            raise
+        except ValueError as e:
+            raise TemporaryError(f"spendBLockTx: {e}") from e
         return txid
 
     def createBLockSpendTx(
@@ -1351,11 +1382,22 @@ class XMRInterface(CoinInterface):
             raise ValueError("Balance too low")
 
     def publishTx(self, tx: bytes) -> None:
-        rv = self.rpc2("send_raw_transaction", {"tx_as_hex": tx.hex()})
-        if rv["status"] == "BUSY":
+        try:
+            rv = self.rpc2("send_raw_transaction", {"tx_as_hex": tx.hex()})
+        except ValueError as e:
+            # callrpc_xmr2's error for a call with no usable reply, which says nothing of the tx
+            raise TemporaryError(f"send_raw_transaction: {e}") from e
+        status = rv.get("status") if isinstance(rv, dict) else None
+        if status is None:
+            raise TemporaryError("send_raw_transaction: no status in the reply")
+        if status == "BUSY":
             raise TemporaryError("send_raw_transaction: daemon busy")
-        if rv["status"] != "OK":
-            raise ValueError(f"send_raw_transaction failed: {rv['reason']}")
+        if status != "OK":
+            # monerod sends a refusal's reasons as flags and leaves the reason text empty
+            reasons = [f.replace("_", " ") for f in SEND_RAW_TX_REFUSALS if rv.get(f)]
+            raise ValueError(
+                f"send_raw_transaction failed: {', '.join(reasons) or rv.get('reason')}"
+            )
 
     def isTxDoubleSpendError(self, err_str: str) -> bool:
         return "double spend" in err_str

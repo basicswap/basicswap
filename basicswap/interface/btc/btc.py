@@ -272,7 +272,7 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
             32 + 4 + 1 + 4 + (107 // cls.witnessScaleFactor() if witness else 107)
         )
         size: int = 8 + (1 if n < 253 else 3) + n + input_size
-        fee: int = cls.dustRelayFee() * size // 1000
+        fee: int = cls.feeForVSize(cls.dustRelayFee(), size)
         return 1 if fee == 0 and cls.dustRelayFee() > 0 else fee
 
     @staticmethod
@@ -2081,9 +2081,10 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
             )
         )
 
-        tx.vout.append(
-            self.txoType()(locked_coin, self.getScriptForPubkeyHash(pkh_refund_to))
-        )
+        script_out: bytes | None = self.getScriptForSwapDest(pkh_refund_to)
+        if script_out is None:
+            raise ValueError("Unknown pkh_refund_to type")
+        tx.vout.append(self.txoType()(locked_coin, script_out))
 
         dummy_witness_stack = self.getScriptLockRefundSpendTxDummyWitness(
             script_lock_refund

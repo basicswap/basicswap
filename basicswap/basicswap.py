@@ -119,6 +119,7 @@ from .util import (
     LockedCoinError,
     RevokedOffer,
     TemporaryError,
+    UnknownCoin,
     b2h,
     b2i,
     ensure,
@@ -12536,6 +12537,17 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     continue
                 # A session per action, so other threads and the glue's queues get the db between them
                 cursor = self.openDB()
+                # They can delete it after the read, as abandoning a swap deletes its actions
+                if (
+                    cursor.execute(
+                        "SELECT 1 FROM actions WHERE action_id = :action_id AND active_ind = 1",
+                        {"action_id": action_id},
+                    ).fetchone()
+                    is None
+                ):
+                    self.closeDB(cursor, commit=False)
+                    cursor = None
+                    continue
                 accepting_bid: bool = False
                 try:
                     if action_type == ActionTypes.ACCEPT_BID:
@@ -12854,9 +12866,10 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         try:
             coin_from = Coins(offer_data.coin_from)
             coin_to = Coins(offer_data.coin_to)
-        except ValueError as e:
-            self.log.debug(f"Ignoring offer for an unknown coin: {e}.")
-            return
+        except ValueError:
+            raise UnknownCoin(
+                f"Offer has an unknown coin: {offer_data.coin_from} to {offer_data.coin_to}"
+            ) from None
         ci_from = self.ci(coin_from)
         ci_to = self.ci(coin_to)
         ensure(offer_data.coin_from != offer_data.coin_to, "coin_from == coin_to")
@@ -17319,11 +17332,14 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             )
         except RevokedOffer as ex:
             self.log.debug(str(ex))
+        except IncompatibleProtocol as ex:
+            self.log.warning(f"processMsg {self.log.short_id(msg['msgid'])}: {ex}")
+        except UnknownCoin as ex:
+            self.log.info(f"processMsg {self.log.short_id(msg['msgid'])}: {ex}")
         except Exception as ex:
             self.log.error(f"processMsg {self.log.short_id(msg['msgid'])}: {ex}")
             if self.debug_logs:
-                if not isinstance(ex, IncompatibleProtocol):
-                    self.log.error(traceback.format_exc())
+                self.log.error(traceback.format_exc())
                 self.logEvent(
                     Concepts.NETWORK_MESSAGE,
                     bytes.fromhex(msg["msgid"]),
@@ -19044,7 +19060,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             finally:
                 self.closeDB(cursor, commit=False)
 
-            self._wallet_manager._initialized[coin_type] = False
+            self._wallet_manager._initialized.discard(coin_type)
 
             full_node_addresses = self._tryGetFullNodeAddresses(coin_type)
 

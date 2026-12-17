@@ -341,10 +341,10 @@ def smsgDecrypt(
 
     # Convert format from BTC
     recid = (signature[0] - 27) & 3
-    signature = signature[1:] + bytes((recid,))
+    signature_recid = signature[1:] + bytes((recid,))
 
     pubkey_signer = PublicKey.from_signature_and_message(
-        signature, payload_hash, hasher=None
+        signature_recid, payload_hash, hasher=None
     ).format()
 
     pkh_from_recovered: bytes = hash160(pubkey_signer)
@@ -359,5 +359,6 @@ def smsgDecrypt(
             "smsg_version": smsg_version,
             "hex": payload.hex(),
             "pubkey_from": pubkey_signer.hex(),
+            "signature": signature,
         }
     return payload
