@@ -1371,7 +1371,6 @@ def amm_debug_api(swap_client, post_string, params=None):
 
 VALID_OFFER_MODES = ("legacy", "one_time", "fixed_total", "standing")
 MIN_OFFER_VALID_SECONDS = 600
-MIN_AMOUNT_STEP = 0.001
 
 
 def validate_amm_config(config_data):
@@ -1414,10 +1413,8 @@ def validate_amm_config(config_data):
         if "amount_step" in offer:
             try:
                 amount_step = float(offer["amount_step"])
-                if amount_step < MIN_AMOUNT_STEP:
-                    errors.append(
-                        f"{label}: amount_step must be at least {MIN_AMOUNT_STEP}"
-                    )
+                if amount_step <= 0:
+                    errors.append(f"{label}: amount_step must be greater than zero")
                 elif amount > 0 and amount_step > amount:
                     errors.append(f"{label}: amount_step cannot exceed amount")
             except (TypeError, ValueError):
