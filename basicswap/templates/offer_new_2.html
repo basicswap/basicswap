@@ -38,6 +38,13 @@
             </div>
             <p class="text-xs text-gray-500 dark:text-gray-300 mt-2">How long your offer stays visible to other traders. After this time it expires automatically and no new bids can be made.</p>
           </div>
+          {% if data.swap_style == 'xmr' %}
+          <div>
+            <label class="block mb-1.5 text-sm font-medium text-coolGray-800 dark:text-white">Earnest burn (PART)</label>
+            <input class="hover:border-blue-500 bg-gray-50 text-gray-900 appearance-none pr-3 dark:bg-gray-500 dark:text-white border border-gray-300 dark:border-gray-400 dark:text-gray-50 dark:placeholder-white text-sm rounded-lg outline-none focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 focus:ring-0" type="text" name="earnest_burn" placeholder="None" value="{{ data.earnest_burn }}">
+            <p class="text-xs text-gray-500 dark:text-gray-300 mt-2">PART a bidder you have no good history with burns before you send your lock tx, to cover its fees if they walk away. Leave empty for none.</p>
+          </div>
+          {% endif %}
           {% if data.debug_ui == true %}
           <div>
             <label class="block mb-1.5 text-sm font-medium text-coolGray-800 dark:text-white">Contract locked (minutes)</label>
