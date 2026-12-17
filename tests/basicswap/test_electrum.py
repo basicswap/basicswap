@@ -128,7 +128,7 @@ def modify_config(cls, test_path, i):
             "check_progress_seconds": 2,
             "check_watched_seconds": 3,
             "check_expired_seconds": 60,
-            "check_events_seconds": 1,
+            "check_actions_seconds": 1,
             "check_xmr_swaps_seconds": 1,
             "min_delay_event": 1,
             "max_delay_event": 4,

@@ -15268,6 +15268,13 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             self.saveBidInSession(bid_id, bid, cursor, xmr_swap, save_in_progress=offer)
             return
 
+        if recorded is None and self.haveDebugInd(
+            bid_id, DebugTypes.DONT_SEND_COIN_B_LOCK
+        ):
+            raise TemporaryError(
+                f"Debug mode: Not sending lock b tx for bid {self.log.id(bid_id)}."
+            )
+
         unlock_time: int = 0
         if recorded is None and bid.debug_ind in (
             DebugTypes.CREATE_INVALID_COIN_B_LOCK,

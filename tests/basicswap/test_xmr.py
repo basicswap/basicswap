@@ -92,21 +92,21 @@ logger = logging.getLogger()
 
 NUM_NODES = 3
 NUM_XMR_NODES = 3
-NUM_BTC_NODES = 3
-NUM_LTC_NODES = 3
 TEST_DIR = os.path.expanduser(os.getenv("TEST_DIR", cfg.TEST_DATADIRS))
 
 XMR_BASE_P2P_PORT = 17792
 XMR_BASE_RPC_PORT = 21792
 XMR_BASE_ZMQ_PORT = 22792
 XMR_BASE_WALLET_RPC_PORT = 23792
+# monerod's log-level, as a level or categories, e.g. 1 or 0,blockchain:DEBUG
+XMR_LOG_LEVEL = os.getenv("XMR_LOG_LEVEL", "")
 
 signal_event = threading.Event()  # Set if test was cancelled
 test_delay_event = threading.Event()
 RESET_TEST = make_boolean(os.getenv("RESET_TEST", True))
 
 
-def prepareXmrDataDir(datadir, node_id, conf_file):
+def prepareXmrDataDir(datadir, node_id, conf_file, num_nodes=NUM_XMR_NODES):
     node_dir = os.path.join(datadir, "xmr_" + str(node_id))
     if not os.path.exists(node_dir):
         os.makedirs(node_dir)
@@ -126,8 +126,15 @@ def prepareXmrDataDir(datadir, node_id, conf_file):
         fp.write("prune-blockchain=1\n")
         fp.write("zmq-rpc-bind-port={}\n".format(XMR_BASE_ZMQ_PORT + node_id))
         fp.write("zmq-rpc-bind-ip=127.0.0.1\n")
+        # Every client connects from 127.0.0.1, past the defaults of 25 per private ip and 100 in all
+        fp.write("rpc-max-connections-per-private-ip=1000\n")
+        fp.write("rpc-max-connections=1000\n")
+        # Every peer connects from 127.0.0.1, past the default of one inbound p2p connection per ip
+        fp.write("max-connections-per-ip={}\n".format(num_nodes))
+        if XMR_LOG_LEVEL:
+            fp.write("log-level={}\n".format(XMR_LOG_LEVEL))
 
-        for i in range(0, NUM_XMR_NODES):
+        for i in range(0, num_nodes):
             if node_id == i:
                 continue
             fp.write("add-exclusive-node=127.0.0.1:{}\n".format(XMR_BASE_P2P_PORT + i))
@@ -180,7 +187,7 @@ def prepare_swapclient_dir(
         "check_progress_seconds": 2,
         "check_watched_seconds": 4,
         "check_expired_seconds": 60,
-        "check_events_seconds": 1,
+        "check_actions_seconds": 1,
         "check_split_messages_seconds": 2,
         "check_xmr_swaps_seconds": 1,
         "min_delay_event": 1,
@@ -405,9 +412,11 @@ class BaseTest(unittest.TestCase):
         try:
             logging.info("Preparing coin nodes")
             part_wallet_bin = "particl-wallet" + (".exe" if os.name == "nt" else "")
-            for i in range(NUM_NODES):
+            for i in range(cls.num_nodes):
                 if not cls.restore_instance:
-                    data_dir = prepareDataDir(TEST_DIR, i, "particl.conf", "part_")
+                    data_dir = prepareDataDir(
+                        TEST_DIR, i, "particl.conf", "part_", num_nodes=cls.num_nodes
+                    )
                     if not os.path.exists(
                         os.path.join(
                             cfg.PARTICL_BINDIR,
@@ -441,6 +450,7 @@ class BaseTest(unittest.TestCase):
                         os.path.join(TEST_DIR, "part_" + str(i)),
                         cfg.PARTICL_BINDIR,
                         cfg.PARTICLD,
+                        extra_config={"stdout_to_file": True},
                     )
                 )
                 logging.info(
@@ -448,7 +458,7 @@ class BaseTest(unittest.TestCase):
                 )
 
             if not cls.restore_instance:
-                for i in range(NUM_NODES):
+                for i in range(cls.num_nodes):
                     # Load mnemonics after all nodes have started to avoid staking getting stuck in TryToSync
                     rpc = make_rpc_func(i)
                     waitForRPC(rpc, test_delay_event)
@@ -502,7 +512,8 @@ class BaseTest(unittest.TestCase):
                     shared_stake_height = 24
                     for _ in range(120):
                         heights = [
-                            make_rpc_func(i)("getblockcount") for i in range(NUM_NODES)
+                            make_rpc_func(i)("getblockcount")
+                            for i in range(cls.num_nodes)
                         ]
                         if min(heights) >= shared_stake_height:
                             break
@@ -517,7 +528,7 @@ class BaseTest(unittest.TestCase):
                     make_rpc_func(i)("reservebalance", reserve)
 
             btc_wallet_bin = "bitcoin-wallet" + (".exe" if os.name == "nt" else "")
-            for i in range(NUM_BTC_NODES):
+            for i in range(cls.num_nodes):
                 if not cls.restore_instance:
                     data_dir = prepareDataDir(
                         TEST_DIR,
@@ -526,6 +537,7 @@ class BaseTest(unittest.TestCase):
                         "btc_",
                         base_p2p_port=BTC_BASE_PORT,
                         base_rpc_port=BTC_BASE_RPC_PORT,
+                        num_nodes=cls.num_nodes,
                     )
                     if not os.path.exists(
                         os.path.join(
@@ -564,6 +576,7 @@ class BaseTest(unittest.TestCase):
                         os.path.join(TEST_DIR, "btc_" + str(i)),
                         cfg.BITCOIN_BINDIR,
                         cfg.BITCOIND,
+                        extra_config={"stdout_to_file": True},
                     )
                 )
                 logging.info(
@@ -588,7 +601,7 @@ class BaseTest(unittest.TestCase):
 
             if cls.start_ltc_nodes:
                 ltc_wallet_bin = "litecoin-wallet" + (".exe" if os.name == "nt" else "")
-                for i in range(NUM_LTC_NODES):
+                for i in range(cls.num_nodes):
                     if not cls.restore_instance:
                         data_dir = prepareDataDir(
                             TEST_DIR,
@@ -597,6 +610,7 @@ class BaseTest(unittest.TestCase):
                             "ltc_",
                             base_p2p_port=LTC_BASE_PORT,
                             base_rpc_port=LTC_BASE_RPC_PORT,
+                            num_nodes=cls.num_nodes,
                         )
                         if not os.path.exists(
                             os.path.join(cfg.LITECOIN_BINDIR, ltc_wallet_bin)
@@ -616,6 +630,7 @@ class BaseTest(unittest.TestCase):
                             os.path.join(TEST_DIR, "ltc_" + str(i)),
                             cfg.LITECOIN_BINDIR,
                             cfg.LITECOIND,
+                            extra_config={"stdout_to_file": True},
                         )
                     )
                     logging.info(
@@ -628,9 +643,11 @@ class BaseTest(unittest.TestCase):
                     )
 
             if cls.start_xmr_nodes:
-                for i in range(NUM_XMR_NODES):
+                for i in range(cls.num_nodes):
                     if not cls.restore_instance:
-                        prepareXmrDataDir(TEST_DIR, i, "monerod.conf")
+                        prepareXmrDataDir(
+                            TEST_DIR, i, "monerod.conf", num_nodes=cls.num_nodes
+                        )
 
                     node_dir = os.path.join(TEST_DIR, "xmr_" + str(i))
                     cls.xmr_daemons.append(
@@ -659,7 +676,7 @@ class BaseTest(unittest.TestCase):
                         )
                     )
 
-                for i in range(NUM_XMR_NODES):
+                for i in range(cls.num_nodes):
                     cls.xmr_wallet_auth.append((f"test{i}", f"test_pass{i}"))
                     logging.info(f"Creating XMR wallet {i}")
 
@@ -677,7 +694,7 @@ class BaseTest(unittest.TestCase):
                             cls, i, "open_wallet", {"filename": "testwallet"}
                         )
 
-            for i in range(NUM_NODES):
+            for i in range(cls.num_nodes):
                 # Hook for descendant classes
                 cls.prepareExtraDataDir(i)
 
@@ -687,7 +704,7 @@ class BaseTest(unittest.TestCase):
                 cls.network_key = toWIF(PREFIX_SECRET_KEY_REGTEST, k.secret)
                 cls.network_pubkey = k.public_key.format().hex()
 
-            for i in range(NUM_NODES):
+            for i in range(cls.num_nodes):
                 start_nodes = set()
                 if cls.start_ltc_nodes:
                     start_nodes.add(Coins.LTC)
@@ -971,8 +988,7 @@ class BaseTest(unittest.TestCase):
 
             logging.info("Starting update thread.")
             signal.signal(signal.SIGINT, signal_handler)
-            cls.update_thread = threading.Thread(target=run_loop, args=(cls,))
-            cls.update_thread.start()
+            cls.startUpdateThread()
 
             pause_event.set()
             cls.coins_update_thread = threading.Thread(
@@ -990,6 +1006,8 @@ class BaseTest(unittest.TestCase):
     def tearDownClass(cls):
         logging.info("Finalising")
         test_delay_event.set()
+        # run_coins_loop waits on pause_event, which a test that stopped mining may leave clear
+        pause_event.set()
         if cls.update_thread is not None:
             try:
                 cls.update_thread.join()
@@ -1058,6 +1076,11 @@ class BaseTest(unittest.TestCase):
                 "generateblocks",
                 {"wallet_address": cls.xmr_addr, "amount_of_blocks": 1},
             )
+
+    @classmethod
+    def startUpdateThread(cls):
+        cls.update_thread = threading.Thread(target=run_loop, args=(cls,))
+        cls.update_thread.start()
 
     @classmethod
     def run_loop_ended(cls):
@@ -1318,10 +1341,10 @@ class Test(BaseTest):
                 break
             except Exception as e:
                 if isinstance(e, TemporaryError):
+                    test_delay_event.wait(1)
                     continue
                 else:
                     raise
-                test_delay_event.wait(1)
 
         lock_tx_b_spend = ci.getTransaction(lock_tx_b_spend_txid)
 
@@ -1810,7 +1833,7 @@ class Test(BaseTest):
         bid, xmr_swap = swap_clients[0].getXmrBid(bid_id)
         assert xmr_swap
 
-        swap_clients[1].setBidDebugInd(bid_id, DebugTypes.BID_STOP_AFTER_COIN_A_LOCK)
+        swap_clients[1].setBidDebugInd(bid_id, DebugTypes.DONT_SEND_COIN_B_LOCK, False)
         swap_clients[0].setBidDebugInd(
             bid_id, DebugTypes.BID_DONT_SPEND_COIN_A_LOCK_REFUND
         )
@@ -2318,6 +2341,10 @@ class Test(BaseTest):
     def test_09_1_auto_accept_multiple(self):
         logging.info("---------- Test BTC to XMR auto accept multiple bids")
         swap_clients = self.swap_clients
+        swap_clients[0].updateAutomationStrategy(1, {"set_max_concurrent_bids": 5})
+        self.addCleanup(
+            swap_clients[0].updateAutomationStrategy, 1, {"set_max_concurrent_bids": 1}
+        )
         amt_swap = make_int(10, scale=8, r=1)
         rate_swap = make_int(100, scale=12, r=1)
         min_bid = make_int(1, scale=8, r=1)
@@ -2720,7 +2747,9 @@ class Test(BaseTest):
             logging.warning(
                 "XMR versions >= 0.18.4, can't create txns with non-zero unlock time."
             )
-            return True
+            self.skipTest(
+                "XMR versions >= 0.18.4 can't create txns with non-zero unlock time"
+            )
 
         amt_swap = make_int(random.uniform(0.1, 10.0), scale=8, r=1)
         rate_swap = make_int(random.uniform(2.0, 20.0), scale=12, r=1)
@@ -3085,7 +3114,7 @@ class Test(BaseTest):
         )
         assert ci1.encodeScriptDest(fee_sub.scriptPubKey) == subaddress["address"]
         amount: int = ci1.make_int(random.uniform(0.1, 2.0), r=1)
-        txid = ci1.publishBLockTx(
+        txid, _ = ci1.publishBLockTx(
             ci1.getNewRandomKey(),
             ci1.getPubkey(ci1.getNewRandomKey()),
             amount,
@@ -3109,6 +3138,10 @@ class Test(BaseTest):
         ) == sorted(
             [(0, fee_std.nValue), (subaddress["address_index"], fee_sub.nValue)]
         )
+        for i in range(60):
+            if ci0.rpc2("get_transactions", {"txs_hashes": [txid.hex()]}).get("txs"):
+                break
+            test_delay_event.wait(1)
 
         fees = [(fee_std, view_key), (fee_sub, view_key)]
         assert ci0.txFeeOutputsError(txid, fees) is None

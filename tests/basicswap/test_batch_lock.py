@@ -889,6 +889,7 @@ class TestBLockTxRetry(unittest.TestCase):
         sc.debug = False
         sc.debug_logs = False
         sc.log = BSXLogger("test")
+        sc._debug_cases = []
         bid_id = bytes(range(28))
         bid = Bid(
             bid_id=bid_id,

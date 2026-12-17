@@ -638,6 +638,17 @@ class XMRInterface(CoinInterface):
             used.append(found[0])
         return used
 
+    def getTxFeeAndSize(self, txid: bytes) -> tuple[int, int] | None:
+        """(fee, size in bytes) of tx txid, as monerod has it."""
+        rv = self.rpc2(
+            "get_transactions", {"txs_hashes": [txid.hex()], "decode_as_json": True}
+        )
+        txs = rv.get("txs", [])
+        if len(txs) != 1 or "as_json" not in txs[0] or "as_hex" not in txs[0]:
+            return None
+        fee = json.loads(txs[0]["as_json"]).get("rct_signatures", {}).get("txnFee")
+        return None if fee is None else (fee, len(txs[0]["as_hex"]) // 2)
+
     def get_fee_rate(self, conf_target: int = 2):
         # fees - array of unsigned int; Represents the base fees at different priorities [slow, normal, fast, fastest].
         fee_est = self.rpc("get_fee_estimate")
