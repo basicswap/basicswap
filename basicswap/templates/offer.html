@@ -444,10 +444,14 @@
         <select class="bg-gray-50 text-gray-900 appearance-none pr-10 dark:bg-gray-500 dark:text-white border border-gray-300 dark:border-gray-400 dark:text-gray-50 dark:placeholder-gray-50 text-sm rounded-lg outline-none focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 focus:ring-0" name="addr_from">
           <option value="-1" {% if data.nb_addr_from=="-1" %} selected{% endif %}>New Address</option>
           {% for a in addrs %}
-          <option value="{{ a[0] }}" {% if data.nb_addr_from==a[0] %} selected{% endif %}>{{ a[0] }} {{ a[1] }}</option>
+          {% set burn_history = earnest_burn_history.get(a[0]) if earnest_burn_history else None %}
+          <option value="{{ a[0] }}" {% if burn_history %} data-burn-successful="{{ burn_history[0] }}" data-burn-failed="{{ burn_history[1] }}"{% endif %}{% if data.nb_addr_from==a[0] %} selected{% endif %}>{{ a[0] }} {{ a[1] }}</option>
           {% endfor %}
         </select>
       </div>
+      {% if data.earnest_burn %}
+      <div class="text-sm text-gray-500 dark:text-gray-400 mt-1" id="earnest_burn_history"></div>
+      {% endif %}
     </div>
   </td>
 </tr>
@@ -711,6 +715,14 @@
               <span id="modal-addr-from"></span>
             </div>
           </div>
+          {% if data.earnest_burn %}
+          <div class="bg-gray-50 dark:bg-gray-600 rounded-lg p-4">
+            <div class="text-sm text-gray-600 dark:text-gray-400 mb-1">Earnest Burn:</div>
+            <div class="font-medium text-gray-900 dark:text-white text-lg">{{ data.earnest_burn }} PART</div>
+            <div class="text-sm text-gray-500 dark:text-gray-400 mt-1">Burned before the offerer sends its lock tx, unless the offerer has more successful than failed swaps with your sending address. A new address has none. The burn is lost if the offerer never sends its lock tx.</div>
+            <div class="text-sm text-gray-500 dark:text-gray-400 mt-1" id="modal-earnest-burn-history"></div>
+          </div>
+          {% endif %}
           <div class="bg-gray-50 dark:bg-gray-600 rounded-lg p-4">
             <div class="text-sm text-gray-600 dark:text-gray-400 mb-1">Minutes valid:</div>
             <div class="font-medium text-gray-900 dark:text-white text-lg" id="modal-valid-mins"></div>

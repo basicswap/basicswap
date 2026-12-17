@@ -1182,8 +1182,11 @@ def page_offer(self, url_split: list[str], post_string: str) -> bytes:
         data["bid_can_subfee"] = bid_can_subfee
 
     addrs = None
+    earnest_burn_history = None
     if show_bid_form is not None:
         addrs = swap_client.listSMSGAddresses("bid")
+        if offer.earnest_burn_amount:
+            earnest_burn_history = swap_client.getSentSwapOutcomes(offer.addr_from)
         maker_bid_addr = swap_client.getBidAddressForMaker(offer.addr_from)
         if maker_bid_addr is not None:
             addrs = [a for a in addrs if a[0] != maker_bid_addr]
@@ -1201,6 +1204,7 @@ def page_offer(self, url_split: list[str], post_string: str) -> bytes:
             "data": data,
             "bids": formatted_bids,
             "addrs": addrs,
+            "earnest_burn_history": earnest_burn_history,
             "summary": summary,
         },
     )

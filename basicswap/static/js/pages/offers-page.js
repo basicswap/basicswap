@@ -871,6 +871,7 @@ function formatInitialData(data) {
         is_revoked: Boolean(offer.is_revoked),
         is_public: offer.is_public !== undefined ? Boolean(offer.is_public) : false,
         auto_accept_type: offer.auto_accept_type !== undefined ? Number(offer.auto_accept_type) : 0,
+        earnest_burn: offer.earnest_burn ? String(offer.earnest_burn) : '',
         unique_id: `${offer.offer_id}_${offer.created_at}_${offer.coin_from}_${offer.coin_to}`
     }));
 }
@@ -1506,6 +1507,8 @@ function createDetailsColumn(offer, identity = null) {
             <div class="flex flex-col gap-2 relative">
                 ${showPublicPrivateTags ? `<span class="inline-flex pl-6 pr-6 py-1 justify-center text-[10px] w-1/4 font-medium text-gray-100 rounded-md ${tagClass}">${tagText}</span>
                 ` : ''}
+                ${offer.earnest_burn ? `<span class="inline-flex pl-6 pr-6 py-1 justify-center text-[10px] w-1/4 font-medium text-gray-100 rounded-md bg-yellow-600" title="Earnest burn of ${escapeHtml(offer.earnest_burn)} PART">Earnest Burn</span>
+                ` : ''}
 
                 <a data-tooltip-target="tooltip-recipient-${escapeHtml(offer.offer_id)}" href="/identity/${escapeHtml(addrFrom)}" class="flex items-center">
                     <svg class="w-4 h-4 mr-2 ${identityRecordClass(identityInfo.stats)}" fill="currentColor" viewBox="0 0 20 20" xmlns="http://www.w3.org/2000/svg">
@@ -1657,6 +1660,7 @@ function createActionColumn(offer, isActuallyExpired = false) {
                     ${buttonText}
                 </a>
             </div>
+            ${offer.earnest_burn ? `<div class="text-xs text-yellow-600 mt-1">Burn ${escapeHtml(offer.earnest_burn)} PART</div>` : ''}
         </td>
     `;
 }

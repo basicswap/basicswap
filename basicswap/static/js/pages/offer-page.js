@@ -360,6 +360,11 @@
       if (modalAddrFrom) modalAddrFrom.textContent = addrFrom || 'Default';
       if (modalValidMins) modalValidMins.textContent = validMins;
 
+      const modalBurnHistory = document.getElementById('modal-earnest-burn-history');
+      if (modalBurnHistory && addrFromSelect) {
+        modalBurnHistory.textContent = this.earnestBurnHistoryText(addrFromSelect.selectedOptions[0]);
+      }
+
       const modal = document.getElementById('confirmModal');
       if (modal) {
         modal.classList.remove('hidden');
@@ -408,9 +413,25 @@
 
       selectElement.addEventListener('change', (event) => {
         this.saveAddress(event.target.value, event.target.selectedOptions[0].text);
+        this.showEarnestBurnHistory(selectElement);
       });
 
       loadInitialAddress();
+      this.showEarnestBurnHistory(selectElement);
+    },
+
+    earnestBurnHistoryText: function(option) {
+      const successful = parseInt(option?.dataset.burnSuccessful || '0', 10);
+      const failed = parseInt(option?.dataset.burnFailed || '0', 10);
+      const likely = successful > failed ? 'waived' : 'required';
+      return `Swaps from this address with this offerer's address: ${successful} successful, ${failed} failed. Burn likely ${likely}.`;
+    },
+
+    showEarnestBurnHistory: function(selectElement) {
+      const historyElement = document.getElementById('earnest_burn_history');
+      if (historyElement) {
+        historyElement.textContent = this.earnestBurnHistoryText(selectElement.selectedOptions[0]);
+      }
     },
 
     saveAddress: function(value, text) {

@@ -42,6 +42,7 @@ from .basicswap_util import (
     disableCoinSettings,
     enableCoinSettings,
     EventLogTypes,
+    failed_swap_states,
     get_api_key_setting,
     getLastBidState,
     getVoutByAddress,
@@ -3690,13 +3691,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 else:
                     old_value = zeroIfNone(identity_stats.num_sent_bids_successful)
                     identity_stats.num_sent_bids_successful = old_value + 1
-            elif bid.state in (
-                BidStates.BID_ERROR,
-                BidStates.XMR_SWAP_FAILED_REFUNDED,
-                BidStates.XMR_SWAP_FAILED_SWIPED,
-                BidStates.XMR_SWAP_FAILED,
-                BidStates.XMR_SWAP_FAILED_NOTHING_TO_RECOVER,
-            ):
+            elif bid.state in failed_swap_states:
                 if is_offer_creator:
                     old_value = zeroIfNone(identity_stats.num_recv_bids_failed)
                     identity_stats.num_recv_bids_failed = old_value + 1
@@ -19836,6 +19831,30 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 {"offer_addr": offer_addr},
             ).fetchone()
             return None if row is None else row[0]
+        finally:
+            self.closeDB(cursor, commit=False)
+
+    def getSentSwapOutcomes(self, offer_addr: str) -> dict[str, tuple[int, int]]:
+        """Successful and failed swaps of each of our bid addresses with offers from offer_addr."""
+        failed = {f"failed_{i}": int(s) for i, s in enumerate(failed_swap_states)}
+        failed_params: str = ", ".join(":" + k for k in failed)
+        cursor = self.openDB()
+        try:
+            rows = cursor.execute(
+                f"""SELECT b.bid_addr,
+                     SUM(CASE WHEN b.state = :completed THEN 1 ELSE 0 END),
+                     SUM(CASE WHEN b.state IN ({failed_params}) THEN 1 ELSE 0 END)
+                   FROM bids AS b
+                   JOIN offers AS o ON o.offer_id = b.offer_id
+                   WHERE b.was_sent = 1 AND o.addr_from = :offer_addr
+                   GROUP BY b.bid_addr""",
+                {
+                    "offer_addr": offer_addr,
+                    "completed": int(BidStates.SWAP_COMPLETED),
+                    **failed,
+                },
+            ).fetchall()
+            return {row[0]: (row[1], row[2]) for row in rows}
         finally:
             self.closeDB(cursor, commit=False)
 
