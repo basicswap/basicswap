@@ -1636,7 +1636,8 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         if coincurve_version_info < MIN_COINCURVE_VERSION:
             raise RuntimeError(
                 f"coincurve 21.0.6 or higher required, found {coincurve_version}. "
-                "Update with: pip3 install -r requirements.txt --require-hashes"
+                "Update with: pip3 install -r requirements-build.txt --require-hashes && "
+                "pip3 install -r requirements.txt --require-hashes --no-build-isolation"
             )
 
         self._ensureOnion()

@@ -30,8 +30,9 @@ RUN if [ -f /tmp/src/basicswap.zip ]; then \
         rm -rf .git; \
     fi && \
     cd /basicswap && \
-    pip3 install -r requirements.txt --require-hashes && \
-    pip3 install .
+    pip3 install -r requirements-build.txt --require-hashes && \
+    pip3 install -r requirements.txt --require-hashes --no-build-isolation && \
+    pip3 install --no-build-isolation .
 
 FROM debian:trixie-slim
 

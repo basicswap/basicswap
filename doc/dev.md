@@ -4,9 +4,10 @@
     pip install -e .[dev]
 
 
-## Update requirements.txt
+## Update requirements.txt and requirements-build.txt
 
-    pip-compile requirements.in --generate-hashes --output-file requirements.txt
+    uv pip compile --universal --python-version 3.11 --generate-hashes --output-file requirements.txt requirements.in
+    uv pip compile --universal --python-version 3.11 --generate-hashes --output-file requirements-build.txt requirements-build.in
 
 
 ## Run One Test
