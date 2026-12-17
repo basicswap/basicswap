@@ -9,6 +9,7 @@ Unit tests for queued action retries: transient daemon/RPC/Electrum failures
 must retry the action instead of erroring the bid and deleting the action row.
 """
 
+import sqlite3
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -79,6 +80,7 @@ def make_swap_client(action_rows):
     sc.events = []
     sc._activate_retry = set()
     sc._activate_failed = set()
+    sc.glue_server = None
 
     cursor = FakeCursor(action_rows)
     sc._test_cursor = cursor
@@ -131,10 +133,13 @@ def run_actions_with_error(error, action_type=ActionTypes.REDEEM_ITX):
 
 
 def retried_action_ids(sc):
-    for query, params in sc._test_cursor.executed:
-        if "NOT IN" in query and params:
-            return [v for k, v in params.items() if k.startswith("retry_")]
-    return []
+    """The selected actions checkQueuedActions kept for its next pass."""
+    deleted = {
+        params["action_id"]
+        for query, params in sc._test_cursor.executed
+        if query == "DELETE FROM actions WHERE action_id = :action_id"
+    }
+    return [row[0] for row in sc._test_cursor.action_rows if row[0] not in deleted]
 
 
 class TestTransientErrorMatching(unittest.TestCase):
@@ -213,6 +218,60 @@ class TestQueuedActionRetry(unittest.TestCase):
 
         self.assertEqual(retried_action_ids(sc), [])
         self.assertEqual(sc.errored_bids, [])
+
+    def test_each_action_commits_alone_and_the_glue_runs_between(self):
+        action_rows = [
+            (ACTION_ID, int(ActionTypes.REDEEM_ITX), BID_ID),
+            (ACTION_ID + 1, int(ActionTypes.REDEEM_ITX), BID_ID),
+        ]
+        sc = make_swap_client(action_rows)
+        steps = []
+        sc.closeDB = lambda cursor, commit=True: steps.append(("close", commit))
+        sc.glue_server = SimpleNamespace(betweenSwapWork=lambda: steps.append("glue"))
+
+        with patch(
+            "basicswap.basicswap.atomic_swap_1.redeemITx",
+            side_effect=lambda swap_client, bid_id, cursor: steps.append("redeem"),
+        ):
+            sc.checkQueuedActions()
+        deleted = [
+            params["action_id"]
+            for query, params in sc._test_cursor.executed
+            if query == "DELETE FROM actions WHERE action_id = :action_id"
+        ]
+        self.assertEqual(deleted, [ACTION_ID, ACTION_ID + 1])
+        self.assertEqual(
+            steps, [("close", False)] + ["redeem", ("close", True), "glue"] * 2
+        )
+
+    def test_an_action_queued_between_actions_is_left_for_the_next_pass(self):
+        db = sqlite3.connect(":memory:")
+        db.execute(
+            "CREATE TABLE actions (action_id INTEGER PRIMARY KEY, active_ind INTEGER,"
+            " action_type INTEGER, trigger_at INTEGER, linked_id BLOB)"
+        )
+        db.execute(
+            "INSERT INTO actions VALUES (?, 1, ?, 1000, ?)",
+            (ACTION_ID, int(ActionTypes.REDEEM_ITX), BID_ID),
+        )
+        sc = make_swap_client([])
+        sc.openDB = lambda cursor=None: db.cursor()
+        queued = ACTION_ID + 1
+
+        def release_received():
+            db.execute(
+                "INSERT OR IGNORE INTO actions VALUES (?, 1, ?, 1000, ?)",
+                (queued, int(ActionTypes.REDEEM_ITX), BID_ID),
+            )
+
+        sc.glue_server = SimpleNamespace(betweenSwapWork=release_received)
+        with patch(
+            "basicswap.basicswap.atomic_swap_1.redeemITx",
+            side_effect=lambda swap_client, bid_id, cursor: None,
+        ):
+            sc.checkQueuedActions()
+        left = [row[0] for row in db.execute("SELECT action_id FROM actions")]
+        self.assertEqual(left, [queued])
 
 
 class TestInitiateRedeemRequeue(unittest.TestCase):

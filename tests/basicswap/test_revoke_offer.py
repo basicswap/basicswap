@@ -155,6 +155,8 @@ class _Verifier:
 
 
 class _ReceivingClient:
+    glue_server = None
+
     def __init__(self, offer=None, signature_valid: bool = True):
         self.network_addr = NETWORK_ADDR
         self.log = _Log()

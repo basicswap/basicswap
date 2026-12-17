@@ -38,6 +38,10 @@ class LTCInterface(BTCInterface):
     def coin_type():
         return Coins.LTC
 
+    @staticmethod
+    def dustRelayFee() -> int:
+        return 30000
+
     def max_money(self) -> int:
         return 84000000 * self.COIN()
 

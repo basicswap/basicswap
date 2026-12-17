@@ -49,6 +49,7 @@ from basicswap.rpc_xmr import (
 )
 from basicswap.interface.xmr.xmr import (
     XMR_COIN,
+    XMRTxOut,
 )
 from tests.basicswap.util.common import (
     make_boolean,
@@ -325,6 +326,10 @@ class BaseTest(unittest.TestCase):
     restore_instance: bool = False
     extra_wait_time: int = 0
     num_nodes: int = NUM_NODES
+    part_split_outputs: int = 0
+    # Competing regtest stakes can spend outputs that exist on one branch only,
+    # the other nodes then mark that branch invalid and never reorg onto it.
+    part_staking_nodes: int = 1
 
     start_ltc_nodes: bool = False
     start_xmr_nodes: bool = True
@@ -476,10 +481,40 @@ class BaseTest(unittest.TestCase):
                             {"stakecombinethreshold": 100, "stakesplitthreshold": 200},
                         ],
                     )
-                # Only node 0 stakes. Competing regtest stakes can spend outputs that
-                # exist on one branch only, the other nodes then mark that branch
-                # invalid and never reorg onto it.
+                    if i == 0 and cls.part_split_outputs > 0:
+                        # Between the combine and split thresholds, so staking keeps each output whole
+                        split_value = 150
+                        count = min(
+                            cls.part_split_outputs,
+                            int(float(rpc("getbalance")) / 2 / split_value),
+                        )
+                        if count > 0:
+                            outputs = {
+                                rpc("getnewaddress"): split_value for _ in range(count)
+                            }
+                            rpc("sendmany", ["", outputs])
                 callnoderpc(0, "reservebalance", [False])
+
+                if cls.part_split_outputs > 0:
+                    cls.preparePartStakeSources()
+                if cls.part_staking_nodes > 1:
+                    # Below this a stake can spend an output that only exists on the staker's fork
+                    shared_stake_height = 24
+                    for _ in range(120):
+                        heights = [
+                            make_rpc_func(i)("getblockcount") for i in range(NUM_NODES)
+                        ]
+                        if min(heights) >= shared_stake_height:
+                            break
+                        test_delay_event.wait(1)
+                    else:
+                        raise ValueError(
+                            f"PART nodes did not reach height {shared_stake_height}"
+                        )
+                for i in range(1, cls.part_staking_nodes):
+                    # Node 1 funds PART swaps, and staked coins can't be spent until they mature
+                    reserve = [True, 2000] if i == 1 else [False]
+                    make_rpc_func(i)("reservebalance", reserve)
 
             btc_wallet_bin = "bitcoin-wallet" + (".exe" if os.name == "nt" else "")
             for i in range(NUM_BTC_NODES):
@@ -1001,6 +1036,10 @@ class BaseTest(unittest.TestCase):
 
     @classmethod
     def prepareExtraCoins(cls):
+        pass
+
+    @classmethod
+    def preparePartStakeSources(cls):
         pass
 
     @classmethod
@@ -3019,6 +3058,77 @@ class Test(BaseTest):
         remove_expired_data(offerer, expire_all)
         assert len(offerer.listOffers(filters={"offer_id": bid_offer_id})) == 0
         assert len(offerer.listBids(filters={"bid_id": bid_id})) == 0
+
+    def test_19_lock_b_fee_outputs(self):
+        logging.info("---------- Test lock tx b fee outputs, found by their view key")
+
+        swap_clients = self.swap_clients
+        ci0 = swap_clients[0].ci(Coins.XMR)
+        ci1 = swap_clients[1].ci(Coins.XMR)
+
+        fee_address = self.callxmrnodewallet(2, "get_address")["address"]
+        subaddress = self.callxmrnodewallet(2, "create_address", {"account_index": 0})
+        view_key = self.callxmrnodewallet(2, "query_key", {"key_type": "view_key"})[
+            "key"
+        ]
+        other_view_key = self.callxmrnodewallet(
+            0, "query_key", {"key_type": "view_key"}
+        )["key"]
+
+        fee_std = XMRTxOut(
+            ci1.make_int(random.uniform(0.01, 0.1), r=1),
+            ci1.getDestForAddress(fee_address),
+        )
+        fee_sub = XMRTxOut(
+            ci1.make_int(random.uniform(0.01, 0.1), r=1),
+            ci1.getDestForAddress(subaddress["address"]),
+        )
+        assert ci1.encodeScriptDest(fee_sub.scriptPubKey) == subaddress["address"]
+        amount: int = ci1.make_int(random.uniform(0.1, 2.0), r=1)
+        txid = ci1.publishBLockTx(
+            ci1.getNewRandomKey(),
+            ci1.getPubkey(ci1.getNewRandomKey()),
+            amount,
+            1000,
+            fee_outputs=[fee_std, fee_sub],
+        )
+
+        received = None
+        for i in range(60):
+            self.callxmrnodewallet(2, "refresh")
+            try:
+                received = self.callxmrnodewallet(
+                    2, "get_transfer_by_txid", {"txid": txid.hex()}
+                )["transfers"]
+                break
+            except Exception:
+                test_delay_event.wait(1)
+        assert received is not None
+        assert sorted(
+            (t["subaddr_index"]["minor"], t["amount"]) for t in received
+        ) == sorted(
+            [(0, fee_std.nValue), (subaddress["address_index"], fee_sub.nValue)]
+        )
+
+        fees = [(fee_std, view_key), (fee_sub, view_key)]
+        assert ci0.txFeeOutputsError(txid, fees) is None
+        assert ci0.txFeeOutputsError(txid, fees[::-1]) is None
+        indexes = ci0.txFeeOutputIndexes(txid, fees)
+        assert len(set(indexes)) == 2
+        assert ci0.txFeeOutputIndexes(txid, fees[::-1]) == indexes[::-1]
+        short = fee_std._replace(nValue=fee_std.nValue - 1)
+        assert (
+            ci0.txFeeOutputsError(txid, [(short, view_key)])
+            == f"Missing fee output 0, value {short.nValue}"
+        )
+        assert (
+            ci0.txFeeOutputsError(txid, [(fee_std, other_view_key)])
+            == "Fee output 0's view key isn't its address's"
+        )
+        assert (
+            ci0.txFeeOutputsError(txid, [(fee_std, view_key), (fee_std, view_key)])
+            == f"Missing fee output 1, value {fee_std.nValue}"
+        )
 
     def test_97_withdraw_all(self):
         logging.info("---------- Test XMR withdrawal all")

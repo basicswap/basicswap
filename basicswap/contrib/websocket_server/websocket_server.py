@@ -631,6 +631,7 @@ class WebSocketHandler(StreamRequestHandler):
         if headers is None:
             self.keep_alive = False
             return
+        self.headers = headers
 
         if headers.get('upgrade', '').lower() != 'websocket':
             self.keep_alive = False

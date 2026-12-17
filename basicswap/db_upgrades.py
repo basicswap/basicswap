@@ -353,6 +353,8 @@ def upgradeDatabase(self, db_version: int):
             self.db_version = CURRENT_DB_VERSION
             self.setIntKV("db_version", CURRENT_DB_VERSION, cursor)
             self.log.info(f"Upgraded database to version {self.db_version}")
+            # Tables built on basicswap's, as the glue's are, rerun their upgrades
+            self._force_db_upgrade = True
         self.commitDB()
     except Exception as e:
         self.log.error(f"Upgrade failed {e}")

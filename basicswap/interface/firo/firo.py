@@ -38,8 +38,16 @@ from basicswap.interface.firo.contrib.mininode import (
 
 class FIROInterface(BTCInterface):
     @staticmethod
+    def retargetInterval() -> int | None:
+        return None
+
+    @staticmethod
     def coin_type():
         return Coins.FIRO
+
+    @staticmethod
+    def dustRelayFee() -> int:
+        return 0
 
     def max_money(self) -> int:
         return 21400000 * self.COIN()
@@ -105,6 +113,11 @@ class FIROInterface(BTCInterface):
 
     def decodeAddress(self, address):
         return decodeAddress(address)[1:]
+
+    def getFeeDestForAddress(self, address: str) -> bytes:
+        """A P2PKH or P2SH address: the types lite clients decode for this coin."""
+        ensure(self.isP2PKHOrP2SHAddress(address), "not a P2PKH or P2SH address")
+        return self.getDestForAddress(address)
 
     def encodeSegwitAddress(self, script):
         raise ValueError("TODO")
@@ -242,6 +255,12 @@ class FIROInterface(BTCInterface):
             self.rpc("importaddress", [lock_tx_dest.hex(), "bid lock", False, True])
 
         return address
+
+    def getWatchedTransaction(self, txid: bytes):
+        try:
+            return bytes.fromhex(self.rpc("gettransaction", [txid.hex()])["hex"])
+        except Exception as e:  # noqa: F841
+            return None
 
     def getLockTxHeight(
         self,

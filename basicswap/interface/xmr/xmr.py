@@ -5,10 +5,13 @@
 # Distributed under the MIT software license, see the accompanying
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
 
+import json
 import logging
 import os
 import secrets
 import time
+
+from typing import NamedTuple
 
 import basicswap.util_xmr as xmr_util
 from coincurve.ed25519 import (
@@ -44,6 +47,15 @@ from basicswap.interface.base import CoinInterface
 
 ed25519_l = 2**252 + 27742317777372353535851937790883648493
 CHAIN_SYNCED_CACHE_SECONDS: int = 30
+
+
+class XMRTxOut(NamedTuple):
+    nValue: int
+    scriptPubKey: bytes
+
+
+class FeeOutputsError(ValueError):
+    pass
 
 
 class XMRInterface(CoinInterface):
@@ -398,6 +410,16 @@ class XMRInterface(CoinInterface):
                     continue
                 raise
 
+    def getBlockHeaderFromHeight(self, height: int) -> dict:
+        header = self.rpc(
+            "get_block_header_by_height", {"height": height}, timeout=self._rpctimeout
+        )["block_header"]
+        return {
+            "hash": header["hash"],
+            "height": header["height"],
+            "time": header["timestamp"],
+        }
+
     def isChainSynced(self) -> bool:
         if time.monotonic() < self._chain_synced_until:
             return True
@@ -482,6 +504,115 @@ class XMRInterface(CoinInterface):
                 self._log.warning(f"Invalid {self.ticker()} address: {e}")
         return False
 
+    def getDestForAddress(self, address: str) -> bytes:
+        """The address as the glue's fee rules carry a destination: type byte
+        (0 standard, 1 subaddress) then the spend and view points, as the
+        module's xmr interface spells its address script."""
+        for address_type, prefix in ((0, self._addr_prefix), (1, self._subaddr_prefix)):
+            try:
+                Ks, Kv = xmr_util.decode_address(address, prefix)
+            except Exception:
+                continue
+            ensure(self.verifyPubkey(Ks), "Invalid spend key")
+            ensure(self.verifyPubkey(Kv), "Invalid view key")
+            return bytes((address_type,)) + Ks + Kv
+        raise ValueError("Invalid address")
+
+    def getFeeDestForAddress(self, address: str) -> bytes:
+        return self.getDestForAddress(address)
+
+    @staticmethod
+    def feeOutputsNeedViewKey() -> bool:
+        return True
+
+    def checkFeeDest(self, address: str, view_key: str) -> bytes:
+        dest = self.getFeeDestForAddress(address)
+        a = self._feeViewScalar(dest, view_key)
+        ensure(
+            a is not None and self._viewPointOf(dest, a) == dest[33:],
+            "view_key isn't the address's view key",
+        )
+        return dest
+
+    def _feeViewScalar(self, dest: bytes, view_key: str) -> bytes | None:
+        """view_key, in hex as the wallet shows it, as a little endian scalar;
+        None unless it and dest, an address as getDestForAddress spells it, are well formed.
+        """
+        try:
+            a = bytes.fromhex(view_key)
+        except (TypeError, ValueError):
+            return None
+        if (
+            len(dest) != 65
+            or dest[0] not in (0, 1)
+            or len(a) != 32
+            or not self.verifyKey(a[::-1])
+        ):
+            return None
+        return a
+
+    @staticmethod
+    def _viewPointOf(dest: bytes, a: bytes) -> bytes:
+        # A subaddress's view point is a times its spend point
+        if dest[0] == 0:
+            return xmr_util.scalarmult_base(a)
+        return xmr_util.scalarmult(a, dest[1:33])
+
+    def encodeScriptDest(self, script: bytes) -> str:
+        ensure(len(script) == 65 and script[0] in (0, 1), "Invalid dest")
+        prefix = self._subaddr_prefix if script[0] == 1 else self._addr_prefix
+        return xmr_util.encode_address(script[33:], script[1:33], prefix)
+
+    @classmethod
+    def outputDustThreshold(cls, script: bytes) -> int:
+        return 0
+
+    @staticmethod
+    def txoType():
+        return XMRTxOut
+
+    def txFeeOutputsError(self, txid: bytes, fee_outputs) -> str | None:
+        """None when tx txid pays each (output, view key) of fee_outputs an
+        output of its own, the view key as the address's wallets show it."""
+        try:
+            self.txFeeOutputIndexes(txid, fee_outputs)
+        except FeeOutputsError as e:
+            return str(e)
+        return None
+
+    def txFeeOutputIndexes(self, txid: bytes, fee_outputs) -> list[int]:
+        """The index in tx txid of the output paying each (output, view key) of
+        fee_outputs, each an output of its own; raises FeeOutputsError if one
+        isn't, and TemporaryError if monerod can't be asked."""
+        try:
+            rv = self.rpc2(
+                "get_transactions",
+                {"txs_hashes": [txid.hex()], "decode_as_json": True},
+            )
+        except ValueError as e:
+            raise TemporaryError(f"Could not ask for tx {txid.hex()}: {e}")
+        txs = rv.get("txs", [])
+        if len(txs) != 1 or "as_json" not in txs[0]:
+            raise FeeOutputsError(f"Could not fetch tx {txid.hex()}")
+        tx = json.loads(txs[0]["as_json"])
+        used = []
+        for i, (fee_out, view_key) in enumerate(fee_outputs):
+            dest: bytes = fee_out.scriptPubKey
+            a = self._feeViewScalar(dest, view_key)
+            if a is None:
+                raise FeeOutputsError(f"Fee output {i} has no address and view key")
+            if self._viewPointOf(dest, a) != dest[33:]:
+                raise FeeOutputsError(f"Fee output {i}'s view key isn't its address's")
+            found = [
+                n
+                for n, amount in xmr_util.owned_outputs(tx, a, dest[1:33])
+                if n not in used and amount == fee_out.nValue
+            ]
+            if fee_out.nValue < 1 or len(found) < 1:
+                raise FeeOutputsError(f"Missing fee output {i}, value {fee_out.nValue}")
+            used.append(found[0])
+        return used
+
     def get_fee_rate(self, conf_target: int = 2):
         # fees - array of unsigned int; Represents the base fees at different priorities [slow, normal, fast, fastest].
         fee_est = self.rpc("get_fee_estimate")
@@ -539,12 +670,12 @@ class XMRInterface(CoinInterface):
         # Checks for small order
         return verify_ed25519_point(pubkey_bytes)
 
-    def proveDLEAG(self, key: bytes) -> bytes:
+    def proveDLEAG(self, key: bytes, msg32: bytes | None = None) -> bytes:
         privkey = PrivateKey(key)
-        return dleag_prove(privkey)
+        return dleag_prove(privkey, msg32=msg32)
 
-    def verifyDLEAG(self, dleag_bytes: bytes) -> bool:
-        return dleag_verify(dleag_bytes)
+    def verifyDLEAG(self, dleag_bytes: bytes, msg32: bytes | None = None) -> bool:
+        return dleag_verify(dleag_bytes, msg32=msg32)
 
     def lengthDLEAG(self) -> int:
         return dleag_proof_len()
@@ -593,6 +724,7 @@ class XMRInterface(CoinInterface):
         output_amount: int,
         feerate: int,
         unlock_time: int = 0,
+        fee_outputs=(),
     ) -> tuple[bytes, int | None]:
         with self._mx_wallet:
             self.openWallet(self._wallet_filename)
@@ -607,7 +739,14 @@ class XMRInterface(CoinInterface):
                 return in_flight[0], None
 
             params = {
-                "destinations": [{"amount": output_amount, "address": shared_addr}],
+                "destinations": [{"amount": output_amount, "address": shared_addr}]
+                + [
+                    {
+                        "amount": fee_out.nValue,
+                        "address": self.encodeScriptDest(fee_out.scriptPubKey),
+                    }
+                    for fee_out in fee_outputs
+                ],
                 "unlock_time": unlock_time,
             }
             if self._fee_priority > 0:
@@ -882,6 +1021,7 @@ class XMRInterface(CoinInterface):
         restore_height: int,
         spend_actual_balance: bool = False,
         lock_tx_vout=None,
+        fee_outputs=(),
     ) -> tuple[bytes, bytes | None]:
         """
         Returns the txid and the unrelayed tx, or None in place of the tx
@@ -890,6 +1030,7 @@ class XMRInterface(CoinInterface):
         Notes:
         "Error: No unlocked balance in the specified subaddress(es)" can mean not enough funds after tx fee.
         """
+        ensure(len(fee_outputs) == 0, "Lock tx b spend can't carry fee outputs")
         with self._mx_wallet:
             Kbv = self.getPubkey(kbv)
             Kbs = self.getPubkey(kbs)

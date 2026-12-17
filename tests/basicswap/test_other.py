@@ -4969,6 +4969,78 @@ class Test(unittest.TestCase):
         self.assertEqual(found["index"], 1)
         self.assertEqual(found["value"], amount)
 
+    def test_txout_info_raises_on_a_failed_read(self):
+        from basicswap.util import TemporaryError
+        from basicswap.wallet_backend import ElectrumBackend
+
+        ci = self.ci_btc()
+        txid = bytes.fromhex("cc" * 32)
+        headers = {
+            "aa" * 32: {"hash": "aa" * 32, "height": 101, "time": 1010},
+            "bb" * 32: {"hash": "bb" * 32, "height": 100, "time": 1000},
+        }
+        node = {"gettxout": None}
+
+        def rpc(method, params=None):
+            if method == "gettxout":
+                if isinstance(node["gettxout"], Exception):
+                    raise node["gettxout"]
+                return node["gettxout"]
+            if method == "getblockheader":
+                return headers[params[0]]
+            if method == "getblockhash":
+                return {100: "bb" * 32, 101: "aa" * 32}[params[0]]
+            if method == "getblockcount":
+                return 101
+            raise ValueError(f"Unexpected {method}")
+
+        ci.rpc = rpc
+        self.assertIsNone(ci.getTxOutInfo(txid, 0))
+        node["gettxout"] = {"confirmations": 0, "bestblock": "aa" * 32}
+        self.assertIsNone(ci.getTxOutInfo(txid, 0))
+        node["gettxout"] = {"confirmations": 2, "bestblock": "aa" * 32}
+        self.assertEqual(
+            ci.getTxOutInfo(txid, 0),
+            {
+                "block_hash": bytes.fromhex("bb" * 32),
+                "block_height": 100,
+                "block_time": 1000,
+            },
+        )
+        node["gettxout"] = {"confirmations": 1}
+        self.assertEqual(ci.getTxOutInfo(txid, 0)["block_height"], 101)
+        node["gettxout"] = ValueError(
+            "RPC server error: connection refused, method: gettxout"
+        )
+        with self.assertRaises(ValueError):
+            ci.getTxOutInfo(txid, 0)
+
+        ci._connection_type = "electrum"
+        with self.assertRaises(TemporaryError):
+            ci.getTxOutInfo(txid, 0)
+        server_error = []
+
+        class Server:
+            def call(self, method, params=None, timeout=10):
+                raise server_error[0]
+
+        backend = ElectrumBackend.__new__(ElectrumBackend)
+        backend._background_mode = False
+        backend._txid_fn = None
+        backend._server = Server()
+        ci.setBackend(backend)
+        server_error.append(
+            Exception(
+                "Electrum error: {'code': 2, 'message': 'daemon error: "
+                "No such mempool or blockchain transaction.'}"
+            )
+        )
+        self.assertIsNone(ci.getTxOutInfo(txid, 0))
+        server_error[0] = TemporaryError("Request timed out")
+        with self.assertRaises(TemporaryError):
+            ci.getTxOutInfo(txid, 0)
+        self.assertIsNone(backend.getTransaction(txid.hex()))
+
     def test_found_script_needs_the_agreed_amount(self):
         from basicswap.basicswap_util import TxTypes
 

@@ -27,9 +27,7 @@ from basicswap.util.script import (
     getCompactSizeLen,
     getWitnessElementLen,
 )
-from basicswap.util.address import (
-    encodeStealthAddress,
-)
+from basicswap.util.address import encodeStealthAddress
 from basicswap.interface.btc.btc import (
     BTCInterface,
     extractScriptLockScriptValues,
@@ -54,6 +52,10 @@ def findStealthOutput(tx, sx_addr: str):
 
 
 class PARTInterface(BTCInterface):
+    @staticmethod
+    def retargetInterval() -> int | None:
+        return None
+
     @staticmethod
     def coin_type():
         # Returns the base coin type
@@ -118,6 +120,11 @@ class PARTInterface(BTCInterface):
 
     def getNewAddress(self, use_segwit, label="swap_receive") -> str:
         return self.rpc_wallet("getnewaddress", [label])
+
+    def getFeeDestForAddress(self, address: str) -> bytes:
+        """A P2PKH or P2SH address: the types lite clients decode for this coin."""
+        ensure(self.isP2PKHOrP2SHAddress(address), "not a P2PKH or P2SH address")
+        return self.getDestForAddress(address)
 
     def getNewStealthAddress(self, label="swap_stealth") -> str:
         return self.rpc_wallet("getnewstealthaddress", [label])
@@ -192,9 +199,11 @@ class PARTInterface(BTCInterface):
             return True
         return False
 
-    def getScriptDummyWitness(self, script: bytes) -> list[bytes]:
+    def getScriptDummyWitness(
+        self, script: bytes, verifying: bool = True
+    ) -> list[bytes]:
         if self.isScriptP2WPKH(script) or self.isScriptP2PKH(script):
-            return self.getP2WPKHDummyWitness()
+            return self.getP2WPKHDummyWitness(verifying)
         raise ValueError("Unknown script type")
 
     def formatStealthAddress(self, scan_pubkey, spend_pubkey) -> str:
@@ -301,6 +310,11 @@ class PARTInterface(BTCInterface):
                 message_magic,
             ]
         return self.rpc("signmessagewithprivkey", args)
+
+    def getStakeModifier(self, height: int) -> bytes:
+        next_hash: str = self.rpc("getblockhash", [height + 1])
+        block = self.rpc("getblock", [next_hash, 2, True])
+        return bytes.fromhex(block["prevstakemodifier"])[::-1]
 
 
 class PARTInterfaceBlind(PARTInterface):
@@ -1318,7 +1332,9 @@ class PARTInterfaceBlind(PARTInterface):
         output_amount: int,
         feerate: int,
         unlock_time: int = 0,
+        fee_outputs=(),
     ) -> tuple[bytes, int | None]:
+        ensure(len(fee_outputs) == 0, "Lock tx b can't carry fee outputs")
         Kbv = self.getPubkey(vkbv)
         sx_addr = self.formatStealthAddress(Kbv, Kbs)
         self._log.debug("sx_addr: {}".format(sx_addr))
@@ -1456,7 +1472,9 @@ class PARTInterfaceBlind(PARTInterface):
         restore_height: int,
         spend_actual_balance: bool = False,
         lock_tx_vout=None,
+        fee_outputs=(),
     ) -> bytes:
+        ensure(len(fee_outputs) == 0, "Lock tx b spend can't carry fee outputs")
         Kbv = self.getPubkey(kbv)
         Kbs = self.getPubkey(kbs)
         sx_addr = self.formatStealthAddress(Kbv, Kbs)
@@ -1685,7 +1703,9 @@ class PARTInterfaceAnon(PARTInterface):
         output_amount: int,
         feerate: int,
         unlock_time: int = 0,
+        fee_outputs=(),
     ) -> tuple[bytes, int | None]:
+        ensure(len(fee_outputs) == 0, "Lock tx b can't carry fee outputs")
         Kbv = self.getPubkey(kbv)
         sx_addr = self.formatStealthAddress(Kbv, Kbs)
 
@@ -1819,7 +1839,9 @@ class PARTInterfaceAnon(PARTInterface):
         restore_height: int,
         spend_actual_balance: bool = False,
         lock_tx_vout=None,
+        fee_outputs=(),
     ) -> bytes:
+        ensure(len(fee_outputs) == 0, "Lock tx b spend can't carry fee outputs")
         Kbv = self.getPubkey(kbv)
         Kbs = self.getPubkey(kbs)
         sx_addr = self.formatStealthAddress(Kbv, Kbs)
