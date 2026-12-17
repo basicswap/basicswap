@@ -239,6 +239,7 @@ import basicswap.config as cfg
 import basicswap.protocols.atomic_swap_1 as atomic_swap_1
 import basicswap.protocols.xmr_swap_1 as xmr_swap_1
 import basicswap.protocols.evm_xmr_swap_1 as evm_xmr_swap_1
+import basicswap.earnest_burn as earnest_burn
 
 PROTOCOL_VERSION_SECRET_HASH = 6
 MINPROTO_VERSION_SECRET_HASH = 4
@@ -252,13 +253,14 @@ PROTOCOL_VERSION_KEY_PROOFS = 8
 # Peers at these versions or later read smsg 2.3
 PROTOCOL_VERSION_SECRET_HASH_HEADER_SIGNED = 6
 PROTOCOL_VERSION_ADAPTOR_SIG_HEADER_SIGNED = 9
+PROTOCOL_VERSION_EARNEST_BURN = 11
 
 MINPROTO_VERSION = min(
     MINPROTO_VERSION_SECRET_HASH,
     MINPROTO_VERSION_ADAPTOR_SIG,
     evm_xmr_swap_1.MINPROTO_VERSION_EVM_XMR,
 )
-MAXPROTO_VERSION = 10
+MAXPROTO_VERSION = 11
 
 MSG_TIME_LEEWAY = 2 * 60
 LATE_PRICE_WAIT_SECONDS = 5 * 60
@@ -3948,6 +3950,19 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                         ci_leader.unlockInputs(xmr_swap_a_lock_tx, cursor=use_cursor)
                     except Exception as e:
                         self.log.warning(f"unlockInputs failed {e}")
+                burn_tx = bid.txns.get(TxTypes.EARNEST_BURN)
+                if (
+                    bid.was_sent
+                    and burn_tx is not None
+                    and burn_tx.tx_data is not None
+                    and burn_tx.state == TxStates.TX_NONE
+                ):
+                    try:
+                        self.ci(Coins.PART).unlockInputs(
+                            burn_tx.tx_data, cursor=use_cursor
+                        )
+                    except Exception as e:
+                        self.log.warning(f"unlockInputs failed {e}")
 
                 # Check prefunded txns
                 # The prefunded itx should already be unlocked above (a_lock_tx), repeat to catch edge cases
@@ -4692,6 +4707,18 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 )
             else:
                 msg_buf.protocol_version = PROTOCOL_VERSION_SECRET_HASH
+            earnest_burn_amount: int = int(extra_options.get("earnest_burn_amount", 0))
+            if earnest_burn_amount:
+                ensure(
+                    swap_type == SwapTypes.XMR_SWAP and not reverse_bid,
+                    "An earnest burn needs a forward adaptor-sig offer",
+                )
+                ensure(
+                    0 < earnest_burn_amount <= self.ci(Coins.PART).max_amount(),
+                    "Earnest burn amount out of range",
+                )
+                msg_buf.protocol_version = PROTOCOL_VERSION_EARNEST_BURN
+                msg_buf.earnest_burn_amount = earnest_burn_amount
             msg_buf.coin_from = int(coin_from)
             msg_buf.coin_to = int(coin_to)
             msg_buf.amount_from = int(amount)
@@ -4866,6 +4893,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 pk_from=self.getPubkeyForAddress(cursor, offer_addr),
                 auto_accept_type=msg_buf.auto_accept_type,
                 message_nets=msg_buf.message_nets,
+                earnest_burn_amount=earnest_burn_amount,
             )
             offer.setState(OfferStates.OFFER_SENT)
 
@@ -7242,6 +7270,10 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             message_nets,
         )
 
+    def earnestBurnFeeRate(self) -> int:
+        ci_part = self.ci(Coins.PART)
+        return ci_part.make_int(ci_part.get_fee_rate(ci_part._conf_target)[0])
+
     def postXmrBid(
         self, offer_id: bytes, amount: int, addr_send_from: str = None, extra_options={}
     ) -> bytes:
@@ -7282,6 +7314,18 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             ci_to.validateFeeRate(
                 xmr_offer.b_fee_rate, Concepts.BID, bypass_fee_validation
             )
+
+            if offer.earnest_burn_amount:
+                earnest_burn.checkBurnAmount(self, offer, ci_from, xmr_offer.a_fee_rate)
+                ci_part = self.ci(Coins.PART)
+                burn_fee: int = ci_part.feeForVSize(
+                    self.earnestBurnFeeRate(), ci_part.est_lock_tx_vsize()
+                )
+                ensure(
+                    ci_part.getSpendableBalance()
+                    >= offer.earnest_burn_amount + burn_fee,
+                    f"Insufficient PART for the offer's earnest burn of {ci_part.format_amount(offer.earnest_burn_amount)}",
+                )
 
             bid_created_at: int = self.getTime()
             valid_for_seconds: int = extra_options.get("valid_for_seconds", 60 * 10)
@@ -7941,6 +7985,20 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             else:
                 raise ValueError("Unknown curve")
 
+            if offer.earnest_burn_amount and not bid.was_sent:
+                identity = self.queryOne(
+                    KnownIdentity, use_cursor, {"address": bid.bid_addr}
+                )
+                xmr_swap.earnest_burn = not earnest_burn.isWaived(identity)
+                if xmr_swap.earnest_burn:
+                    burn_tx = SwapTx(
+                        bid_id=bid_id,
+                        tx_type=TxTypes.EARNEST_BURN,
+                        scan_height=self.ci(Coins.PART).getChainHeight(),
+                    )
+                    burn_tx.setState(TxStates.TX_NONE)
+                    bid.txns[TxTypes.EARNEST_BURN] = burn_tx
+
             xmr_swap.accept_prepared_at = now
             self.saveBidInSession(
                 bid_id, bid, use_cursor, xmr_swap=xmr_swap, notify=False
@@ -7984,6 +8042,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         msg_buf.a_lock_refund_tx_script = bytes(xmr_swap.a_lock_refund_tx_script)
         msg_buf.a_lock_refund_spend_tx = xmr_swap.a_lock_refund_spend_tx
         msg_buf.al_lock_refund_tx_sig = xmr_swap.al_lock_refund_tx_sig
+        msg_buf.earnest_burn = bool(xmr_swap.earnest_burn)
 
         msg_bytes = msg_buf.to_bytes()
         payload_hex = (
@@ -9967,6 +10026,22 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                             cursor,
                         )
                         self.commitDB()
+            elif state == BidStates.XMR_SWAP_EARNEST_BURN_WAIT:
+                burn_tx = bid.txns[TxTypes.EARNEST_BURN]
+                last_search = (burn_tx.scan_height, burn_tx.block_height)
+                try:
+                    confirmed: bool = self.checkEarnestBurn(bid, xmr_swap, offer)
+                except earnest_burn.BurnTooSmall as e:
+                    self.setBidError(bid, str(e), xmr_swap=xmr_swap, cursor=cursor)
+                    return True
+                if confirmed:
+                    self.queueXmrBidCoinALockTx(bid_id, cursor)
+                    bid.setState(BidStates.XMR_SWAP_MSG_SCRIPT_LOCK_TX_SIGS)
+                    self.saveBidInSession(bid_id, bid, cursor, xmr_swap)
+                    self.commitDB()
+                elif last_search != (burn_tx.scan_height, burn_tx.block_height):
+                    self.saveBidInSession(bid_id, bid, cursor, xmr_swap, notify=False)
+                    self.commitDB()
             elif state == BidStates.XMR_SWAP_MSG_SCRIPT_LOCK_SPEND_TX:
                 if bid.xmr_a_lock_tx is None or bid.xmr_a_lock_tx.txid is None:
                     return rv
@@ -12963,6 +13038,21 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         else:
             raise ValueError(f"Unknown swap type {offer_data.swap_type}.")
 
+        earnest_burn_amount: int = getattr(offer_data, "earnest_burn_amount", 0)
+        if earnest_burn_amount:
+            ensure(
+                offer_data.swap_type == SwapTypes.XMR_SWAP and not reverse_bid,
+                "Earnest burn on an offer that isn't forward adaptor-sig",
+            )
+            ensure(
+                offer_data.protocol_version >= PROTOCOL_VERSION_EARNEST_BURN,
+                "Earnest burn needs a newer offer protocol version",
+            )
+            ensure(
+                earnest_burn_amount <= self.ci(Coins.PART).max_amount(),
+                "Earnest burn amount out of range",
+            )
+
         offer_id = bytes.fromhex(msg["msgid"])
 
         if self.isOfferRevoked(offer_id, msg["from"]):
@@ -13035,6 +13125,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     ),
                     message_nets=offer_data.message_nets,
                     smsg_payload_version=msg.get("payloadversion", 2),
+                    earnest_burn_amount=earnest_burn_amount,
                 )
                 offer.setState(OfferStates.OFFER_RECEIVED)
                 self.add(offer, cursor)
@@ -14730,6 +14821,12 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
 
             xmr_swap.a_lock_refund_tx = a_lock_refund_tx
             xmr_swap.al_lock_refund_tx_sig = al_lock_refund_tx_sig
+            if getattr(msg_data, "earnest_burn", False):
+                ensure(
+                    offer.earnest_burn_amount,
+                    "Accept requires an earnest burn the offer has none of",
+                )
+                xmr_swap.earnest_burn = True
 
             bid.setState(BidStates.BID_RECEIVING_ACC)
             cursor = self.openDB()
@@ -14871,10 +14968,34 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
 
             xmr_swap_1.addLockRefundSigs(self, xmr_swap, ci_from)
 
+            earnest_burn_txid: bytes = b""
+            if bid.debug_ind == DebugTypes.DONT_SEND_EARNEST_BURN:
+                self.log.debug(
+                    f"Adaptor-sig bid {self.log.id(bid_id)}: Debug {bid.debug_ind} - Not sending the earnest burn."
+                )
+                self.logBidEvent(
+                    bid_id,
+                    EventLogTypes.DEBUG_TWEAK_APPLIED,
+                    f"ind {bid.debug_ind}",
+                    cursor,
+                )
+            elif xmr_swap.earnest_burn:
+                try:
+                    earnest_burn_txid = self.sendEarnestBurn(
+                        bid, xmr_swap, offer, cursor
+                    )
+                except TemporaryError:
+                    raise
+                except Exception as e:
+                    self.setBidError(bid, str(e), xmr_swap=xmr_swap, cursor=cursor)
+                    self.deactivateBid(cursor, offer, bid)
+                    return
+
             msg_buf = XmrBidLockTxSigsMessage(
                 bid_msg_id=bid_id,
                 af_lock_refund_spend_tx_esig=xmr_swap.af_lock_refund_spend_tx_esig,
                 af_lock_refund_tx_sig=xmr_swap.af_lock_refund_tx_sig,
+                earnest_burn_txid=earnest_burn_txid,
             )
 
             msg_bytes = msg_buf.to_bytes()
@@ -14943,12 +15064,50 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             self.watchXmrSwap(bid, offer, xmr_swap, cursor)
             self.saveBidInSession(bid_id, bid, cursor, xmr_swap)
         except TemporaryError:
-            # Nothing is persisted before the send, leave the queued action to retry
+            # Only the earnest burn tx, reused on retry, is persisted before the send
             raise
         except Exception as e:  # noqa: F841
             if self.debug_logs:
                 self.log.error(traceback.format_exc())
             self.setBidError(bid, str(e), cursor=cursor)
+
+    def sendEarnestBurn(self, bid, xmr_swap, offer, cursor) -> bytes:
+        ci_part = self.ci(Coins.PART)
+        burn_tx = bid.txns.get(TxTypes.EARNEST_BURN)
+        if burn_tx is None or burn_tx.state == TxStates.TX_NONE:
+            ensure(
+                bid.state == BidStates.BID_ACCEPTED,
+                f"Not sending an earnest burn for a bid in state {strBidState(bid.state)}",
+            )
+            ensure(
+                bid.expire_at > self.getTime(),
+                "Bid expired before its earnest burn was sent",
+            )
+        if burn_tx is None:
+            tx: bytes = ci_part.createEarnestBurnTx(
+                offer.earnest_burn_amount,
+                ci_part.getEarnestBurnScript(
+                    earnest_burn.burnHash(bid.bid_id, xmr_swap.vkbvf)
+                ),
+                self.earnestBurnFeeRate(),
+            )
+            burn_tx = SwapTx(
+                bid_id=bid.bid_id,
+                tx_type=TxTypes.EARNEST_BURN,
+                txid=ci_part.getTxid(tx),
+                tx_data=tx,
+            )
+            burn_tx.setState(TxStates.TX_NONE)
+            bid.txns[TxTypes.EARNEST_BURN] = burn_tx
+            self.saveBidInSession(bid.bid_id, bid, cursor, xmr_swap)
+            self.commitDB()
+        ci_part.publishEarnestBurnTx(burn_tx.tx_data, offer.earnest_burn_amount)
+        if burn_tx.state != TxStates.TX_SENT:
+            burn_tx.setState(TxStates.TX_SENT)
+            self.log.info(
+                f"Sent earnest burn {self.logIDT(burn_tx.txid)} of {ci_part.format_amount(offer.earnest_burn_amount)} PART for bid {self.log.id(bid.bid_id)}."
+            )
+        return burn_tx.txid
 
     def sendXmrBidCoinALockTx(self, bid_id: bytes, cursor) -> None:
         # Offerer/Leader. Send coin A lock tx
@@ -14965,6 +15124,13 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 f"Not sending coin A lock tx for adaptor-sig bid {self.log.id(bid_id)}, unexpected bid state: {strBidState(bid.state)}."
             )
             return
+        if xmr_swap.earnest_burn:
+            burn_tx = bid.txns.get(TxTypes.EARNEST_BURN)
+            if burn_tx is None or burn_tx.state != TxStates.TX_CONFIRMED:
+                self.log.warning(
+                    f"Not sending coin A lock tx for adaptor-sig bid {self.log.id(bid_id)}, its earnest burn is not confirmed."
+                )
+                return
 
         offer, xmr_offer = self.getXmrOfferFromSession(cursor, bid.offer_id)
         ensure(offer, f"Offer not found: {self.log.id(bid.offer_id)}.")
@@ -16560,18 +16726,85 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     xmr_swap.a_lock_refund_spend_tx
                 )
 
-            delay = self.get_delay_event_seconds()
-            self.log.info(
-                f"Sending coin A lock tx for adaptor-sig bid {self.log.id(bid_id)} in {delay} seconds."
-            )
-            self.createAction(delay, ActionTypes.SEND_XMR_SWAP_LOCK_TX_A, bid_id)
-
-            bid.setState(BidStates.XMR_SWAP_MSG_SCRIPT_LOCK_TX_SIGS)
+            if xmr_swap.earnest_burn:
+                earnest_burn_txid: bytes = getattr(msg_data, "earnest_burn_txid", b"")
+                if len(earnest_burn_txid) != 32:
+                    self.setBidError(bid, "No earnest burn txid", xmr_swap=xmr_swap)
+                    self.deactivateBid(None, offer, bid)
+                    return
+                burn_tx = bid.txns.get(TxTypes.EARNEST_BURN)
+                ensure(burn_tx is not None, "No earnest burn record")
+                burn_tx.txid = earnest_burn_txid
+                self.log.info(
+                    f"Waiting for earnest burn {self.logIDT(earnest_burn_txid)} for adaptor-sig bid {self.log.id(bid_id)}."
+                )
+                bid.setState(BidStates.XMR_SWAP_EARNEST_BURN_WAIT)
+                # checkXmrBidState looks for the burn; the offerer's bid isn't in progress before lock A otherwise
+                self.swaps_in_progress[bid_id] = (bid, offer)
+                bid.in_progress = 1
+            else:
+                self.queueXmrBidCoinALockTx(bid_id)
+                bid.setState(BidStates.XMR_SWAP_MSG_SCRIPT_LOCK_TX_SIGS)
             self.saveBid(bid_id, bid, xmr_swap=xmr_swap)
         except Exception as ex:
             if self.debug_logs:
                 self.log.error(traceback.format_exc())
             self.setBidError(bid, str(ex))
+
+    def checkEarnestBurn(self, bid, xmr_swap, offer) -> bool:
+        """True once the bid's earnest burn is deep enough to send lock A."""
+        ci_part = self.ci(Coins.PART)
+        burn_tx = bid.txns[TxTypes.EARNEST_BURN]
+        found = None
+        if burn_tx.block_height is not None:
+            found = ci_part.findTxInBlocks(
+                burn_tx.txid, burn_tx.block_height, burn_tx.block_height
+            )
+        if found is None:
+            found = ci_part.findTxInBlocks(burn_tx.txid, burn_tx.scan_height)
+        tip: int = ci_part.getChainHeight()
+        if found is None:
+            if burn_tx.block_height is not None:
+                burn_tx.block_hash = None
+                burn_tx.block_height = None
+                burn_tx.block_time = None
+                burn_tx.setState(TxStates.TX_NONE)
+            burn_tx.scan_height = max(
+                burn_tx.scan_height, tip - earnest_burn.RESCAN_DEPTH
+            )
+            return False
+        height, block_hash, tx = found
+        burned: int = ci_part.earnestBurnValue(
+            tx, earnest_burn.burnHash(bid.bid_id, xmr_swap.vkbvf)
+        )
+        if burned < offer.earnest_burn_amount:
+            raise earnest_burn.BurnTooSmall(
+                f"Earnest burn {self.logIDT(burn_tx.txid)} burns {ci_part.format_amount(burned)} PART"
+                f" for the bid, not {ci_part.format_amount(offer.earnest_burn_amount)}"
+            )
+        if burn_tx.block_hash != block_hash:
+            self.log.info(
+                f"Earnest burn {self.logIDT(burn_tx.txid)} for bid {self.log.id(bid.bid_id)} is in block {height}."
+            )
+            self.setTxBlockInfoFromHeight(ci_part, burn_tx, height)
+            burn_tx.tx_data = tx
+            burn_tx.setState(TxStates.TX_IN_CHAIN)
+        if tip - height + 1 < ci_part.blocks_confirmed:
+            return False
+        burn_tx.setState(TxStates.TX_CONFIRMED)
+        return True
+
+    def queueXmrBidCoinALockTx(self, bid_id: bytes, cursor=None) -> None:
+        delay = self.get_delay_event_seconds()
+        self.log.info(
+            f"Sending coin A lock tx for adaptor-sig bid {self.log.id(bid_id)} in {delay} seconds."
+        )
+        if cursor is None:
+            self.createAction(delay, ActionTypes.SEND_XMR_SWAP_LOCK_TX_A, bid_id)
+        else:
+            self.createActionInSession(
+                delay, ActionTypes.SEND_XMR_SWAP_LOCK_TX_A, bid_id, cursor
+            )
 
     def processXmrBidLockSpendTx(self, msg) -> None:
         # Follower receiving MSG4F

@@ -306,6 +306,13 @@ def parseOfferFormData(swap_client, form_data, page_data, options={}):
     elif have_data_entry(form_data, "lockseconds"):
         parsed_data["lock_seconds"] = int(get_data_entry(form_data, "lockseconds"))
 
+    if have_data_entry(form_data, "earnest_burn"):
+        page_data["earnest_burn"] = get_data_entry(form_data, "earnest_burn").strip()
+        if page_data["earnest_burn"] != "":
+            parsed_data["earnest_burn_amount"] = inputAmount(
+                page_data["earnest_burn"], swap_client.ci(Coins.PART)
+            )
+
     if have_data_entry(form_data, "validhrs"):
         page_data["validhrs"] = int(get_data_entry(form_data, "validhrs"))
         parsed_data["valid_for_seconds"] = page_data["validhrs"] * 60 * 60
@@ -425,6 +432,8 @@ def postNewOfferFromParsed(swap_client, parsed_data):
         extra_options["to_fee_override"] = parsed_data["to_fee_override"]
     if "valid_for_seconds" in parsed_data:
         extra_options["valid_for_seconds"] = parsed_data["valid_for_seconds"]
+    if "earnest_burn_amount" in parsed_data:
+        extra_options["earnest_burn_amount"] = parsed_data["earnest_burn_amount"]
 
     if "addr_to" in parsed_data:
         extra_options["addr_send_to"] = parsed_data["addr_to"]
@@ -997,6 +1006,11 @@ def page_offer(self, url_split: list[str], post_string: str) -> bytes:
         "show_edit_form": show_edit_form,
         "amount_negotiable": offer.amount_negotiable,
         "rate_negotiable": offer.rate_negotiable,
+        "earnest_burn": (
+            swap_client.ci(Coins.PART).format_amount(offer.earnest_burn_amount)
+            if offer.earnest_burn_amount
+            else None
+        ),
         "bid_amount": bid_amount,
         "bid_rate": bid_rate,
         "debug_ui": swap_client.debug_ui,

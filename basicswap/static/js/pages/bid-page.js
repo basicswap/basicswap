@@ -179,7 +179,8 @@ const BidPage = {
     32: { phase: 'negotiation', order: 3.5, label: 'Negotiation' }, // BID_AACCEPT_DELAY
     33: { phase: 'failed', order: 89, label: 'Failed' },          // BID_AACCEPT_FAIL
     34: { phase: 'negotiation', order: 0.4, label: 'Negotiation' }, // CONNECT_REQ_SENT
-    41: { phase: 'failed', order: 94.5, label: 'Failed' }         // XMR_SWAP_FAILED_NOTHING_TO_RECOVER
+    41: { phase: 'failed', order: 94.5, label: 'Failed' },        // XMR_SWAP_FAILED_NOTHING_TO_RECOVER
+    42: { phase: 'accepted', order: 5.4, label: 'Accepted' }      // XMR_SWAP_EARNEST_BURN_WAIT
   },
 
   init: function(bidId, bidStateInd, createdAtTimestamp, stateTimeTimestamp, options) {
