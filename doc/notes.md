@@ -118,7 +118,7 @@ Install basicswap
 
     git clone https://github.com/basicswap/basicswap.git
     cd basicswap
-    pip3 install -r requirements.txt --require-hashes && pip3 install .
+    pip3 install -r requirements-build.txt --require-hashes && pip3 install -r requirements.txt --require-hashes --no-build-isolation && pip3 install --no-build-isolation .
 
 
 Test:
