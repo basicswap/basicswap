@@ -18370,6 +18370,8 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
 
         try:
             walletinfo = ci.getWalletInfo()
+            if walletinfo.get("no_data"):
+                return walletinfo
             rv = {
                 "deposit_address": self.getCachedAddressForCoin(coin),
                 "balance": ci.format_amount(walletinfo["balance"], conv_int=True, r=-1),
