@@ -198,7 +198,8 @@ class ElectrumBackend(WalletBackend):
 
         self._cached_height = 0
         self._cached_height_time = 0
-        self._height_cache_ttl = 5
+        self._height_poll_time = 0
+        self._height_poll_interval = 60
 
         self._cached_fee = {}
         self._cached_fee_time = {}
@@ -581,34 +582,31 @@ class ElectrumBackend(WalletBackend):
         return result
 
     def getBlockHeight(self) -> int:
-        import time
-
-        if hasattr(self._server, "get_subscribed_height"):
-            subscribed_height = self._server.get_subscribed_height()
-            if subscribed_height > 0:
-                if subscribed_height > self._cached_height:
-                    self._cached_height = subscribed_height
-                    self._cached_height_time = time.time()
-                return subscribed_height
-
         now = time.time()
+        pushed = self._server.get_subscribed_height()
         if (
-            self._cached_height > 0
-            and (now - self._cached_height_time) < self._height_cache_ttl
+            pushed > 0
+            and now - self._server._subscribed_height_time < self._height_poll_interval
         ):
-            return self._cached_height
+            return pushed
+        known = max(pushed, self._cached_height)
+        if known > 0 and now - self._height_poll_time < self._height_poll_interval:
+            return known
+        self._height_poll_time = now
+        from basicswap.interface.electrumx import _valid_height
 
         try:
             header = self._call("blockchain.headers.subscribe", [])
-            if header:
-                height = header.get("height", 0)
-                if height > 0:
-                    self._cached_height = height
-                    self._cached_height_time = now
-                return height
-            return self._cached_height if self._cached_height > 0 else 0
+            height = header.get("height") if isinstance(header, dict) else None
         except Exception:
-            return self._cached_height if self._cached_height > 0 else 0
+            height = 0
+        if not _valid_height(height):
+            self._server.failover("headers.subscribe returned an invalid height")
+            height = 0
+        if height > 0:
+            self._cached_height = height
+            self._cached_height_time = now
+        return max(pushed, self._cached_height)
 
     def estimateFee(self, blocks: int = 6) -> float:
         now = time.time()
@@ -846,25 +844,11 @@ class ElectrumBackend(WalletBackend):
         return {address_for[sh]: status for sh, status in statuses.items()}
 
     def getSyncStatus(self) -> dict:
-        import time
-
-        height = 0
-        height_time = 0
-        if hasattr(self._server, "get_subscribed_height"):
-            height = self._server.get_subscribed_height()
-            height_time = getattr(self._server, "_subscribed_height_time", 0)
-
-        if self._cached_height > 0:
-            if self._cached_height > height:
-                height = self._cached_height
-            if self._cached_height_time > height_time:
-                height_time = self._cached_height_time
-
-        now = time.time()
-        stale_threshold = 300
-        last_activity = getattr(self._server, "_last_activity", 0)
-        most_recent = max(height_time, last_activity)
-        is_synced = height > 0 and (now - most_recent) < stale_threshold
+        height = max(self._server.get_subscribed_height(), self._cached_height)
+        height_time = max(
+            self._server._subscribed_height_time, self._cached_height_time
+        )
+        is_synced = height > 0 and (time.time() - height_time) < 300
         return {
             "height": height,
             "synced": is_synced,
