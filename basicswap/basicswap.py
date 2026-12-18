@@ -2457,6 +2457,29 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             self.log.debug(f"_getCachedAddressesFromDB error: {e}")
         return addresses
 
+    def walletHasActiveSwap(self, coin_type: Coins) -> bool:
+        if any(
+            coin_type in (offer.coin_from, offer.coin_to)
+            for _, offer in list(self.swaps_in_progress.values())
+        ):
+            return True
+        cursor = self.openDB()
+        try:
+            cursor.execute(
+                """SELECT 1 FROM bids b JOIN offers o ON o.offer_id = b.offer_id
+                   WHERE :coin IN (o.coin_from, o.coin_to)
+                   AND (b.in_progress = 1 OR b.state = :receiving_accept
+                        OR b.state IN (SELECT state_id FROM bidstates WHERE in_progress = 1))
+                   LIMIT 1""",
+                {
+                    "coin": int(coin_type),
+                    "receiving_accept": int(BidStates.BID_RECEIVING_ACC),
+                },
+            )
+            return cursor.fetchone() is not None
+        finally:
+            self.closeDB(cursor, commit=False)
+
     def _migrateWalletToLiteMode(self, coin_type: Coins) -> dict:
         result = {"success": False, "count": 0, "error": None}
 
@@ -2465,18 +2488,6 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             return result
 
         try:
-            for bid_id, swap in list(self.swaps_in_progress.items()):
-                try:
-                    bid, offer = swap
-                    if offer.coin_from == coin_type or offer.coin_to == coin_type:
-                        result["error"] = (
-                            "Cannot switch modes while swap is in progress"
-                        )
-                        result["reason"] = "active_swap"
-                        return result
-                except Exception:
-                    pass
-
             if not self._wallet_manager.isInitialized(coin_type):
                 try:
                     root_key = self.getWalletKey(coin_type, 1)
@@ -2572,73 +2583,8 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
 
         return result
 
-    def _checkRPCWalletEmpty(self, coin_type: Coins) -> dict:
-        try:
-            for bid_id, swap in list(self.swaps_in_progress.items()):
-                try:
-                    if hasattr(swap, "coin_from") and swap.coin_from == coin_type:
-                        return {
-                            "empty": False,
-                            "reason": "active_swap",
-                            "message": "Cannot switch: active swap in progress",
-                        }
-                    if hasattr(swap, "coin_to") and swap.coin_to == coin_type:
-                        return {
-                            "empty": False,
-                            "reason": "active_swap",
-                            "message": "Cannot switch: active swap in progress",
-                        }
-                except Exception:
-                    pass
-
-            try:
-                cc = self.coin_clients[coin_type]
-                rpchost = cc.get("rpchost", "127.0.0.1")
-                rpcport = cc.get("rpcport")
-                if rpcport:
-                    from basicswap.rpc import make_rpc_func
-
-                    rpcauth = cc.get("rpcauth")
-                    wallet_name = cc.get("wallet_name", "wallet.dat")
-                    rpc_func = make_rpc_func(rpcport, rpcauth, wallet_name, rpchost)
-
-                    balances = rpc_func("getbalances", [])
-                    pending = balances.get("mine", {}).get("untrusted_pending", 0)
-                    if pending != 0:
-                        return {
-                            "empty": False,
-                            "reason": "pending_transactions",
-                            "balance": pending,
-                            "message": "Cannot switch: pending transactions in wallet. Wait for confirmations.",
-                        }
-            except Exception:
-                pass
-
-            return {"empty": True}
-
-        except Exception as e:
-            self.log.error(f"_checkRPCWalletEmpty error: {e}")
-            return {"empty": True}
-
     def _checkElectrumWalletEmpty(self, coin_type: Coins) -> dict:
         try:
-            for bid_id, swap in list(self.swaps_in_progress.items()):
-                try:
-                    if hasattr(swap, "coin_from") and swap.coin_from == coin_type:
-                        return {
-                            "empty": False,
-                            "reason": "active_swap",
-                            "message": "Cannot switch: active swap in progress",
-                        }
-                    if hasattr(swap, "coin_to") and swap.coin_to == coin_type:
-                        return {
-                            "empty": False,
-                            "reason": "active_swap",
-                            "message": "Cannot switch: active swap in progress",
-                        }
-                except Exception:
-                    pass
-
             if coin_type in WalletManager.SUPPORTED_COINS:
                 try:
                     cursor = self.openDB()
@@ -2985,21 +2931,11 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
 
     def _transferLiteWalletBalanceToRPC(self, coin_type: Coins) -> dict:
         try:
-
-            for bid_id, swap in list(self.swaps_in_progress.items()):
-                try:
-                    if hasattr(swap, "coin_from") and swap.coin_from == coin_type:
-                        self.log.warning(
-                            f"Skipping transfer: active swap {bid_id.hex()} uses {getCoinName(coin_type)}"
-                        )
-                        return {"skipped": True, "reason": "active_swap"}
-                    if hasattr(swap, "coin_to") and swap.coin_to == coin_type:
-                        self.log.warning(
-                            f"Skipping transfer: active swap {bid_id.hex()} uses {getCoinName(coin_type)}"
-                        )
-                        return {"skipped": True, "reason": "active_swap"}
-                except Exception:
-                    pass
+            if self.walletHasActiveSwap(coin_type):
+                self.log.warning(
+                    f"Skipping transfer: active swap uses {getCoinName(coin_type)}"
+                )
+                return {"skipped": True, "reason": "active_swap"}
 
             if not self._wallet_manager.isInitialized(coin_type):
                 return None
@@ -18303,6 +18239,10 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             if old_connection_type != new_connection_type:
                 coin_id = self.getCoinIdFromName(coin_name)
                 display_name = getCoinName(coin_id)
+                if self.walletHasActiveSwap(coin_id):
+                    raise ValueError(
+                        f"Cannot switch {display_name} modes while a swap is in progress"
+                    )
 
                 if old_connection_type == "rpc" and new_connection_type == "electrum":
                     migration_result = self._migrateWalletToLiteMode(coin_id)
@@ -18336,17 +18276,6 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                                 )
                     else:
                         error = migration_result.get("error", "unknown")
-                        reason = migration_result.get("reason", "")
-
-                        if reason in (
-                            "has_balance",
-                            "active_swap",
-                            "pending_transactions",
-                        ):
-                            self.log.error(
-                                f"Migration blocked for {coin_name}: {error}"
-                            )
-                            raise ValueError(error)
                         self.log.warning(
                             f"Wallet migration warning for {coin_name}: {error}"
                         )
@@ -18384,14 +18313,6 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                                     f"Transfer failed for {coin_name}: {error}"
                                 )
                                 raise ValueError(f"Transfer failed: {error}")
-                        elif reason == "active_swap":
-                            error = empty_check.get(
-                                "message", "Cannot switch: active swap in progress"
-                            )
-                            self.log.error(
-                                f"Migration blocked for {coin_name}: {error}"
-                            )
-                            raise ValueError(error)
                         elif reason == "has_balance":
                             balance_msg = empty_check.get("message", "")
                             self.log.warning(

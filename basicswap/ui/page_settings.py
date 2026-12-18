@@ -386,17 +386,7 @@ def page_settings(self, url_split, post_string):
                                 "connection_type"
                             ):
                                 coin_id = swap_client.getCoinIdFromName(name)
-                                has_active_swaps = False
-                                for bid_id, (bid, offer) in list(
-                                    swap_client.swaps_in_progress.items()
-                                ):
-                                    if (
-                                        offer.coin_from == coin_id
-                                        or offer.coin_to == coin_id
-                                    ):
-                                        has_active_swaps = True
-                                        break
-                                if has_active_swaps:
+                                if swap_client.walletHasActiveSwap(coin_id):
                                     display_name = getCoinName(coin_id)
                                     err_messages.append(
                                         f"Cannot change {display_name} connection mode while swaps are in progress. "
