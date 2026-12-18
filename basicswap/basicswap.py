@@ -13052,7 +13052,6 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     offer.coin_to,
                     bid.amount if reverse_bid else bid.amount_to,
                     PRICE_TRADING_MAX_AGE,
-                    wait=True,
                 )
             except TemporaryError as e:
                 outcome = "Retrying"
@@ -13089,7 +13088,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             self.log.warning(
                 f"Rate check for bid {self.log.id(bid.bid_id)} failed: {e}"
             )
-            return
+            raise AutomationConstraintTemporary(f"rate check failed: {e}")
 
         last_event = cursor.execute(
             "SELECT event_msg FROM eventlog WHERE linked_type = :linked_type AND linked_id = :linked_id "
@@ -20175,7 +20174,6 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         coin_received,
         amount_received: int,
         max_age: int,
-        wait: bool = False,
     ) -> float | None:
         # Positive when the market values what was given above the agreed rate.
         # None when there is nothing to judge by: price fetching is off, so no
@@ -20186,7 +20184,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             return None
 
         price_coins = [priceCoin(coin_given), priceCoin(coin_received)]
-        prices = self.lookupFiatRates(price_coins, saved_ttl=max_age, wait=wait)
+        prices = self.lookupFiatRates(price_coins, saved_ttl=max_age)
         missing = [c for c in price_coins if c not in prices]
         if missing:
             ever_priced = self.lookupFiatRates(

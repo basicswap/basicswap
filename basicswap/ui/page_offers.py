@@ -5,6 +5,7 @@
 # Distributed under the MIT software license, see the accompanying
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
 
+import math
 import traceback
 import time
 
@@ -221,10 +222,13 @@ def parseOfferFormData(swap_client, form_data, page_data, options={}):
     parsed_data["automation_strat_id"] = page_data["automation_strat_id"]
     if have_data_entry(form_data, "rate_check_drift"):
         rate_check_drift = float(get_data_entry(form_data, "rate_check_drift"))
-        if rate_check_drift <= 0:
-            errors.append("Rate check drift must be greater than zero")
+        rate_check_tweak = float(get_data_entry_or(form_data, "rate_check_tweak", 0))
+        if not math.isfinite(rate_check_drift) or rate_check_drift <= 0:
+            errors.append("Rate check drift must be a number greater than zero")
+        if not math.isfinite(rate_check_tweak):
+            errors.append("Rate check tweak must be a number")
         parsed_data["rate_check"] = {
-            "tweak": float(get_data_entry_or(form_data, "rate_check_tweak", 0)),
+            "tweak": rate_check_tweak,
             "drift": rate_check_drift,
         }
     swap_type = -1
