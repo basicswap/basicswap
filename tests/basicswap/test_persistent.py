@@ -70,6 +70,7 @@ from tests.basicswap.util.harness import (
     FIRO_RPC_PORT_BASE,
     NMC_BASE_RPC_PORT,
     PIVX_RPC_PORT_BASE,
+    PROJECTXCL_RPC_PORT_BASE,
     TEST_PATH,
     XMR_BASE_RPC_PORT,
     prepare_nodes,
@@ -163,6 +164,8 @@ def updateThread(cls):
                 cls.callbchrpc(0, "generatetoaddress", [1, cls.bch_addr])
             if cls.doge_addr is not None:
                 cls.calldogerpc(0, "generatetoaddress", [1, cls.doge_addr])
+            if cls.xcl_addr is not None:
+                cls.callxclrpc(0, "generatetoaddress", [1, cls.xcl_addr])
         except Exception as e:
             print(f"updateThread error: {e}")
         cls.delay_event.wait(random.uniform(cls.update_min, cls.update_max))
@@ -487,6 +490,23 @@ def start_processes(self):
                 0, "generatetoaddress", [num_blocks - have_blocks, self.doge_addr]
             )
 
+    if "projectxcl" in self.test_coins_list:
+        self.callxclrpc = make_rpc_func(
+            PROJECTXCL_RPC_PORT_BASE + PORT_OFS,
+            "test_xcl_{0}:test_xcl_pwd_{0}",
+            default_wallet="bsx_wallet",
+        )
+        self.xcl_addr = self.callxclrpc(0, "getnewaddress", ["mining_addr", "bech32"])
+        num_blocks: int = 500
+        have_blocks: int = self.callxclrpc(0, "getblockcount")
+        if have_blocks < num_blocks:
+            logging.info(
+                f"Mining {num_blocks - have_blocks} Project Excelsior blocks to {self.xcl_addr}"
+            )
+            self.callxclrpc(
+                0, "generatetoaddress", [num_blocks - have_blocks, self.xcl_addr]
+            )
+
     if "namecoin" in self.test_coins_list:
         self.callnmcrpc = make_rpc_func(
             NAMECOIN_RPC_PORT_BASE + PORT_OFS,
@@ -639,6 +659,7 @@ class BaseTestWithPrepare(unittest.TestCase):
     firo_addr = None
     bch_addr = None
     doge_addr = None
+    xcl_addr = None
     test_coins_list = TEST_COINS_LIST.split(",")
 
     def setUp(self):

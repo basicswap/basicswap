@@ -125,6 +125,12 @@ BasicSwap is compatible with the following digital assets.
    </td>
   </tr>
   <tr>
+   <td>Project Excelsior
+   </td>
+   <td>XCL
+   </td>
+  </tr>
+  <tr>
    <td>Ethereum
    </td>
    <td>ETH
