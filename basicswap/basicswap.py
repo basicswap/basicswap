@@ -4432,6 +4432,11 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 reverse_bid: bool = self.is_reverse_ads_bid(coin_from, coin_to)
                 itx_coin_has_csv = coin_to_has_csv if reverse_bid else coin_from_has_csv
                 ensure(itx_coin_has_csv, "ITX coin needs CSV activated")
+                min_lock: int = self.getAdaptorSigMinLock(coin_from, coin_to)
+                ensure(
+                    lock_value >= min_lock,
+                    f"lock_value too short to lock both coins, minimum {min_lock}s",
+                )
             else:
                 ensure(
                     coin_from_has_csv and coin_to_has_csv,
@@ -6479,6 +6484,14 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             * ci.chainparams()["blocks_target"]
             * CONFIRM_INTERVAL_MULTIPLE
         )
+
+    def getAdaptorSigMinLock(self, coin_from, coin_to) -> int:
+        """Shortest refund timelock that leaves the coin B lock its margin once
+        the coin A lock has confirmed."""
+        reverse_bid: bool = self.is_reverse_ads_bid(coin_from, coin_to)
+        ci_a = self.ci(coin_to if reverse_bid else coin_from)
+        ci_b = self.ci(coin_from if reverse_bid else coin_to)
+        return self.getBLockMinMargin(ci_b) + self.getConfirmAllowance(ci_a)
 
     def getBLockMinMargin(self, ci_to) -> int:
         """Least time left on the coin A refund timelock to send a coin B lock
