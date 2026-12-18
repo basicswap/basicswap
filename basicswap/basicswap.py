@@ -3907,18 +3907,69 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         # TODO process addresspool if bid has previously been abandoned
 
     def unlockPlanReservedOutputs(self, bid_id: bytes, coin_type, cursor) -> None:
-        """Release the outputs a plan reserved for one leg. The other unlock
-        paths work from a transaction, and a leg whose bid was never accepted
-        has not built one."""
-        raw_prevouts = self.getStringKV(f"bid_prevouts:{bid_id.hex()}", cursor)
+        """Release the outputs a plan or a funds proof reserved for one leg. The
+        other unlock paths work from a transaction, and a leg whose bid was never
+        accepted has not built one."""
+        key: str = f"bid_prevouts:{bid_id.hex()}"
+        raw_prevouts = self.getStringKV(key, cursor)
         if not raw_prevouts:
             return
         ci = self.ci(coin_type)
         for prevout in json.loads(raw_prevouts):
             try:
-                ci.unlockOutput(prevout["txid"], prevout["vout"], cursor=cursor)
+                ci.unlockPrevout(prevout, cursor=cursor)
             except Exception as e:
                 self.log.warning(f"Plan reserved output unlock failed {e}")
+        self.clearStringKV(key, cursor)
+
+    def heldPrevouts(self, cursor) -> list:
+        """Every output reserved for a leg, by a plan or a funds proof."""
+        rows = cursor.execute(
+            "SELECT value FROM kv_string WHERE key LIKE 'bid_prevouts:%'"
+        ).fetchall()
+        return [prevout for (value,) in rows for prevout in json.loads(value)]
+
+    def makeBidFundsProof(
+        self, offer, xmr_offer, msg, extra_options: dict, cursor
+    ) -> bytes:
+        """A plan leg proves the outputs the plan reserved to fund its lock."""
+        ci = self.ci(offer.coin_to)
+        ci.releaseUnheldOutputs(self.heldPrevouts(cursor))
+        only = None
+        if "reserved_prevouts" in extra_options:
+            only = {
+                (bytes.fromhex(p["txid"]), p["vout"])
+                for p in extra_options["reserved_prevouts"]
+            }
+        return funds_proof.makeFundsProof(
+            ci,
+            msg,
+            ci.feeForVSize(xmr_offer.b_fee_rate, ci.est_lock_tx_vsize()),
+            ci.lockedOutpoints(),
+            only,
+        )
+
+    def holdFundsProofOutputs(self, bid, offer, cursor) -> None:
+        prevouts: list = self.ci(offer.coin_to).holdOwnershipProofOutputs(
+            bid.funds_proof, bid.bid_id, cursor
+        )
+        self.setStringKV(
+            f"bid_prevouts:{bid.bid_id.hex()}", json.dumps(prevouts), cursor
+        )
+
+    def heldLockPrevouts(self, bids_offers, cursor) -> list | None:
+        """The held outputs that fund these bids' lock, unless one has none."""
+        prevouts: list = []
+        for bid, offer in bids_offers:
+            raw = (
+                self.getStringKV(f"bid_prevouts:{bid.bid_id.hex()}", cursor)
+                if offer.funds_proof
+                else None
+            )
+            if not raw:
+                return None
+            prevouts += json.loads(raw)
+        return prevouts
 
     def unlockPrefundedTxInputs(self, bid_id: bytes, coin_to, cursor) -> None:
         for tx_type, type_str in (
@@ -7506,8 +7557,12 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 )
 
                 if offer.funds_proof:
-                    bid.funds_proof = funds_proof.makeFundsProof(
-                        self.ci(offer.coin_to), self.getADSBidIntentMessage(bid, offer)
+                    bid.funds_proof = self.makeBidFundsProof(
+                        offer,
+                        xmr_offer,
+                        self.getADSBidIntentMessage(bid, offer),
+                        extra_options,
+                        cursor,
                     )
                 if route_id and route_established is False:
                     msg_buf = self.getADSBidIntentMessage(bid, offer)
@@ -7559,6 +7614,8 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                         extra_options["prefunded_tx"], bid_id=bid.bid_id, cursor=cursor
                     )
 
+                if bid.funds_proof and "reserved_prevouts" not in extra_options:
+                    self.holdFundsProofOutputs(bid, offer, cursor)
                 self.saveBidInSession(xmr_swap.bid_id, bid, cursor, xmr_swap)
                 self.commitDB()
 
@@ -7687,8 +7744,12 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 xmr_swap.msg_split_info = funds_proof.splitInfoWithFullSplits(
                     xmr_swap, len(xmr_swap.kbsf_dleag)
                 )
-                bid.funds_proof = funds_proof.makeFundsProof(
-                    self.ci(offer.coin_to), self.getXmrBidMessage(bid, xmr_swap, offer)
+                bid.funds_proof = self.makeBidFundsProof(
+                    offer,
+                    xmr_offer,
+                    self.getXmrBidMessage(bid, xmr_swap, offer),
+                    extra_options,
+                    cursor,
                 )
             if route_id and route_established is False:
                 msg_buf = self.getXmrBidMessage(bid, xmr_swap, offer)
@@ -7752,6 +7813,8 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     extra_options["prefunded_tx"], bid_id=bid.bid_id, cursor=cursor
                 )
 
+            if bid.funds_proof and "reserved_prevouts" not in extra_options:
+                self.holdFundsProofOutputs(bid, offer, cursor)
             self.saveBidInSession(bid.bid_id, bid, cursor, xmr_swap)
             if bid.state == BidStates.CONNECT_REQ_SENT:
                 self.log.info(
@@ -15639,6 +15702,11 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             b_lock_vout = None
             covered = None
             b_lock_tx = None
+            held = self.heldLockPrevouts(
+                [(bid, offer)] + [(leg, leg_offer) for leg, _, leg_offer in leg_swaps],
+                cursor,
+            )
+            held_kwargs: dict = {"prevouts": held} if held else {}
             if recorded is not None:
                 b_lock_tx = bytes.fromhex(recorded["tx"])
                 b_lock_vout = recorded["vout"]
@@ -15658,11 +15726,11 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     for leg, leg_swap, _ in leg_swaps
                 ]
                 b_lock_tx = ci_to.fundBLockTxs(
-                    locks, b_fee_rate, bid_id=bid_id, cursor=cursor
+                    locks, b_fee_rate, bid_id=bid_id, cursor=cursor, **held_kwargs
                 )
                 if b_lock_tx is None:
                     b_lock_tx_id, covered = ci_to.publishBLockTxs(
-                        locks, b_fee_rate, unlock_time=unlock_time
+                        locks, b_fee_rate, unlock_time=unlock_time, **held_kwargs
                     )
             elif (
                 funded := ci_to.fundBLockTx(
@@ -15671,6 +15739,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     b_fee_rate,
                     bid_id=bid_id,
                     cursor=cursor,
+                    **held_kwargs,
                 )
             ) is not None:
                 b_lock_tx, b_lock_vout = funded
@@ -15681,6 +15750,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     bid.amount_to,
                     b_fee_rate,
                     unlock_time=unlock_time,
+                    **held_kwargs,
                 )
             if b_lock_tx is not None:
                 if recorded is None:

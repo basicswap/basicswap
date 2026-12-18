@@ -118,13 +118,14 @@ class CoinInterface:
         feerate: int,
         bid_id: bytes = None,
         cursor=None,
+        prevouts=None,
     ) -> tuple[bytes, int] | None:
         """The signed, unpublished lock tx and its lock output, None when the
         wallet builds and sends it in one call (publishBLockTx)."""
         return None
 
     def fundBLockTxs(
-        self, locks, feerate: int, bid_id: bytes = None, cursor=None
+        self, locks, feerate: int, bid_id: bytes = None, cursor=None, prevouts=None
     ) -> bytes | None:
         """The signed, unpublished tx paying every lock, None when the wallet
         builds and sends it in one call (publishBLockTxs)."""
@@ -348,6 +349,12 @@ class CoinInterface:
         self._log.debug(f"lockOutput not implemented for {self.coin_name()}")
 
     def unlockOutput(self, txid_hex: str, vout: int, cursor=None) -> None:
+        pass
+
+    def unlockPrevout(self, prevout: dict, cursor=None) -> None:
+        self.unlockOutput(prevout["txid"], prevout["vout"], cursor=cursor)
+
+    def releaseUnheldOutputs(self, held_prevouts: list) -> None:
         pass
 
     def getRedeemFeeRate(self):
