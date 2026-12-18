@@ -25,6 +25,7 @@ from coincurve.keys import PrivateKey
 
 import basicswap.config as cfg
 import basicswap.earnest_burn as earnest_burn
+from basicswap.chainparams import Fiat
 from basicswap.db import Concepts
 from basicswap.basicswap import (
     Coins,
@@ -3188,6 +3189,23 @@ class Test(BaseTest):
         assert offer.earnest_burn_amount == burn_amount
         return offer_id, burn_amount
 
+    def seedPrice(self, swap_client, coin_type, usd: float) -> None:
+        cursor = swap_client.openDB()
+        try:
+            cursor.execute(
+                "INSERT INTO coinrates (currency_from, currency_to, rate, source, last_updated)"
+                " VALUES (:coin, :fiat, :rate, :source, :now)",
+                {
+                    "coin": int(coin_type),
+                    "fiat": int(Fiat.USD),
+                    "rate": str(usd),
+                    "source": "coingecko.com",
+                    "now": swap_client.getTime(),
+                },
+            )
+        finally:
+            swap_client.closeDB(cursor)
+
     def bidOnEarnestBurnOffer(
         self, offer_id, forget_bidder: bool, debug_ind=None, addr_send_from=None
     ):
@@ -3221,6 +3239,8 @@ class Test(BaseTest):
         logging.info("---------- Test earnest burn")
         swap_clients = self.swap_clients
         ci_part = swap_clients[0].ci(Coins.PART)
+        # The offerer values the bidder's swaps in USD to waive the burn
+        self.seedPrice(swap_clients[0], Coins.PART, 0.1)
 
         offer_id, burn_amount = self.postEarnestBurnOffer()
         bid_id = self.bidOnEarnestBurnOffer(offer_id, forget_bidder=True)

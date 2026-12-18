@@ -30,6 +30,7 @@ from basicswap.util import (
     format_amount,
 )
 from basicswap.basicswap_util import (
+    BidStates,
     SwapTypes,
     DebugTypes,
     getLockName,
@@ -42,6 +43,8 @@ from basicswap.basicswap_util import (
 from basicswap.chainparams import (
     Coins,
 )
+import basicswap.earnest_burn as earnest_burn
+from basicswap.oracles import priceCoin
 from basicswap.protocols import evm_xmr_swap_1
 from basicswap.offer_tracking import (
     OfferTrackingModes,
@@ -848,6 +851,34 @@ def page_newoffer(self, url_split, post_string, get_string=""):
     )
 
 
+def _earnestBurnHistory(swap_client, offer) -> tuple[dict, float | None]:
+    """Per bid address, the USD values of its completed swaps (comma separated), its
+    failed swaps and their weight, with offers from the offer's address; and coin A's
+    cached USD price.
+    """
+    history: dict = swap_client.getSentSwapHistory(offer.addr_from)
+    price_coin: int = priceCoin(offer.coin_from)
+    coins = {price_coin} | {
+        priceCoin(row[0]) for rows in history.values() for row in rows
+    }
+    prices: dict = swap_client.lookupFiatRates(sorted(coins), refresh=False)
+    by_addr: dict = {}
+    for bid_addr, rows in history.items():
+        values: list = []
+        failed: int = 0
+        failed_weight: int = 0
+        for coin, amount, state in rows:
+            if state != BidStates.SWAP_COMPLETED:
+                failed += 1
+                failed_weight += earnest_burn.failureWeight(state)
+                continue
+            value = earnest_burn.usdValue(prices, coin, amount)
+            if value is not None:
+                values.append(f"{value:.2f}")
+        by_addr[bid_addr] = (",".join(values), failed, failed_weight)
+    return by_addr, prices.get(price_coin)
+
+
 def page_offer(self, url_split: list[str], post_string: str) -> bytes:
     ensure(len(url_split) > 2, "Offer ID not specified")
     offer_id = decode_offer_id(url_split[2])
@@ -1183,10 +1214,13 @@ def page_offer(self, url_split: list[str], post_string: str) -> bytes:
 
     addrs = None
     earnest_burn_history = None
+    earnest_burn_price = None
     if show_bid_form is not None:
         addrs = swap_client.listSMSGAddresses("bid")
         if offer.earnest_burn_amount:
-            earnest_burn_history = swap_client.getSentSwapOutcomes(offer.addr_from)
+            earnest_burn_history, earnest_burn_price = _earnestBurnHistory(
+                swap_client, offer
+            )
         maker_bid_addr = swap_client.getBidAddressForMaker(offer.addr_from)
         if maker_bid_addr is not None:
             addrs = [a for a in addrs if a[0] != maker_bid_addr]
@@ -1205,6 +1239,8 @@ def page_offer(self, url_split: list[str], post_string: str) -> bytes:
             "bids": formatted_bids,
             "addrs": addrs,
             "earnest_burn_history": earnest_burn_history,
+            "earnest_burn_price": earnest_burn_price,
+            "earnest_burn_window": earnest_burn.VALUE_WINDOW,
             "summary": summary,
         },
     )

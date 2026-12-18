@@ -457,6 +457,8 @@ def describeBid(
             state_description = "Swap failed"
         elif bid.state == BidStates.XMR_SWAP_FAILED_NOTHING_TO_RECOVER:
             state_description = "Swap failed, nothing was locked to recover"
+        elif bid.state == BidStates.XMR_SWAP_FAILED_EARNEST_BURN_UNPAID:
+            state_description = "Swap failed, the bidder didn't pay the earnest burn"
 
     if state_description == "":
         if bid.state == BidStates.SWAP_TIMEDOUT:

@@ -8,16 +8,32 @@
 
 import hashlib
 
-from basicswap.basicswap_util import AutomationOverrideOptions
-from basicswap.chainparams import Coins
+from basicswap.basicswap_util import AutomationOverrideOptions, BidStates
+from basicswap.chainparams import Coins, chainparams
 from basicswap.oracles import priceCoin
 from basicswap.util import ensure, zeroIfNone
 
 EARNEST_BURN_TAG = b"bsx_earnest_burn"
 DEFAULT_MAX_MULTIPLE = 2.0
 DEFAULT_PART_FLOOR_USD = 0.1
+# Bids' worth of completed swaps one failed swap cancels
+FAILED_SWAP_WEIGHT = 3
+# An unpaid earnest burn's weight, in place of FAILED_SWAP_WEIGHT
+UNPAID_BURN_WEIGHT = 1
+# Completed swaps worth less than a bid / VALUE_WINDOW don't count toward it
+VALUE_WINDOW = 10
 # Blocks searched again each pass, so a reorg that moves the burn is seen
 RESCAN_DEPTH = 3
+REPUTATION_CAP = 10
+# A bidder's reputation per USD decade of swap value, kept when its bids are pruned
+REPUTATION_COLUMNS = (
+    "reputation_usd_under_10",
+    "reputation_usd_under_100",
+    "reputation_usd_under_1k",
+    "reputation_usd_under_10k",
+    "reputation_usd_under_100k",
+    "reputation_usd_over_100k",
+)
 
 
 class BurnTooSmall(ValueError):
@@ -31,14 +47,91 @@ def burnHash(bid_id: bytes, kbvf: bytes) -> bytes:
     return hashlib.sha256(EARNEST_BURN_TAG + kbvf + bid_id).digest()
 
 
-def isWaived(identity) -> bool:
+def usdValue(prices: dict, coin_type: int, amount: int) -> float | None:
+    price_coin: int = priceCoin(coin_type)
+    if price_coin not in prices:
+        return None
+    exp: int = chainparams[Coins(price_coin)]["decimal_places"]
+    return amount / (10**exp) * float(prices[price_coin])
+
+
+def failureWeight(state) -> int:
+    if state == BidStates.XMR_SWAP_FAILED_EARNEST_BURN_UNPAID:
+        return UNPAID_BURN_WEIGHT
+    return FAILED_SWAP_WEIGHT
+
+
+def coversBid(prices: dict, history: list, bid_usd: float) -> bool:
+    """Whether completed swaps worth at least bid_usd / VALUE_WINDOW add up to bid_usd,
+    plus failureWeight x bid_usd for each failed swap.
+
+    history: (coin, amount, state) of each finished swap."""
+    total: float = 0.0
+    failed_weight: int = 0
+    for coin_type, amount, state in history:
+        if state != BidStates.SWAP_COMPLETED:
+            failed_weight += failureWeight(state)
+            continue
+        value = usdValue(prices, coin_type, amount)
+        if value is not None and value * VALUE_WINDOW >= bid_usd:
+            total += value
+    return total >= bid_usd * (1 + failed_weight)
+
+
+def usdDecade(value: float) -> int:
+    decade: int = 0
+    while decade < len(REPUTATION_COLUMNS) - 1 and value >= 10 ** (decade + 1):
+        decade += 1
+    return decade
+
+
+def swapUsdValue(swap_client, offer, bid) -> float | None:
+    coin: int = swap_client.bidAmountCoin(
+        offer.swap_type, offer.coin_from, offer.coin_to
+    )
+    prices: dict = swap_client.lookupFiatRates([priceCoin(coin)], refresh=False)
+    return usdValue(prices, coin, bid.amount)
+
+
+def updateReputation(
+    identity, value: float, completed: bool, failed_weight: int = FAILED_SWAP_WEIGHT
+) -> None:
+    column: str = REPUTATION_COLUMNS[usdDecade(value)]
+    reputation: int = zeroIfNone(getattr(identity, column))
+    if completed:
+        reputation = min(reputation + 1, REPUTATION_CAP)
+    else:
+        reputation = max(reputation - failed_weight, -REPUTATION_CAP)
+    setattr(identity, column, reputation)
+
+
+def reputationCovers(identity, bid_usd: float) -> bool:
     if identity is None:
         return False
-    if identity.automation_override == AutomationOverrideOptions.ALWAYS_ACCEPT:
-        return True
-    return zeroIfNone(identity.num_sent_bids_successful) > zeroIfNone(
-        identity.num_sent_bids_failed
+    return (
+        sum(
+            zeroIfNone(getattr(identity, column))
+            for column in REPUTATION_COLUMNS[usdDecade(bid_usd) :]
+        )
+        > 0
     )
+
+
+def isWaived(swap_client, identity, bid, offer, cursor) -> bool:
+    if (
+        identity is not None
+        and identity.automation_override == AutomationOverrideOptions.ALWAYS_ACCEPT
+    ):
+        return True
+    history: list = swap_client.getBidderSwapHistory(bid.bid_addr, cursor)
+    coins = {priceCoin(offer.coin_from)} | {priceCoin(row[0]) for row in history}
+    prices: dict = swap_client.lookupFiatRates(
+        sorted(coins), refresh=swap_client._price_fetch_running
+    )
+    bid_usd = usdValue(prices, offer.coin_from, bid.amount)
+    if bid_usd is None or bid_usd <= 0:
+        return False
+    return coversBid(prices, history, bid_usd) or reputationCovers(identity, bid_usd)
 
 
 def lockFees(ci_a, fee_rate: int) -> int:

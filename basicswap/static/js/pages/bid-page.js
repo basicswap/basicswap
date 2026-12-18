@@ -18,7 +18,7 @@ const BidPage = {
   coinTo: null,
   previousStateInd: null,
 
-  INACTIVE_STATES: [8, 17, 18, 19, 21, 22, 23, 25, 31, 36, 38, 41], // Completed, Failed variants, Timed-out, Abandoned, Error, Rejected, Expired
+  INACTIVE_STATES: [8, 17, 18, 19, 21, 22, 23, 25, 31, 36, 38, 41, 43], // Completed, Failed variants, Timed-out, Abandoned, Error, Rejected, Expired
 
   DELAYING_STATE: 20,
 
@@ -47,6 +47,7 @@ const BidPage = {
     'Bid Failed, swiped, mercy unused': 'Swap failed. A keyshare was sent but could not be used. Check the event log for details',
     'Bid Failed': 'Swap failed. Check events for details',
     'Bid Failed, nothing to recover': 'Swap failed, nothing was locked to recover',
+    'Bid Failed, earnest burn not paid': 'Swap failed, the bidder didn\'t pay the earnest burn',
     'Bid Delaying': 'Brief delay between swap steps to ensure network propagation',
     'Bid Timed-out': 'Swap timed out waiting for the other party',
     'Bid Abandoned': 'Swap was manually abandoned. The node no longer processes it, and nothing is refunded automatically',
@@ -180,7 +181,8 @@ const BidPage = {
     33: { phase: 'failed', order: 89, label: 'Failed' },          // BID_AACCEPT_FAIL
     34: { phase: 'negotiation', order: 0.4, label: 'Negotiation' }, // CONNECT_REQ_SENT
     41: { phase: 'failed', order: 94.5, label: 'Failed' },        // XMR_SWAP_FAILED_NOTHING_TO_RECOVER
-    42: { phase: 'accepted', order: 5.4, label: 'Accepted' }      // XMR_SWAP_EARNEST_BURN_WAIT
+    42: { phase: 'accepted', order: 5.4, label: 'Accepted' },     // XMR_SWAP_EARNEST_BURN_WAIT
+    43: { phase: 'failed', order: 94.6, label: 'Failed' }         // XMR_SWAP_FAILED_EARNEST_BURN_UNPAID
   },
 
   init: function(bidId, bidStateInd, createdAtTimestamp, stateTimeTimestamp, options) {
@@ -244,6 +246,7 @@ const BidPage = {
       'Script tx redeemed': 13, 'Script pre-refund tx in chain': 14,
       'Scriptless tx redeemed': 15, 'Scriptless tx recovered': 16,
       'Failed, nothing to recover': 41,
+      'Failed, earnest burn not paid': 43,
       'Failed, refunded': 17, 'Failed, swiped': 18, 'Failed': 19,
       'Delaying': 20, 'Timed-out': 21, 'Abandoned': 22, 'Error': 23,
       'Rejected': 25, 'Exchanged script lock tx sigs msg': 27,

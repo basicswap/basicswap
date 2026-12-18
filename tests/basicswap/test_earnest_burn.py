@@ -4,12 +4,19 @@
 # Distributed under the MIT software license, see the accompanying
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
 
+import sqlite3
 import unittest
 from types import SimpleNamespace
 
 import basicswap.earnest_burn as earnest_burn
 from basicswap.basicswap import BasicSwap
-from basicswap.basicswap_util import AutomationOverrideOptions, TxStates, TxTypes
+from basicswap.basicswap_util import (
+    AutomationOverrideOptions,
+    BidStates,
+    SwapTypes,
+    TxStates,
+    TxTypes,
+)
 from basicswap.chainparams import Coins
 from basicswap.contrib.test_framework.messages import (
     COutPoint,
@@ -17,7 +24,7 @@ from basicswap.contrib.test_framework.messages import (
     CTxIn,
     CTxOutPart,
 )
-from basicswap.db import SwapTx
+from basicswap.db import KnownIdentity, SwapTx
 from basicswap.interface.btc.btc import BTCInterface
 from basicswap.interface.part.part import PARTInterface
 from basicswap.messages_npb import (
@@ -140,41 +147,322 @@ class TestBurnTx(unittest.TestCase):
 
 
 class TestWaiver(unittest.TestCase):
-    def identity(self, **kwargs):
-        values = {
-            "automation_override": AutomationOverrideOptions.DEFAULT,
-            "num_sent_bids_successful": None,
-            "num_sent_bids_failed": None,
-        }
-        values.update(kwargs)
-        return SimpleNamespace(**values)
+    PRICES = {int(Coins.BTC): 50000.0, int(Coins.XMR): 200.0}
 
-    def test_a_burn_is_waived_for_always_accept_or_more_successes_than_failures(self):
-        self.assertFalse(earnest_burn.isWaived(None))
-        self.assertFalse(earnest_burn.isWaived(self.identity()))
-        self.assertTrue(
-            earnest_burn.isWaived(
-                self.identity(
-                    automation_override=AutomationOverrideOptions.ALWAYS_ACCEPT
-                )
-            )
+    def btc(self, usd: float) -> int:
+        return int(usd / 50000.0 * 10**8)
+
+    def waived(self, history, bid_usd, identity=None, prices=None) -> bool:
+        swap_client = SimpleNamespace(
+            getBidderSwapHistory=lambda bid_addr, cursor: history,
+            lookupFiatRates=lambda coins, refresh: (
+                self.PRICES if prices is None else prices
+            ),
+            _price_fetch_running=False,
         )
-        self.assertTrue(
-            earnest_burn.isWaived(
-                self.identity(num_sent_bids_successful=2, num_sent_bids_failed=1)
-            )
+        bid = SimpleNamespace(bid_addr="addr", amount=self.btc(bid_usd))
+        offer = SimpleNamespace(coin_from=Coins.BTC)
+        return earnest_burn.isWaived(swap_client, identity, bid, offer, None)
+
+    def swaps(
+        self, count: int, usd: float, state: BidStates = BidStates.SWAP_COMPLETED
+    ) -> list:
+        return [(Coins.BTC, self.btc(usd), state)] * count
+
+    def test_usd_value_uses_the_coins_decimals_and_needs_a_price(self):
+        self.assertAlmostEqual(
+            earnest_burn.usdValue(self.PRICES, Coins.BTC, self.btc(500)), 500, places=2
         )
-        self.assertFalse(
-            earnest_burn.isWaived(
-                self.identity(num_sent_bids_successful=1, num_sent_bids_failed=1)
-            )
+        self.assertEqual(
+            earnest_burn.usdValue(self.PRICES, Coins.XMR, 5 * 10**12), 1000
         )
-        self.assertFalse(
-            earnest_burn.isWaived(
-                self.identity(
-                    automation_override=AutomationOverrideOptions.NEVER_ACCEPT
-                )
+        self.assertIsNone(earnest_burn.usdValue(self.PRICES, Coins.LTC, 10**8))
+
+    def test_swaps_from_a_tenth_of_the_bid_up_add_up_to_cover_it(self):
+        cases = (
+            (self.swaps(2, 90000), 100000, True),
+            (self.swaps(1, 100000), 100000, True),
+            (self.swaps(1, 100000), 5000000, False),
+            (self.swaps(1000, 100), 100000, False),
+            (self.swaps(1, 10000), 99000, False),
+            (self.swaps(10, 10000), 99000, True),
+            (self.swaps(10, 10000), 100000, True),
+            (self.swaps(20, 5000), 99000, False),
+            (
+                self.swaps(3, 100000)
+                + self.swaps(1, 50, state=BidStates.XMR_SWAP_FAILED),
+                100000,
+                False,
+            ),
+            (
+                self.swaps(2, 90000)
+                + self.swaps(1, 50, state=BidStates.XMR_SWAP_FAILED),
+                100000,
+                False,
+            ),
+            (
+                self.swaps(4, 100000)
+                + self.swaps(1, 50, state=BidStates.XMR_SWAP_FAILED),
+                100000,
+                True,
+            ),
+            (
+                self.swaps(2, 100000)
+                + self.swaps(
+                    1, 50, state=BidStates.XMR_SWAP_FAILED_EARNEST_BURN_UNPAID
+                ),
+                100000,
+                True,
+            ),
+            ([(Coins.LTC, 10**10, BidStates.SWAP_COMPLETED)], 100, False),
+        )
+        for history, bid_usd, covered in cases:
+            self.assertEqual(
+                earnest_burn.coversBid(self.PRICES, history, bid_usd),
+                covered,
+                (len(history), bid_usd),
             )
+
+    def test_a_burn_is_waived_for_always_accept_or_swaps_covering_the_bid(self):
+        self.assertFalse(self.waived([], 500))
+        always = KnownIdentity(
+            automation_override=AutomationOverrideOptions.ALWAYS_ACCEPT
+        )
+        self.assertTrue(self.waived([], 500, identity=always))
+        never = KnownIdentity(
+            automation_override=AutomationOverrideOptions.NEVER_ACCEPT
+        )
+        self.assertFalse(self.waived([], 500, identity=never))
+
+        history = self.swaps(1, 500)
+        self.assertTrue(self.waived(history, 500))
+        self.assertTrue(self.waived(history, 150))
+        self.assertFalse(self.waived(history, 5000))
+        self.assertFalse(self.waived(history, 500, prices={}))
+        self.assertFalse(self.waived(history, 500, prices={int(Coins.BTC): 0.0}))
+
+
+class TestReputation(unittest.TestCase):
+    def identity(self, **counters) -> KnownIdentity:
+        return KnownIdentity(**counters)
+
+    def record(self, swaps) -> KnownIdentity:
+        identity = self.identity()
+        for usd, completed in swaps:
+            earnest_burn.updateReputation(identity, usd, completed)
+        return identity
+
+    def test_usd_decades(self):
+        for usd, decade in (
+            (0.5, 0),
+            (9.99, 0),
+            (10, 1),
+            (999, 2),
+            (1000, 3),
+            (99999, 4),
+            (100000, 5),
+            (10**9, 5),
+        ):
+            self.assertEqual(earnest_burn.usdDecade(usd), decade, usd)
+
+    def test_a_decade_counter_rises_by_one_to_ten_and_falls_by_three_to_minus_ten(self):
+        identity = self.record([(50000, True)] * 12)
+        self.assertEqual(identity.reputation_usd_under_100k, 10)
+        self.assertIsNone(identity.reputation_usd_under_10k)
+        identity = self.record([(50000, True), (50000, False)])
+        self.assertEqual(identity.reputation_usd_under_100k, -2)
+        identity = self.record([(500, False)] * 5)
+        self.assertEqual(identity.reputation_usd_under_1k, -10)
+
+    def test_the_bids_decade_and_those_above_must_sum_above_zero(self):
+        cases = (
+            ([(10000, True)], 99000, True),
+            ([(90000, True)] * 2, 100000, False),
+            ([(100000, True)], 5000000, True),
+            ([(50000, True)] * 3 + [(50000, False)], 50000, False),
+            ([(50000, True), (50, False)], 50000, True),
+            ([(50000, True)], 50, True),
+            ([(50, True)] * 10, 50000, False),
+            ([], 50, False),
+        )
+        for swaps, bid_usd, covered in cases:
+            self.assertEqual(
+                earnest_burn.reputationCovers(self.record(swaps), bid_usd),
+                covered,
+                (swaps[:1], len(swaps), bid_usd),
+            )
+
+    def test_a_burn_is_waived_when_history_or_the_counters_cover_the_bid(self):
+        btc = 10**8
+        prices = {int(Coins.BTC): 50000.0}
+        history = [(Coins.BTC, btc, BidStates.SWAP_COMPLETED)]
+        swap_client = SimpleNamespace(
+            getBidderSwapHistory=lambda bid_addr, cursor: history,
+            lookupFiatRates=lambda coins, refresh: prices,
+            _price_fetch_running=False,
+        )
+        bid = SimpleNamespace(bid_addr="addr", amount=btc)
+        offer = SimpleNamespace(coin_from=Coins.BTC)
+        identity = self.identity(num_sent_bids_successful=5, num_sent_bids_failed=0)
+
+        self.assertTrue(earnest_burn.isWaived(swap_client, identity, bid, offer, None))
+        history.clear()
+        self.assertFalse(earnest_burn.isWaived(swap_client, identity, bid, offer, None))
+        identity.reputation_usd_over_100k = 1
+        self.assertTrue(earnest_burn.isWaived(swap_client, identity, bid, offer, None))
+        identity.reputation_usd_over_100k = None
+        identity.reputation_usd_under_100k = -2
+        history.append((Coins.BTC, btc, BidStates.SWAP_COMPLETED))
+        self.assertTrue(earnest_burn.isWaived(swap_client, identity, bid, offer, None))
+        self.assertFalse(earnest_burn.reputationCovers(None, 50000))
+
+    def swapClient(self, prices: dict) -> SimpleNamespace:
+        swap_client = SimpleNamespace(
+            scriptless_coins=[Coins.XMR],
+            coins_without_segwit=[Coins.DOGE],
+            evm_contract_coins=[],
+            lookupFiatRates=lambda coins, refresh: prices,
+            getTime=lambda: 1,
+            rows={},
+        )
+        swap_client.is_reverse_ads_bid = lambda a, b: BasicSwap.is_reverse_ads_bid(
+            swap_client, a, b
+        )
+        swap_client.bidAmountCoin = lambda *a: BasicSwap.bidAmountCoin(swap_client, *a)
+        swap_client.queryOne = lambda table, cursor, query: swap_client.rows.get(
+            query["address"]
+        )
+        swap_client.add = lambda row, cursor, upsert: swap_client.rows.update(
+            {row.address: row}
+        )
+        return swap_client
+
+    def test_a_bids_amount_is_in_coin_to_only_for_reverse_adaptor_sig_bids(self):
+        sc = self.swapClient({})
+        for swap_type, coin_from, coin_to, coin in (
+            (SwapTypes.XMR_SWAP, Coins.BTC, Coins.XMR, Coins.BTC),
+            (SwapTypes.XMR_SWAP, Coins.XMR, Coins.BTC, Coins.BTC),
+            (SwapTypes.XMR_SWAP, Coins.DOGE, Coins.XMR, Coins.XMR),
+            (SwapTypes.SELLER_FIRST, Coins.DOGE, Coins.BTC, Coins.DOGE),
+        ):
+            self.assertEqual(
+                BasicSwap.bidAmountCoin(
+                    sc, int(swap_type), int(coin_from), int(coin_to)
+                ),
+                coin,
+                (swap_type, coin_from, coin_to),
+            )
+
+    def test_a_finished_bid_updates_the_bidders_counter_in_its_coins_usd_decade(self):
+        sc = self.swapClient({int(Coins.BTC): 50000.0})
+        reverse = SimpleNamespace(
+            swap_type=SwapTypes.XMR_SWAP,
+            coin_from=Coins.XMR,
+            coin_to=Coins.BTC,
+            addr_from="offerer",
+        )
+        sc.getOffer = lambda offer_id, cursor: reverse
+        bid = SimpleNamespace(offer_id=b"", bid_addr="bidder", amount=10**8)
+        for state in (BidStates.SWAP_COMPLETED, BidStates.SWAP_COMPLETED):
+            bid.state = state
+            BasicSwap.updateIdentityBidState(sc, None, bid)
+        bidder, offerer = sc.rows["bidder"], sc.rows["offerer"]
+        self.assertEqual(bidder.num_sent_bids_successful, 2)
+        self.assertEqual(bidder.reputation_usd_under_100k, 2)
+        self.assertEqual(offerer.num_recv_bids_successful, 2)
+        self.assertIsNone(offerer.reputation_usd_under_100k)
+
+        bid.state = BidStates.XMR_SWAP_FAILED
+        BasicSwap.updateIdentityBidState(sc, None, bid)
+        self.assertEqual(bidder.reputation_usd_under_100k, -1)
+
+        sc.lookupFiatRates = lambda coins, refresh: {}
+        BasicSwap.updateIdentityBidState(sc, None, bid)
+        self.assertEqual(bidder.num_sent_bids_failed, 2)
+        self.assertEqual(bidder.reputation_usd_under_100k, -1)
+
+    def test_an_unpaid_burn_fails_only_the_bidder_and_a_timeout_counts_for_neither(
+        self,
+    ):
+        sc = self.swapClient({int(Coins.BTC): 50000.0})
+        sc.getOffer = lambda offer_id, cursor: SimpleNamespace(
+            swap_type=SwapTypes.XMR_SWAP,
+            coin_from=Coins.BTC,
+            coin_to=Coins.XMR,
+            addr_from="offerer",
+        )
+        bid = SimpleNamespace(
+            offer_id=b"", bid_addr="bidder", amount=10**8, state=BidStates.SWAP_TIMEDOUT
+        )
+        BasicSwap.updateIdentityBidState(sc, None, bid)
+        bidder, offerer = sc.rows["bidder"], sc.rows["offerer"]
+        self.assertIsNone(bidder.num_sent_bids_failed)
+        self.assertIsNone(bidder.reputation_usd_under_100k)
+        self.assertIsNone(offerer.num_recv_bids_failed)
+
+        bid.state = BidStates.XMR_SWAP_FAILED_EARNEST_BURN_UNPAID
+        BasicSwap.updateIdentityBidState(sc, None, bid)
+        self.assertEqual(bidder.num_sent_bids_failed, 1)
+        self.assertEqual(bidder.reputation_usd_under_100k, -1)
+        self.assertIsNone(offerer.num_recv_bids_failed)
+
+
+class TestUnpaidBurnTimeout(unittest.TestCase):
+    def test_an_offerer_bid_owing_a_burn_fails_unpaid_and_others_time_out(self):
+        db = sqlite3.connect(":memory:")
+        for table in (
+            "bids (bid_id, active_ind, state, state_time, was_received)",
+            "bidstates (state_id, can_timeout)",
+            "eventlog (event_id, linked_type, linked_id, event_type)",
+            "evm_signed_txs (record_id, bid_id, kind, state)",
+            "xmr_swaps (bid_id, earnest_burn)",
+        ):
+            db.execute(f"CREATE TABLE {table}")
+        db.executemany(
+            "INSERT INTO bidstates VALUES (?, 1)",
+            [
+                (int(BidStates.BID_ACCEPTED),),
+                (int(BidStates.XMR_SWAP_EARNEST_BURN_WAIT),),
+            ],
+        )
+        bids = {
+            b"burn wait": (BidStates.XMR_SWAP_EARNEST_BURN_WAIT, 1, True),
+            b"owes burn": (BidStates.BID_ACCEPTED, 1, True),
+            b"owes none": (BidStates.BID_ACCEPTED, 1, False),
+            b"bidder's": (BidStates.BID_ACCEPTED, 0, True),
+        }
+        for bid_id, (state, was_received, owes_burn) in bids.items():
+            db.execute(
+                "INSERT INTO bids VALUES (?, 1, ?, 0, ?)",
+                (bid_id, int(state), was_received),
+            )
+            db.execute("INSERT INTO xmr_swaps VALUES (?, ?)", (bid_id, owes_burn))
+
+        ended = {}
+        sc = SimpleNamespace(
+            _is_locked=False,
+            _sc_lock_tx_timeout=60,
+            _sc_lock_tx_mempool_timeout=60,
+            log=StubLog(),
+            getTime=lambda: 10**6,
+            openDB=lambda: db.cursor(),
+            closeDB=lambda cursor: None,
+            timeoutBid=lambda bid_id, cursor: ended.update(
+                {bid_id: BidStates.SWAP_TIMEDOUT}
+            ),
+            deactivateBidForReason=lambda bid_id, state, cursor: ended.update(
+                {bid_id: state}
+            ),
+        )
+        BasicSwap.checkAcceptedBids(sc)
+        self.assertEqual(
+            ended,
+            {
+                b"burn wait": BidStates.XMR_SWAP_FAILED_EARNEST_BURN_UNPAID,
+                b"owes burn": BidStates.XMR_SWAP_FAILED_EARNEST_BURN_UNPAID,
+                b"owes none": BidStates.SWAP_TIMEDOUT,
+                b"bidder's": BidStates.SWAP_TIMEDOUT,
+            },
         )
 
 

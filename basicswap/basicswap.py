@@ -3692,12 +3692,13 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     old_value = zeroIfNone(identity_stats.num_sent_bids_successful)
                     identity_stats.num_sent_bids_successful = old_value + 1
             elif bid.state in failed_swap_states:
-                if is_offer_creator:
-                    old_value = zeroIfNone(identity_stats.num_recv_bids_failed)
-                    identity_stats.num_recv_bids_failed = old_value + 1
-                else:
+                if not is_offer_creator:
                     old_value = zeroIfNone(identity_stats.num_sent_bids_failed)
                     identity_stats.num_sent_bids_failed = old_value + 1
+                # An unpaid earnest burn is the bidder's failure, not the offerer's
+                elif bid.state != BidStates.XMR_SWAP_FAILED_EARNEST_BURN_UNPAID:
+                    old_value = zeroIfNone(identity_stats.num_recv_bids_failed)
+                    identity_stats.num_recv_bids_failed = old_value + 1
             elif bid.state == BidStates.BID_REJECTED:
                 if is_offer_creator:
                     old_value = zeroIfNone(identity_stats.num_recv_bids_rejected)
@@ -3705,6 +3706,16 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 else:
                     old_value = zeroIfNone(identity_stats.num_sent_bids_rejected)
                     identity_stats.num_sent_bids_rejected = old_value + 1
+            completed: bool = bid.state == BidStates.SWAP_COMPLETED
+            if not is_offer_creator and (completed or bid.state in failed_swap_states):
+                value = earnest_burn.swapUsdValue(self, offer, bid)
+                if value is not None:
+                    earnest_burn.updateReputation(
+                        identity_stats,
+                        value,
+                        completed,
+                        earnest_burn.failureWeight(bid.state),
+                    )
             self.add(identity_stats, cursor, upsert=True)
 
     def getPreFundedTx(
@@ -3970,14 +3981,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 pass  # No prevouts are locked
 
             # Update identity stats
-            if bid.state in (
-                BidStates.BID_ERROR,
-                BidStates.XMR_SWAP_FAILED_REFUNDED,
-                BidStates.XMR_SWAP_FAILED_SWIPED,
-                BidStates.XMR_SWAP_FAILED,
-                BidStates.XMR_SWAP_FAILED_NOTHING_TO_RECOVER,
-                BidStates.SWAP_COMPLETED,
-            ):
+            if bid.state == BidStates.SWAP_COMPLETED or bid.state in failed_swap_states:
                 self.updateIdentityBidState(use_cursor, bid)
 
         finally:
@@ -7984,7 +7988,9 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 identity = self.queryOne(
                     KnownIdentity, use_cursor, {"address": bid.bid_addr}
                 )
-                xmr_swap.earnest_burn = not earnest_burn.isWaived(identity)
+                xmr_swap.earnest_burn = not earnest_burn.isWaived(
+                    self, identity, bid, offer, use_cursor
+                )
                 if xmr_swap.earnest_burn:
                     burn_tx = SwapTx(
                         bid_id=bid_id,
@@ -12521,7 +12527,9 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
 
         try:
             query_str = (
-                "SELECT b.bid_id FROM bids AS b, bidstates AS s "
+                "SELECT b.bid_id, b.state, b.was_received,"
+                + " (SELECT x.earnest_burn FROM xmr_swaps AS x WHERE x.bid_id = b.bid_id)"
+                + " FROM bids AS b, bidstates AS s "
                 + "WHERE b.active_ind = 1 AND s.state_id = b.state "
                 + " AND s.can_timeout AND b.state_time + (CASE WHEN EXISTS(SELECT event_id FROM eventlog WHERE linked_type = :event_linked_type AND linked_id = b.bid_id AND event_type = :tx_mempool_event_type) THEN :tx_mempool_grace_period ELSE :tx_grace_period END) <= :now "
                 + " AND NOT EXISTS(SELECT event_id FROM eventlog WHERE linked_type = :event_linked_type AND linked_id = b.bid_id AND event_type IN (:tx_sent_event_type, :itx_sent_event_type, :evm_lock_sent_event_type))"
@@ -12548,7 +12556,19 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 },
             )
             for row in q:
-                bid_id = row[0]
+                bid_id, state, was_received, owes_earnest_burn = row
+                if state == BidStates.XMR_SWAP_EARNEST_BURN_WAIT or (
+                    state == BidStates.BID_ACCEPTED
+                    and was_received
+                    and owes_earnest_burn
+                ):
+                    self.log.info(
+                        f"Bid {self.log.id(bid_id)} failed, earnest burn not paid."
+                    )
+                    self.deactivateBidForReason(
+                        bid_id, BidStates.XMR_SWAP_FAILED_EARNEST_BURN_UNPAID, cursor
+                    )
+                    continue
                 self.log.info(f"Timing out bid {self.log.id(bid_id)}.")
                 self.timeoutBid(bid_id, cursor)
 
@@ -19834,27 +19854,60 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         finally:
             self.closeDB(cursor, commit=False)
 
-    def getSentSwapOutcomes(self, offer_addr: str) -> dict[str, tuple[int, int]]:
-        """Successful and failed swaps of each of our bid addresses with offers from offer_addr."""
+    def bidAmountCoin(self, swap_type: int, coin_from: int, coin_to: int) -> int:
+        """The coin a bid's amount is in: reverse adaptor-sig bids store their amounts swapped."""
+        if swap_type == SwapTypes.XMR_SWAP and self.is_reverse_ads_bid(
+            Coins(coin_from), Coins(coin_to)
+        ):
+            return coin_to
+        return coin_from
+
+    def getBidderSwapHistory(
+        self, bid_addr: str, cursor
+    ) -> list[tuple[int, int, bool]]:
+        """(coin, amount, state) of each finished swap on a bid received from bid_addr."""
+        failed = {f"failed_{i}": int(s) for i, s in enumerate(failed_swap_states)}
+        failed_params: str = ", ".join(":" + k for k in failed)
+        rows = cursor.execute(
+            f"""SELECT o.swap_type, o.coin_from, o.coin_to, b.amount, b.state FROM bids AS b
+               JOIN offers AS o ON o.offer_id = b.offer_id
+               WHERE b.was_received = 1 AND b.bid_addr = :bid_addr
+               AND (b.state = :completed OR b.state IN ({failed_params}))""",
+            {
+                "bid_addr": bid_addr,
+                "completed": int(BidStates.SWAP_COMPLETED),
+                **failed,
+            },
+        ).fetchall()
+        return [
+            (self.bidAmountCoin(swap_type, coin_from, coin_to), amount, state)
+            for swap_type, coin_from, coin_to, amount, state in rows
+        ]
+
+    def getSentSwapHistory(self, offer_addr: str) -> dict[str, list]:
+        """(coin, amount, state) of each finished swap of each of our bid addresses
+        on offers from offer_addr."""
         failed = {f"failed_{i}": int(s) for i, s in enumerate(failed_swap_states)}
         failed_params: str = ", ".join(":" + k for k in failed)
         cursor = self.openDB()
         try:
             rows = cursor.execute(
-                f"""SELECT b.bid_addr,
-                     SUM(CASE WHEN b.state = :completed THEN 1 ELSE 0 END),
-                     SUM(CASE WHEN b.state IN ({failed_params}) THEN 1 ELSE 0 END)
-                   FROM bids AS b
+                f"""SELECT b.bid_addr, o.swap_type, o.coin_from, o.coin_to, b.amount, b.state FROM bids AS b
                    JOIN offers AS o ON o.offer_id = b.offer_id
                    WHERE b.was_sent = 1 AND o.addr_from = :offer_addr
-                   GROUP BY b.bid_addr""",
+                   AND (b.state = :completed OR b.state IN ({failed_params}))""",
                 {
                     "offer_addr": offer_addr,
                     "completed": int(BidStates.SWAP_COMPLETED),
                     **failed,
                 },
             ).fetchall()
-            return {row[0]: (row[1], row[2]) for row in rows}
+            history: dict[str, list] = {}
+            for bid_addr, swap_type, coin_from, coin_to, amount, state in rows:
+                history.setdefault(bid_addr, []).append(
+                    (self.bidAmountCoin(swap_type, coin_from, coin_to), amount, state)
+                )
+            return history
         finally:
             self.closeDB(cursor, commit=False)
 
