@@ -13,9 +13,15 @@ import os
 from dataclasses import dataclass, replace
 from typing import Callable, List, Optional
 
-from .basicswap_util import BidStates, PRICE_TRADING_MAX_AGE, SwapTypes
+from .basicswap_util import (
+    BidStates,
+    knownIdentityRefusal,
+    PRICE_TRADING_MAX_AGE,
+    SwapTypes,
+)
 from .bidplanner import (
     apply_limit,
+    AUTO_ACCEPT_KNOWN_ONLY,
     classify_offers,
     compute_limit_rate,
     Excluded,
@@ -31,7 +37,7 @@ from .bidplanner import (
     REASON_OVER_LIMIT,
 )
 from .protocols import evm_xmr_swap_1
-from .util import ensure
+from .util import ensure, zeroIfNone
 
 ANCHOR_MARKET: str = "market"
 ANCHOR_BEST: str = "best"
@@ -497,6 +503,25 @@ def getMarketRate(swap_client, coin_from, coin_to) -> Optional[int]:
         return None
 
 
+def knownToMakers(swap_client, offers) -> frozenset:
+    """Maker addresses whose known-bidders-only offers would auto-accept this node's bids."""
+    rv = set()
+    for addr in {
+        o.addr_from for o in offers if o.auto_accept_type == AUTO_ACCEPT_KNOWN_ONLY
+    }:
+        identity = swap_client.getIdentity(addr)
+        # The maker's sent counts for our bid address mirror our recv counts for it.
+        if identity is not None and (
+            knownIdentityRefusal(
+                zeroIfNone(identity.num_recv_bids_successful),
+                zeroIfNone(identity.num_recv_bids_failed),
+            )
+            is None
+        ):
+            rv.add(addr)
+    return frozenset(rv)
+
+
 def planMultiBid(
     swap_client,
     coin_from,
@@ -506,7 +531,6 @@ def planMultiBid(
     anchor: str = ANCHOR_MARKET,
     slip_percent: float = DEFAULT_SLIP_PERCENT,
     max_bids: int = DEFAULT_MAX_BIDS,
-    allow_known_only: bool = False,
     allow_self_bids: bool = False,
     manual_offers: Optional[List[bytes]] = None,
     spend_max: bool = False,
@@ -546,7 +570,7 @@ def planMultiBid(
     candidates, excluded = classify_offers(
         offers,
         require_auto_accept=True,
-        allow_known_only=allow_known_only,
+        known_to_makers=knownToMakers(swap_client, offers),
         allow_own_offers=include_own,
         now=swap_client.getTime(),
     )

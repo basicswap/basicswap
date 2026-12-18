@@ -340,6 +340,14 @@ def strAutomationOverrideOption(option):
     return "Unknown"
 
 
+def knownIdentityRefusal(num_successful: int, num_failed: int) -> str | None:
+    if num_successful < 1:
+        return "Bidder has too few successful swaps"
+    if num_successful <= num_failed:
+        return "Bidder has too many failed swaps"
+    return None
+
+
 class VisibilityOverrideOptions(IntEnum):
     DEFAULT = 0
     HIDE = 1
