@@ -105,6 +105,9 @@ class FakeXmr(XMRInterface):
             return None
         return {"txid": lock[0].hex(), "amount": amount, "height": 10}
 
+    def seenTxB(self, kbv, Kbs, amount, restore_height):
+        return False
+
     def findPendingBLockTx(self, kbv, Kbs):
         lock = self.ledger.locks.get(self._addr(kbv, Kbs))
         return None if lock is None else lock[0]
@@ -139,6 +142,9 @@ class FakeNode:
     headerSignedVersions = BasicSwap.headerSignedVersions
     headerSignedForPeers = BasicSwap.headerSignedForPeers
     ensureHeaderSigned = BasicSwap.ensureHeaderSigned
+    seenLockB = BasicSwap.seenLockB
+    holdLateCompletion = BasicSwap.holdLateCompletion
+    lateCompletionOutcome = BasicSwap.lateCompletionOutcome
     _sc_lock_release_min_margin = RELEASE_MARGIN
     _evm_xmr_lock_wait = LOCK_WAIT
 
@@ -238,6 +244,18 @@ class FakeNode:
 
     def countBidEvents(self, bid, event_type, cursor):
         return self.events.count(event_type)
+
+    def rateCheckLink(self, offer, cursor):
+        return None, None
+
+    def logBidEventOnChange(self, bid_id, event_type, msg, outcome, cursor):
+        self.events.append(event_type)
+
+    def noteLateLock(self, *args):
+        pass
+
+    def noteLateRelease(self, *args):
+        pass
 
     def getBLockMinMargin(self, ci_to):
         return B_LOCK_MARGIN
@@ -510,7 +528,7 @@ class EvmXmrDriverTest(unittest.TestCase):
         evm, xmr, ledger = self._locked()
 
         self.anvil.warp(LOCK_DURATION - 30)
-        self.assertEqual(xmr.step(), BidStates.XMR_SWAP_SCRIPT_COIN_LOCKED)
+        self.assertEqual(xmr.step(), BidStates.XMR_SWAP_NOSCRIPT_COIN_LOCKED)
         self.anvil.warp(60)
         self.assertEqual(xmr.step(), BidStates.XMR_SWAP_LOCK_RELEASED)
         self.assertEqual(xmr.step(), BidStates.XMR_SWAP_SCRIPT_TX_REDEEMED)
@@ -701,7 +719,7 @@ class EvmXmrDriverTest(unittest.TestCase):
         self.assertEqual(evm.step(), BidStates.XMR_SWAP_LOCK_RELEASED)
         # setReady is in the latest block, below the XMR side's confirmed height
         xmr._eth.blocks_confirmed = 2
-        self.assertEqual(xmr.step(), BidStates.XMR_SWAP_SCRIPT_COIN_LOCKED)
+        self.assertEqual(xmr.step(), BidStates.XMR_SWAP_NOSCRIPT_COIN_LOCKED)
 
         # A reorg drops setReady and a hostile EVM side refunds before timeout1
         self.anvil.rpc.request("evm_revert", [snapshot])
@@ -735,6 +753,55 @@ class EvmXmrDriverTest(unittest.TestCase):
         with self.assertRaisesRegex(TemporaryError, "EVM lock receipt not available"):
             xmr.step()
         self.assertEqual(ledger.locks, {})
+
+    def _late(self, node, market):
+        """Treat the bid as late, judged at market["drift"] against a reference of 0."""
+        data = {
+            "rate_check": {"tweak": 0.0, "drift": 1.0},
+            "late_drift": {node._store[Bid].bid_id.hex(): 0.0},
+        }
+        node.rateCheckLink = lambda offer, cursor: (SimpleNamespace(), data)
+        node.offerMarketDrift = lambda offer, bid: market["drift"]
+
+    def test_19_late_lock_held_then_refunded(self):
+        evm, xmr, ledger = self._locked()
+        self._late(evm, {"drift": 10.0})
+        self.assertEqual(evm.step(), BidStates.XMR_SWAP_NOSCRIPT_COIN_LOCKED)
+        for _ in range(3):
+            self.assertEqual(evm.step(), BidStates.XMR_SWAP_NOSCRIPT_COIN_LOCKED)
+        self.assertIn(ActionTypes.SEND_EVM_LOCK_READY, [a for a, _ in evm.actions])
+
+        # From timeout1 - 2 margins the hold refunds
+        self.anvil.warp(LOCK_DURATION - 2 * RELEASE_MARGIN)
+        self.assertEqual(evm.step(), BidStates.XMR_SWAP_FAILED_REFUNDED)
+        self.assertEqual(xmr.step(), BidStates.XMR_SWAP_FAILED_REFUNDED)
+        self.assertEqual(list(ledger.spends.values()), ["xmr_xmr_wallet"])
+
+    def test_20_late_lock_released_when_the_market_returns(self):
+        evm, xmr, ledger = self._locked()
+        market = {"drift": 10.0}
+        self._late(evm, market)
+        self.assertEqual(evm.step(), BidStates.XMR_SWAP_NOSCRIPT_COIN_LOCKED)
+        self.assertEqual(evm.step(), BidStates.XMR_SWAP_NOSCRIPT_COIN_LOCKED)
+        market["drift"] = 0.5
+        self.assertEqual(evm.step(), BidStates.XMR_SWAP_LOCK_RELEASED)
+
+    def test_21_late_release_claim_held_until_timeout3(self):
+        evm, xmr, ledger = self._released()
+        self._late(xmr, {"drift": 10.0})
+        self.assertEqual(xmr.step(), BidStates.XMR_SWAP_LOCK_RELEASED)
+        self.assertEqual(xmr.step(), BidStates.XMR_SWAP_LOCK_RELEASED)
+        self.assertEqual(xmr._eth.listWalletTransactions(), [])
+
+        # From timeout3 the claim isn't held
+        self.anvil.warp(3 * LOCK_DURATION - RELEASE_MARGIN // 2)
+        self.assertEqual(xmr.step(), BidStates.XMR_SWAP_LOCK_RELEASED)
+        self.assertEqual(xmr._eth.listWalletTransactions(), [])
+        self.anvil.warp(RELEASE_MARGIN)
+        self.assertEqual(xmr.step(), BidStates.XMR_SWAP_SCRIPT_TX_REDEEMED)
+        self.assertEqual(evm.step(), BidStates.XMR_SWAP_SCRIPT_TX_REDEEMED)
+        self.assertEqual(evm.step(), BidStates.XMR_SWAP_NOSCRIPT_TX_REDEEMED)
+        self.assertEqual(list(ledger.spends.values()), ["evm_xmr_wallet"])
 
 
 class EvmXmrFactoryDriverTest(EvmXmrDriverTest):

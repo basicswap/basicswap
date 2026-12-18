@@ -192,6 +192,10 @@ class CoinInterface:
     def knownWalletSeed(self) -> bool:
         return not self._unknown_wallet_seed
 
+    def seenTxB(self, kbv, Kbs, cb_swap_value: int, restore_height: int) -> bool:
+        # findTxB finds the lock in the pool, or once mined for coins that watch blocks
+        return False
+
     def chainparams(self):
         return chainparams[self.coin_type()]
 

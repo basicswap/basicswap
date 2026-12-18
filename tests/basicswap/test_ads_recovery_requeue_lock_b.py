@@ -121,7 +121,7 @@ def make_check_state_client(ci, bid, xmr_swap):
     sc.ci = lambda coin: ci
     sc.add = lambda obj, cursor, upsert=False: sc.saved.append(obj)
     sc.setTxBlockInfoFromHeight = lambda ci_, tx, height: None
-    sc.findTxB = lambda ci_, xmr_swap_, bid_, cursor, was_sent: False
+    sc.findTxB = lambda ci_, xmr_swap_, bid_, cursor, was_sent: (False, False)
     sc.countQueuedActions = lambda cursor, bid_id, action_type: 0
     sc.haveDebugInd = lambda bid_id, ind: False
     return sc

@@ -735,22 +735,22 @@ class Test(unittest.TestCase):
         ci.findTxB = lambda *args, **kwargs: lookups.pop(0)
 
         lookups.append(found)
-        self.assertTrue(sc.findTxB(ci, xmr_swap, bid, None, False))
+        self.assertTrue(sc.findTxB(ci, xmr_swap, bid, None, False)[0])
         self.assertEqual(bid.xmr_b_lock_tx.chain_height, 100)
 
         lookups.append(None)
-        self.assertTrue(sc.findTxB(ci, xmr_swap, bid, None, False))
+        self.assertTrue(sc.findTxB(ci, xmr_swap, bid, None, False)[0])
         self.assertEqual(bid.xmr_b_lock_tx.chain_height, 0)
         lookups.append(None)
-        self.assertFalse(sc.findTxB(ci, xmr_swap, bid, None, False))
+        self.assertFalse(sc.findTxB(ci, xmr_swap, bid, None, False)[0])
 
         lookups.append(dict(found, height=103))
-        self.assertTrue(sc.findTxB(ci, xmr_swap, bid, None, False))
+        self.assertTrue(sc.findTxB(ci, xmr_swap, bid, None, False)[0])
         self.assertEqual(bid.xmr_b_lock_tx.chain_height, 103)
 
         # Replaced by an output of another amount
         lookups.append(dict(found, value=amount_to - 1))
-        self.assertTrue(sc.findTxB(ci, xmr_swap, bid, None, False))
+        self.assertTrue(sc.findTxB(ci, xmr_swap, bid, None, False)[0])
         self.assertEqual(bid.xmr_b_lock_tx.chain_height, 0)
 
     def test_lock_release_waits_for_a_lock_tx_b_that_left_the_chain(self):
@@ -830,6 +830,186 @@ class Test(unittest.TestCase):
         sc.sendXmrBidLockRelease(bid.bid_id, None)
         self.assertEqual(sent, ["bid_addr"])
         self.assertEqual(bid.state, int(BidStates.XMR_SWAP_LOCK_RELEASED))
+
+    @staticmethod
+    def _late_client():
+        from types import SimpleNamespace
+        from basicswap.basicswap_util import PRICE_TRADING_MAX_AGE
+        from basicswap.util import TemporaryError
+
+        sc = BasicSwap.__new__(BasicSwap)
+        sc.fp = None
+        sc.log = BSXLogger("test")
+        sc.now = 1_000_000
+        sc.getTime = lambda: sc.now
+        sc.events = []
+        sc.logBidEvent = lambda bid_id, event_type, msg, cursor: sc.events.append(msg)
+        sc.logBidEventOnChange = (
+            lambda bid_id, event_type, msg, outcome, cursor: sc.events.append(msg)
+        )
+        sc.actions = []
+        sc.createActionInSession = lambda delay, action, bid_id, cursor: (
+            sc.actions.append(action)
+        )
+        sc.updateDB = lambda *args, **kwargs: None
+        sc.data = {"rate_check": {"tweak": 0.0, "drift": 1.0}}
+        sc.rateCheckLink = lambda offer, cursor: (SimpleNamespace(data=None), sc.data)
+        # None: a stale read; recent: the last price is within LATE_PRICE_WAIT_SECONDS
+        sc.market = {"drift": 0.0, "recent": True, "last": 0.0}
+        sc._last_price_fetch_done = 0
+
+        def drift(offer, bid, max_age=PRICE_TRADING_MAX_AGE):
+            if sc.market["drift"] is not None:
+                sc.market["last"] = sc.market["drift"]
+                return sc.market["drift"]
+            if max_age > PRICE_TRADING_MAX_AGE and sc.market["recent"]:
+                return sc.market["last"]
+            raise TemporaryError("no recent price")
+
+        sc.offerMarketDrift = drift
+        offer = Offer(
+            offer_id=secrets.token_bytes(28),
+            coin_from=int(Coins.PART),
+            coin_to=int(Coins.BTC),
+        )
+        bid = Bid(bid_id=secrets.token_bytes(28), state_time=sc.now)
+        return sc, offer, bid
+
+    def test_late_hold_lasts_until_the_market_returns(self):
+        from basicswap.basicswap_util import ActionTypes
+
+        sc, offer, bid = self._late_client()
+        sc.data["late_drift"] = {bid.bid_id.hex(): 0.0}
+        action = ActionTypes.SEND_XMR_LOCK_RELEASE
+        for i in range(120):
+            sc.now += 60
+            sc.market["drift"] = None if i % 2 else 10.0
+            self.assertTrue(sc.holdLateCompletion(offer, bid, action, None))
+        self.assertEqual(sc.actions, [action] * 120)
+        self.assertTrue(all(m.endswith("Holding") for m in sc.events))
+
+        sc.market["drift"] = 0.5
+        self.assertFalse(sc.holdLateCompletion(offer, bid, action, None))
+
+    def test_late_hold_ends_when_prices_are_gone(self):
+        import time
+        from basicswap.basicswap_util import ActionTypes
+
+        sc, offer, bid = self._late_client()
+        sc.data["late_drift"] = {bid.bid_id.hex(): 0.0}
+        action = ActionTypes.SEND_XMR_LOCK_RELEASE
+        sc.market["drift"] = None
+        self.assertTrue(sc.holdLateCompletion(offer, bid, action, None))
+        # Only a fresh price completes
+        self.assertTrue(sc.events[-1].endswith("Retrying"))
+
+        # Only stale until a fetch comes back without prices
+        sc.market["recent"] = False
+        self.assertTrue(sc.holdLateCompletion(offer, bid, action, None))
+        sc._last_price_fetch_done = int(time.time())
+        self.assertFalse(sc.holdLateCompletion(offer, bid, action, None))
+        # Where the lock is first seen an outage decides nothing
+        self.assertEqual(
+            sc.lateCompletionOutcome(offer, bid, sc.data, False)[0], "Retrying"
+        )
+
+    def test_late_lock(self):
+        from types import SimpleNamespace
+        from basicswap.basicswap_util import ActionTypes
+
+        sc, offer, bid = self._late_client()
+        key = bid.bid_id.hex()
+        ci_a = SimpleNamespace(
+            coin_type=lambda: Coins.PART, blocks_confirmed=2, ticker=lambda: "PART"
+        )
+        ci_b = SimpleNamespace(
+            coin_type=lambda: Coins.BTC,
+            blocks_confirmed=1,
+            ticker=lambda: "BTC",
+            watch_blocks_for_scripts=lambda: False,
+        )
+        sc.coin_clients = {Coins.PART: {"chain_height": 102}, Coins.BTC: {}}
+        seen = {"b": True}
+
+        def note():
+            sc.noteLateLock(offer, bid, ci_a, 100, ci_b, lambda: seen["b"], None)
+
+        # Seen inside the grace
+        sc.now += 15 * 60
+        note()
+        sc.coin_clients[Coins.PART]["chain_height"] = 103
+        note()
+        self.assertNotIn("late_drift", sc.data)
+
+        # Gone again, so late from here
+        seen["b"] = False
+        note()
+        self.assertEqual(sc.data["late_drift"], {key: 0.0})
+
+        # First seen at a good rate: final, a later move doesn't hold the release
+        seen["b"] = True
+        sc.market["drift"] = -2.0
+        note()
+        self.assertIsNone(sc.data["late_drift"][key])
+        sc.market["drift"] = 10.0
+        self.assertFalse(
+            sc.holdLateCompletion(offer, bid, ActionTypes.SEND_XMR_LOCK_RELEASE, None)
+        )
+
+    def test_late_lock_found_only_once_mined(self):
+        from types import SimpleNamespace
+
+        sc, offer, bid = self._late_client()
+        ci_a = SimpleNamespace(
+            coin_type=lambda: Coins.PART, blocks_confirmed=2, ticker=lambda: "PART"
+        )
+        ci_b = SimpleNamespace(
+            coin_type=lambda: Coins.BCH,
+            blocks_confirmed=1,
+            ticker=lambda: "BCH",
+            watch_blocks_for_scripts=lambda: True,
+        )
+        sc.coin_clients = {
+            Coins.PART: {"chain_height": 103},
+            Coins.BCH: {"chain_height": 500},
+        }
+        sc.now += 15 * 60
+
+        def note():
+            sc.noteLateLock(offer, bid, ci_a, 100, ci_b, lambda: False, None)
+
+        note()
+        note()
+        self.assertNotIn("late_drift", sc.data)
+        sc.coin_clients[Coins.BCH]["chain_height"] = 501
+        note()
+        self.assertEqual(sc.data["late_drift"], {bid.bid_id.hex(): 0.0})
+
+    def test_offer_market_drift_follows_the_bid_direction(self):
+        from types import SimpleNamespace
+
+        sc = BasicSwap.__new__(BasicSwap)
+        sc.fp = None
+        sc._price_fetch_running = True
+        sc.getRateSources = lambda: [("source", "name", True)]
+        # PART doubled against BTC since the rate was agreed
+        sc.lookupFiatRates = lambda coins, **kwargs: {
+            Coins.PART: 2.0,
+            Coins.BTC: 100.0,
+        }
+        sc.ci = lambda coin: SimpleNamespace(COIN=lambda: 10**8)
+        offer = Offer(coin_from=int(Coins.PART), coin_to=int(Coins.BTC))
+        part, btc = 100 * 10**8, 1 * 10**8
+
+        offer.bid_reversed = False
+        self.assertAlmostEqual(
+            sc.offerMarketDrift(offer, Bid(amount=part, amount_to=btc)), 100.0
+        )
+        # A reverse bid's amounts are stored from the bidder's side
+        offer.bid_reversed = True
+        self.assertAlmostEqual(
+            sc.offerMarketDrift(offer, Bid(amount=btc, amount_to=part)), 100.0
+        )
 
     def test_compare_fee_rates(self):
         # compareFeeRates must accept every fee feeForVSize can produce
