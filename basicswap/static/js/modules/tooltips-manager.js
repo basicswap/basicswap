@@ -14,7 +14,7 @@ const TooltipManager = (function() {
             this.debug = false;
             this.tooltipData = new WeakMap();
             this.resources = {};
-            this.creationQueue = [];
+            this.creationQueue = new Map();
             this.batchSize = 5;
             this.isProcessingQueue = false;
 
@@ -51,7 +51,14 @@ const TooltipManager = (function() {
                 this.performPeriodicCleanup(true);
             }
 
-            this.creationQueue.push({ element, content, options });
+            this.creationQueue.set(element, { content, options });
+            if (this.creationQueue.size > this.maxTooltips) {
+                for (const queued of this.creationQueue.keys()) {
+                    if (!queued.isConnected) {
+                        this.creationQueue.delete(queued);
+                    }
+                }
+            }
 
             if (!this.isProcessingQueue) {
                 this.processCreationQueue();
@@ -61,20 +68,25 @@ const TooltipManager = (function() {
         }
 
         processCreationQueue() {
-            if (this.creationQueue.length === 0) {
+            if (this.creationQueue.size === 0) {
                 this.isProcessingQueue = false;
                 return;
             }
 
             this.isProcessingQueue = true;
-            const batch = this.creationQueue.splice(0, this.batchSize);
+            const batch = [];
+            for (const [element, { content, options }] of this.creationQueue) {
+                batch.push({ element, content, options });
+                if (batch.length >= this.batchSize) break;
+            }
+            batch.forEach(({ element }) => this.creationQueue.delete(element));
 
             CleanupManager.requestAnimationFrame(() => {
                 batch.forEach(({ element, content, options }) => {
                     this.createTooltipSync(element, content, options);
                 });
 
-                if (this.creationQueue.length > 0) {
+                if (this.creationQueue.size > 0) {
                     CleanupManager.setTimeout(() => {
                         this.processCreationQueue();
                     }, 0);
@@ -199,24 +211,6 @@ const TooltipManager = (function() {
 
                     element.setAttribute('data-tooltip-trigger-id', tooltipId);
                     tooltipInstanceMap.set(element, tippyInstance[0]);
-
-                    const resourceId = CleanupManager.registerResource(
-                        'tooltip',
-                        { element, instance: tippyInstance[0] },
-                        (resource) => {
-                            try {
-                                if (resource.instance && resource.instance.destroy) {
-                                    resource.instance.destroy();
-                                }
-                                if (resource.element) {
-                                    resource.element.removeAttribute('data-tooltip-trigger-id');
-                                    resource.element.removeAttribute('aria-describedby');
-                                }
-                            } catch (e) {
-                                console.warn('Error destroying tooltip during cleanup:', e);
-                            }
-                        }
-                    );
 
                     return tippyInstance[0];
                 }
@@ -812,7 +806,7 @@ const TooltipManager = (function() {
             this.log('Disposing TooltipManager');
 
             try {
-                this.creationQueue = [];
+                this.creationQueue.clear();
                 this.isProcessingQueue = false;
 
                 this.cleanup();

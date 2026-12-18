@@ -1,9 +1,9 @@
 const CleanupManager = (function() {
     const state = {
         eventListeners: [],
-        timeouts: [],
+        timeouts: new Set(),
         intervals: [],
-        animationFrames: [],
+        animationFrames: new Set(),
         resources: new Map(),
         debug: false,
         memoryOptimizationInterval: null
@@ -29,8 +29,11 @@ const CleanupManager = (function() {
         },
 
         setTimeout: function(callback, delay) {
-            const id = window.setTimeout(callback, delay);
-            state.timeouts.push(id);
+            const id = window.setTimeout(() => {
+                state.timeouts.delete(id);
+                callback();
+            }, delay);
+            state.timeouts.add(id);
             log(`Created timeout ${id} with ${delay}ms delay`);
             return id;
         },
@@ -43,8 +46,11 @@ const CleanupManager = (function() {
         },
 
         requestAnimationFrame: function(callback) {
-            const id = window.requestAnimationFrame(callback);
-            state.animationFrames.push(id);
+            const id = window.requestAnimationFrame((timestamp) => {
+                state.animationFrames.delete(id);
+                callback(timestamp);
+            });
+            state.animationFrames.add(id);
             log(`Requested animation frame ${id}`);
             return id;
         },
@@ -74,10 +80,8 @@ const CleanupManager = (function() {
         },
 
         clearTimeout: function(id) {
-            const index = state.timeouts.indexOf(id);
-            if (index !== -1) {
+            if (state.timeouts.delete(id)) {
                 window.clearTimeout(id);
-                state.timeouts.splice(index, 1);
                 log(`Cleared timeout ${id}`);
             }
         },
@@ -92,10 +96,8 @@ const CleanupManager = (function() {
         },
 
         cancelAnimationFrame: function(id) {
-            const index = state.animationFrames.indexOf(id);
-            if (index !== -1) {
+            if (state.animationFrames.delete(id)) {
                 window.cancelAnimationFrame(id);
-                state.animationFrames.splice(index, 1);
                 log(`Cancelled animation frame ${id}`);
             }
         },
@@ -142,8 +144,8 @@ const CleanupManager = (function() {
             state.timeouts.forEach(id => {
                 window.clearTimeout(id);
             });
-            const count = state.timeouts.length;
-            state.timeouts = [];
+            const count = state.timeouts.size;
+            state.timeouts.clear();
             log(`Cleared all timeouts (${count})`);
         },
 
@@ -160,8 +162,8 @@ const CleanupManager = (function() {
             state.animationFrames.forEach(id => {
                 window.cancelAnimationFrame(id);
             });
-            const count = state.animationFrames.length;
-            state.animationFrames = [];
+            const count = state.animationFrames.size;
+            state.animationFrames.clear();
             log(`Cancelled all animation frames (${count})`);
         },
 
@@ -201,9 +203,9 @@ const CleanupManager = (function() {
         clearAll: function() {
             const counts = {
                 listeners: state.eventListeners.length,
-                timeouts: state.timeouts.length,
+                timeouts: state.timeouts.size,
                 intervals: state.intervals.length,
-                animationFrames: state.animationFrames.length,
+                animationFrames: state.animationFrames.size,
                 resources: state.resources.size
             };
 
@@ -220,14 +222,14 @@ const CleanupManager = (function() {
         getResourceCounts: function() {
             return {
                 listeners: state.eventListeners.length,
-                timeouts: state.timeouts.length,
+                timeouts: state.timeouts.size,
                 intervals: state.intervals.length,
-                animationFrames: state.animationFrames.length,
+                animationFrames: state.animationFrames.size,
                 resources: state.resources.size,
                 total: state.eventListeners.length +
-                      state.timeouts.length +
+                      state.timeouts.size +
                       state.intervals.length +
-                      state.animationFrames.length +
+                      state.animationFrames.size +
                       state.resources.size
             };
         },
