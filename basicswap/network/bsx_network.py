@@ -1190,7 +1190,6 @@ class BSXNetwork:
 
     def threadSmsgSendQueue(self) -> None:
         while not self.delay_event.is_set():
-            self._smsg_send_event.clear()
             try:
                 self.processSmsgSendQueue()
             except Exception as e:
@@ -1200,6 +1199,7 @@ class BSXNetwork:
             self._smsg_send_event.wait(self.check_smsg_send_queue_seconds)
 
     def processSmsgSendQueue(self) -> None:
+        self._smsg_send_event.clear()
         cursor = self.openDB()
         try:
             rows = list(
@@ -1207,6 +1207,8 @@ class BSXNetwork:
             )
         finally:
             self.closeDB(cursor, commit=False)
+        # Swap messages go before offers, keeping the queued order within each
+        rows.sort(key=lambda row: row.linked_type == Concepts.OFFER)
         # A failed message holds back the later ones linked to the same offer or bid
         held = set()
         for row in rows:
@@ -1216,6 +1218,9 @@ class BSXNetwork:
                 continue
             if not self.sendQueuedSmsg(row):
                 held.add((row.linked_type, row.linked_id))
+            # A message queued meanwhile restarts the pass, so it can go ahead of the offers left
+            if self._smsg_send_event.is_set():
+                return
 
     def getSmsgDifficultyAt(self, smsg_timestamp: int) -> int:
         # As particld's own send queue: the difficulty at the message's time, the tip's for a later time
