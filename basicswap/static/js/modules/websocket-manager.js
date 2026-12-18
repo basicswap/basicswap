@@ -95,7 +95,8 @@ const WebSocketManager = (function() {
                     return false;
                 }
 
-                ws = new WebSocket(`ws://${window.location.hostname}:${wsPort}`);
+                const proto = window.location.protocol === 'https:' ? 'wss' : 'ws';
+                ws = new WebSocket(`${proto}://${window.location.hostname}:${wsPort}`);
                 setupEventHandlers();
 
                 const timeoutFn = () => {
