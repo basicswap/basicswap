@@ -9636,9 +9636,16 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                                 raise TemporaryError(
                                     "Debug: Waiting for Coin B Lock Tx"
                                 )
-                            txid_str = ci_from.publishTx(
-                                xmr_swap.a_lock_refund_spend_tx
-                            )
+                            try:
+                                txid_str = ci_from.publishTx(
+                                    xmr_swap.a_lock_refund_spend_tx
+                                )
+                            except Exception as e:
+                                if not ci_from.isTxExistsError(str(e)):
+                                    raise
+                                txid_str = ci_from.getTxid(
+                                    xmr_swap.a_lock_refund_spend_tx
+                                ).hex()
                             self.logBidEvent(
                                 bid.bid_id,
                                 EventLogTypes.LOCK_TX_A_REFUND_SPEND_TX_PUBLISHED,
@@ -9710,7 +9717,16 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                                 raise TemporaryError(
                                     "Debug: BID_DONT_SPEND_COIN_A_LOCK_REFUND2"
                                 )
-                            txid = ci_from.publishTx(xmr_swap.a_lock_refund_swipe_tx)
+                            try:
+                                txid = ci_from.publishTx(
+                                    xmr_swap.a_lock_refund_swipe_tx
+                                )
+                            except Exception as e:
+                                if not ci_from.isTxExistsError(str(e)):
+                                    raise
+                                txid = ci_from.getTxid(
+                                    xmr_swap.a_lock_refund_swipe_tx
+                                ).hex()
                             self.logBidEvent(
                                 bid.bid_id,
                                 EventLogTypes.LOCK_TX_A_REFUND_SWIPE_TX_PUBLISHED,
