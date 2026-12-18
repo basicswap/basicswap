@@ -2397,26 +2397,23 @@ def js_electrum_discover(self, url_split, post_string, is_json) -> bytes:
                     srv["online"] = latency is not None
     else:
         try:
-            from .interface.electrumx import ElectrumServer
+            temp_server = swap_client.createElectrumBackend(
+                coin_type, max_servers=1
+            ).getServer()
+            try:
+                temp_server.connect()
+                current_server = temp_server.get_current_server_info()
+                discovered_servers = temp_server.discover_peers()
 
-            temp_server = ElectrumServer(
-                coin_name,
-                log=swap_client.log,
-                cert_pins=swap_client.getElectrumCertPins(),
-            )
-            temp_server.connect()
-            current_server = temp_server.get_current_server_info()
-            discovered_servers = temp_server.discover_peers()
-
-            if do_ping and discovered_servers:
-                for srv in discovered_servers[:10]:
-                    latency = temp_server.ping_server(
-                        srv["host"], srv["port"], srv.get("ssl", True)
-                    )
-                    srv["latency_ms"] = latency
-                    srv["online"] = latency is not None
-
-            temp_server.disconnect()
+                if do_ping and discovered_servers:
+                    for srv in discovered_servers[:10]:
+                        latency = temp_server.ping_server(
+                            srv["host"], srv["port"], srv.get("ssl", True)
+                        )
+                        srv["latency_ms"] = latency
+                        srv["online"] = latency is not None
+            finally:
+                temp_server.shutdown()
         except Exception as e:
             return bytes(
                 json.dumps(

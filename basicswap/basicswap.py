@@ -1372,34 +1372,31 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             )
         return self._electrum_cert_pins
 
-    def _initElectrumBackend(self, coin, interface) -> bool:
+    def createElectrumBackend(self, coin, max_servers: int | None = None):
         from .interface.electrumx import DEFAULT_MAX_ELECTRUM_SERVERS
         from .wallet_backend import ElectrumBackend
 
-        try:
-            proxy_host = self.tor_proxy_host if self.use_tor_proxy else None
-            proxy_port = self.tor_proxy_port if self.use_tor_proxy else None
-
-            clearnet_servers = self.coin_clients[coin].get(
-                "electrum_clearnet_servers", None
-            )
-            onion_servers = self.coin_clients[coin].get("electrum_onion_servers", None)
-            max_servers = self.coin_clients[coin].get(
+        cc = self.coin_clients[coin]
+        if max_servers is None:
+            max_servers = cc.get(
                 "max_electrum_servers",
                 self.settings.get("max_electrum_servers", DEFAULT_MAX_ELECTRUM_SERVERS),
             )
+        return ElectrumBackend(
+            coin,
+            self.log,
+            clearnet_servers=cc.get("electrum_clearnet_servers", None),
+            onion_servers=cc.get("electrum_onion_servers", None),
+            chain=self.chain,
+            proxy_host=self.tor_proxy_host if self.use_tor_proxy else None,
+            proxy_port=self.tor_proxy_port if self.use_tor_proxy else None,
+            cert_pins=self.getElectrumCertPins(),
+            max_servers=max_servers,
+        )
 
-            backend = ElectrumBackend(
-                coin,
-                self.log,
-                clearnet_servers=clearnet_servers,
-                onion_servers=onion_servers,
-                chain=self.chain,
-                proxy_host=proxy_host,
-                proxy_port=proxy_port,
-                cert_pins=self.getElectrumCertPins(),
-                max_servers=max_servers,
-            )
+    def _initElectrumBackend(self, coin, interface) -> bool:
+        try:
+            backend = self.createElectrumBackend(coin)
             interface.setBackend(backend)
             ticker = interface.ticker() if hasattr(interface, "ticker") else str(coin)
             self.log.info(
@@ -3011,26 +3008,8 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             cc = self.coin_clients[coin_type]
             ci = cc.get("interface")
             if not ci or not hasattr(ci, "_backend") or ci._backend is None:
-                from basicswap.wallet_backend import ElectrumBackend
-
                 self.log.info(f"[Sweep {coin_name}] Connecting to electrum server...")
-
-                proxy_host = self.tor_proxy_host if self.use_tor_proxy else None
-                proxy_port = self.tor_proxy_port if self.use_tor_proxy else None
-
-                clearnet_servers = cc.get("electrum_clearnet_servers", None)
-                onion_servers = cc.get("electrum_onion_servers", None)
-
-                backend = ElectrumBackend(
-                    coin_type,
-                    self.log,
-                    clearnet_servers=clearnet_servers,
-                    onion_servers=onion_servers,
-                    chain=self.chain,
-                    proxy_host=proxy_host,
-                    proxy_port=proxy_port,
-                    cert_pins=self.getElectrumCertPins(),
-                )
+                backend = self.createElectrumBackend(coin_type, max_servers=1)
             else:
                 backend = ci._backend
 
