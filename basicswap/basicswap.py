@@ -842,6 +842,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
 
         self.swaps_in_progress = dict()
         self._activate_retry = set()
+        self._activate_failed = set()
         self._redeem_published_at = dict()
 
         self.threads = []
@@ -1076,11 +1077,11 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 "last_height_checked_" + coin_name, cursor, 0
             )
             try:
-                block_check_min_time = self.getIntKV(
-                    "block_check_min_time_" + coin_name, cursor
+                block_check_min_height = self.getIntKV(
+                    "block_check_min_height_" + coin_name, cursor
                 )
             except Exception as e:  # noqa: F841
-                block_check_min_time = 0xFFFFFFFFFFFFFFFF
+                block_check_min_height = 0xFFFFFFFFFFFFFFFF
         finally:
             self.closeDB(cursor)
 
@@ -1103,7 +1104,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             "watched_outputs": [],
             "watched_scripts": [],
             "last_height_checked": last_height_checked,
-            "block_check_min_time": block_check_min_time,
+            "block_check_min_height": block_check_min_height,
             "use_segwit": chain_client_settings.get("use_segwit", default_segwit),
             "use_csv": chain_client_settings.get("use_csv", default_csv),
             "core_version_group": chain_client_settings.get("core_version_group", 0),
@@ -1761,7 +1762,6 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         _, _ = self.getLockedState()
 
         # Re-load in-progress bids
-        self.waitForElectrumHeaders()
         self.loadFromDB()
 
         # Catch offer fills missed while the node was down
@@ -3777,7 +3777,6 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         coin_to = Coins(offer.coin_to)
 
         reverse_bid: bool = self.is_reverse_ads_bid(offer.coin_from, offer.coin_to)
-        ci_from = self.ci(offer.coin_to if reverse_bid else offer.coin_from)
         ci_to = self.ci(offer.coin_from if reverse_bid else offer.coin_to)
 
         if offer.swap_type == SwapTypes.EVM_XMR_SWAP:
@@ -3797,15 +3796,9 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 and bid.xmr_a_lock_tx.chain_height
             ):
                 if not bid.xmr_b_lock_tx or not bid.xmr_b_lock_tx.txid:
-                    chain_a_block_header = ci_from.getBlockHeaderFromHeight(
-                        bid.xmr_a_lock_tx.chain_height
-                    )
-                    chain_b_block_header = ci_to.getBlockHeaderAt(
-                        chain_a_block_header["time"]
-                    )
                     dest_script = ci_to.getPkDest(xmr_swap.pkbs)
                     self.setLastHeightCheckedStart(
-                        ci_to.coin_type(), chain_b_block_header["height"], cursor
+                        ci_to.coin_type(), bid.chain_b_height_start, cursor
                     )
                     self.addWatchedScript(
                         ci_to.coin_type(),
@@ -3838,16 +3831,9 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 and bid.participate_tx
                 and bid.participate_tx.txid is None
             ):
-                if bid.initiate_tx and bid.initiate_tx.chain_height:
-                    chain_a_block_header = ci_from.getBlockHeaderFromHeight(
-                        bid.initiate_tx.chain_height
-                    )
-                    chain_b_block_header = ci_to.getBlockHeaderAt(
-                        chain_a_block_header["time"]
-                    )
-                    self.setLastHeightCheckedStart(
-                        coin_to, chain_b_block_header["height"], cursor
-                    )
+                self.setLastHeightCheckedStart(
+                    coin_to, bid.chain_b_height_start, cursor
+                )
                 self.addWatchedScript(
                     coin_to,
                     bid.bid_id,
@@ -4011,6 +3997,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         self.log.info("Loading data from db")
         self.swaps_in_progress.clear()
         self._activate_retry.clear()
+        self._activate_failed.clear()
         bid_cursor = None
         try:
             cursor = self.openDB()
@@ -4032,31 +4019,26 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         try:
             self.activateBid(cursor, bid)
             self._activate_retry.discard(bid.bid_id)
+            self._activate_failed.discard(bid.bid_id)
         except Exception as ex:
+            # The bid and its queued actions stay as they are until it activates
+            self.swaps_in_progress.pop(bid.bid_id, None)
             if self.isBidTransientError(bid.bid_id, ex, cursor):
-                # The bid and its queued actions stay as they are until it activates
-                self.swaps_in_progress.pop(bid.bid_id, None)
                 self._activate_retry.add(bid.bid_id)
                 self.log.warning(
                     f"Activating bid {self.log.id(bid.bid_id)} failed, will retry: {ex}"
                 )
                 return
             self._activate_retry.discard(bid.bid_id)
+            self._activate_failed.add(bid.bid_id)
             self.logException(f"Failed to activate bid! Error: {ex}")
             self.logEvent(
                 Concepts.BID,
                 bid.bid_id,
                 EventLogTypes.ERROR,
-                "Failed to activate",
+                f"Failed to activate: {ex}",
                 cursor,
             )
-            try:
-                bid.setState(BidStates.BID_ERROR)
-
-                offer = self.queryOne(Offer, cursor, {"offer_id": bid.offer_id})
-                self.deactivateBid(cursor, offer, bid)
-            except Exception as ex:
-                self.logException(f"Further error deactivating: {ex}")
 
     def retryBidActivation(self) -> None:
         try:
@@ -4069,21 +4051,6 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 self.activateBidOrRetry(cursor, bid)
         finally:
             self.closeDB(cursor)
-
-    def waitForElectrumHeaders(self, timeout: int = 60) -> None:
-        # Activating a bid reads verified headers, which exist after a coin's first sync
-        end = time.time() + timeout
-        for c in self.activeCoins():
-            if self.coin_clients[c]["connection_type"] != "electrum":
-                continue
-            ci = self.ci(c)
-            while not ci.electrumHeadersSynced():
-                if time.time() >= end or self.delay_event.is_set():
-                    self.log.warning(
-                        f"{ci.coin_name()} headers not synced yet, bids that need them activate once they are."
-                    )
-                    return
-                self.delay_event.wait(1)
 
     def getActiveBidMsgValidTime(self) -> int:
         return self.SMSG_SECONDS_IN_HOUR * 48
@@ -9085,15 +9052,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             )
             ci = self.ci(offer.coin_to)
             if ci.watch_blocks_for_scripts() is True:
-                chain_a_block_header = self.ci(
-                    offer.coin_from
-                ).getBlockHeaderFromHeight(bid.initiate_tx.chain_height)
-                chain_b_block_header = self.ci(offer.coin_to).getBlockHeaderAt(
-                    chain_a_block_header["time"]
-                )
-                self.setLastHeightCheckedStart(
-                    offer.coin_to, chain_b_block_header["height"]
-                )
+                self.setLastHeightCheckedStart(offer.coin_to, bid.chain_b_height_start)
                 self.addWatchedScript(
                     offer.coin_to,
                     bid_id,
@@ -9109,8 +9068,6 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         if tx_height < 1:
             tx_height = self.lookupChainHeight(coin_type)
 
-        block_header = ci.getBlockHeaderFromHeight(tx_height)
-        block_time = block_header["time"]
         cc = self.coin_clients[coin_type]
         if (
             len(cc["watched_outputs"]) == 0
@@ -9118,13 +9075,13 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             and len(cc["watched_scripts"]) == 0
         ):
             cc["last_height_checked"] = tx_height
-            cc["block_check_min_time"] = block_time
-            self.setIntKV("block_check_min_time_" + coin_name, block_time, cursor)
+            cc["block_check_min_height"] = tx_height
+            self.setIntKV("block_check_min_height_" + coin_name, tx_height, cursor)
             self.log.debug(f"Start checking {coin_name} chain at height {tx_height}")
         elif cc["last_height_checked"] > tx_height:
             cc["last_height_checked"] = tx_height
-            cc["block_check_min_time"] = block_time
-            self.setIntKV("block_check_min_time_" + coin_name, block_time, cursor)
+            cc["block_check_min_height"] = tx_height
+            self.setIntKV("block_check_min_height_" + coin_name, tx_height, cursor)
             self.log.debug(
                 f"Rewind {coin_name} chain last height checked to {tx_height}"
             )
@@ -10107,19 +10064,9 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                         )
                         # bid.setState(BidStates.SWAP_DELAYING)
                     elif ci_to.watch_blocks_for_scripts():
-                        chain_a_block_header = ci_from.getBlockHeaderFromHeight(
-                            bid.xmr_a_lock_tx.chain_height
-                        )
-                        block_time = chain_a_block_header["time"]
-                        chain_b_block_header = ci_to.getBlockHeaderAt(block_time)
-                        self.log.debug(
-                            "chain a block_time {}, chain b block height {}".format(
-                                block_time, chain_b_block_header["height"]
-                            )
-                        )
                         dest_script = ci_to.getPkDest(xmr_swap.pkbs)
                         self.setLastHeightCheckedStart(
-                            ci_to.coin_type(), chain_b_block_header["height"], cursor
+                            ci_to.coin_type(), bid.chain_b_height_start, cursor
                         )
                         self.addWatchedScript(
                             ci_to.coin_type(),
@@ -12000,7 +11947,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
 
         chain_blocks = ci.getChainHeight()
         last_height_checked: int = c["last_height_checked"]
-        block_check_min_time: int = c["block_check_min_time"]
+        block_check_min_height: int = c["block_check_min_height"]
         self.log.debug(
             f"{ci.ticker()} chain_blocks, last_height_checked {chain_blocks} {last_height_checked}."
         )
@@ -12037,7 +11984,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     self.logException(f"getblock error {e}")
                     break
 
-            if block_check_min_time > block["time"] or last_height_checked < 1:
+            if block["height"] <= block_check_min_height or last_height_checked < 1:
                 pass
             elif not self.haveCheckedPrevBlock(ci, c, block):
                 last_height_checked -= 1
@@ -12466,6 +12413,13 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
 
             for row in rows:
                 action_id, action_type, linked_id = row
+                if (
+                    linked_id in self._activate_retry
+                    or linked_id in self._activate_failed
+                ):
+                    # Nothing watches the swap until its bid activates
+                    retry_action_ids.append(action_id)
+                    continue
                 accepting_bid: bool = False
                 try:
                     if action_type == ActionTypes.ACCEPT_BID:

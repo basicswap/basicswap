@@ -77,6 +77,8 @@ def make_swap_client(action_rows):
     sc.delay_event = SimpleNamespace(is_set=lambda: False)
     sc.errored_bids = []
     sc.events = []
+    sc._activate_retry = set()
+    sc._activate_failed = set()
 
     cursor = FakeCursor(action_rows)
     sc._test_cursor = cursor
@@ -298,20 +300,9 @@ def make_activation_client():
     ci = BTCInterface(coin_settings, "regtest")
     ci._log = BSXLogger("test")
     ci._connection_type = "electrum"
-    backend = SimpleNamespace(_server=SimpleNamespace(primary_key=lambda: "a"))
+    backend = SimpleNamespace()
     ci._backend = backend
     ci.getBackend = lambda: backend
-    ci._header_syncs = {"a": object()}
-    header = {
-        "version": 1,
-        "prev_block_hash": "00" * 32,
-        "merkle_root": "00" * 32,
-        "timestamp": 1700000000,
-        "bits": 0x207FFFFF,
-        "nonce": 0,
-        "block_height": 100,
-    }
-    ci._readHeaderElectrum = lambda sync, height: header
 
     offer = Offer(
         offer_id=b"offer",
@@ -338,6 +329,7 @@ def make_activation_client():
     sc.log = BSXLogger("test")
     sc.swaps_in_progress = {}
     sc._activate_retry = set()
+    sc._activate_failed = set()
     sc.coin_clients = {
         Coins.BTC: {
             "watched_outputs": [],
@@ -368,28 +360,10 @@ def make_activation_client():
     sc.events = []
     sc.logEvent = lambda concept, linked_id, event, msg, cursor: sc.events.append(event)
     sc.logException = lambda msg: None
-    sc.deactivated = []
-    sc.deactivateBid = lambda cursor, offer, bid: sc.deactivated.append(bid.bid_id)
     return sc, ci
 
 
 class TestBidActivationRetry(unittest.TestCase):
-    def test_unsynced_headers_retry_activation(self):
-        from basicswap.basicswap_util import EventLogTypes
-
-        sc, ci = make_activation_client()
-
-        sc.loadFromDB()
-        self.assertEqual(sc._activate_retry, {BID_ID})
-        self.assertNotIn(BID_ID, sc.swaps_in_progress)
-
-        ci._headers_synced = True
-        sc.retryBidActivation()
-        self.assertEqual(sc._activate_retry, set())
-        self.assertIn(BID_ID, sc.swaps_in_progress)
-        self.assertEqual(sc.deactivated, [])
-        self.assertNotIn(EventLogTypes.ERROR, sc.events)
-
     def test_recorded_lock_tx_inputs_locked_again(self):
         import json
 
@@ -401,7 +375,6 @@ class TestBidActivationRetry(unittest.TestCase):
         )
 
         sc, ci = make_activation_client()
-        ci._headers_synced = True
         tx = CTransaction()
         tx.vin.append(CTxIn(COutPoint(5, 1)))
         tx.vin.append(CTxIn(COutPoint(6, 2)))
@@ -425,3 +398,40 @@ class TestBidActivationRetry(unittest.TestCase):
                 (f"{6:064x}", 2, BID_ID, 86400),
             ],
         )
+
+    def test_transient_failure_is_retried(self):
+        from basicswap.basicswap_util import EventLogTypes
+
+        sc, ci = make_activation_client()
+        loadBidTxns = sc.loadBidTxns
+
+        def timed_out(bid, cursor):
+            raise TimeoutError("timed out")
+
+        sc.loadBidTxns = timed_out
+        sc.loadFromDB()
+        self.assertEqual(sc._activate_retry, {BID_ID})
+        self.assertNotIn(BID_ID, sc.swaps_in_progress)
+        self.assertNotIn(EventLogTypes.ERROR, sc.events)
+
+        sc.loadBidTxns = loadBidTxns
+        sc.retryBidActivation()
+        self.assertEqual(sc._activate_retry, set())
+        self.assertIn(BID_ID, sc.swaps_in_progress)
+
+    def test_permanent_failure_leaves_bid_as_it_was(self):
+        from basicswap.basicswap_util import EventLogTypes
+
+        sc, ci = make_activation_client()
+        bid = sc.query(None, None)[0]
+        state_before = bid.state
+
+        def bad_row(bid, cursor):
+            raise ValueError("bad row")
+
+        sc.loadBidTxns = bad_row
+        sc.loadFromDB()
+        self.assertEqual(sc._activate_retry, set())
+        self.assertNotIn(BID_ID, sc.swaps_in_progress)
+        self.assertEqual(bid.state, state_before)
+        self.assertIn(EventLogTypes.ERROR, sc.events)
