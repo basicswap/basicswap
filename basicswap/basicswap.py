@@ -19655,6 +19655,8 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                         self._last_price_fetch = now
                     except Exception as e:
                         self.log.warning(f"Background price/volume fetch failed: {e}")
+                    # Recheck bids delayed for a fresh price
+                    self._last_checked_delayed_auto_accept = 0
                     with self._price_fetch_done:
                         self._price_fetch_count += 1
                         self._price_fetch_done.notify_all()
