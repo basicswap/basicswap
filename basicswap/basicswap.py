@@ -12673,9 +12673,13 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
 
         # Validate offer data
         now: int = self.getTime()
-        coin_from = Coins(offer_data.coin_from)
+        try:
+            coin_from = Coins(offer_data.coin_from)
+            coin_to = Coins(offer_data.coin_to)
+        except ValueError as e:
+            self.log.debug(f"Ignoring offer for an unknown coin: {e}.")
+            return
         ci_from = self.ci(coin_from)
-        coin_to = Coins(offer_data.coin_to)
         ci_to = self.ci(coin_to)
         ensure(offer_data.coin_from != offer_data.coin_to, "coin_from == coin_to")
 
