@@ -56,6 +56,7 @@ from basicswap.interface.prepare_util import (
     exitWithError,
     PrepareContext,
 )
+from basicswap.interface.electrumx import _parse_server_string
 from basicswap.interface.btc.core import prepare_module as btc_prepare
 from basicswap.interface.ltc.core import prepare_module as ltc_prepare
 from basicswap.interface.part.core import (
@@ -94,6 +95,11 @@ coin_prepare_modules = {
     "wownero": wow_prepare,
     "pivx": pivx_prepare,
     "firo": firo_prepare,
+}
+
+electrum_supported_coins = {
+    "bitcoin": "btc",
+    "litecoin": "ltc",
 }
 
 known_coins = {
@@ -891,10 +897,10 @@ def printHelp():
     print(
         "--light                  Use light wallet mode (Electrum) for all supported coins."
     )
-    print("--btc-mode=MODE          Set BTC connection mode: rpc, electrum, or remote.")
-    print("--ltc-mode=MODE          Set LTC connection mode: rpc, electrum, or remote.")
-    print("--btc-electrum-server=   Custom Electrum server for BTC (host:port:ssl).")
-    print("--ltc-electrum-server=   Custom Electrum server for LTC (host:port:ssl).")
+    print("--btc-mode=MODE          Set BTC connection mode: rpc or electrum.")
+    print("--ltc-mode=MODE          Set LTC connection mode: rpc or electrum.")
+    print("--btc-electrum-server=   Custom Electrum server for BTC (host:port[:s|t]).")
+    print("--ltc-electrum-server=   Custom Electrum server for LTC (host:port[:s|t]).")
 
     active_coins = []
     for coin_name in known_coins.keys():
@@ -1606,24 +1612,23 @@ def main():
         if name.endswith("-mode") and len(s) == 2:
             coin_prefix = name[:-5]
             mode_value = s[1].strip().lower()
-            if mode_value not in ("rpc", "electrum", "remote"):
+            if coin_prefix not in electrum_supported_coins.values():
+                exitWithError("Unknown argument {}".format(v))
+            if mode_value not in ("rpc", "electrum"):
                 exitWithError(
-                    f"Invalid mode '{mode_value}' for {coin_prefix}. Use: rpc, electrum, or remote"
+                    f"Invalid mode '{mode_value}' for {coin_prefix}. Use: rpc or electrum"
                 )
             coin_modes[coin_prefix] = mode_value
             continue
         if name.endswith("-electrum-server") and len(s) == 2:
             coin_prefix = name[:-16]
-            server_str = s[1].strip()
-            parts = server_str.split(":")
-            if len(parts) >= 2:
-                if len(parts) >= 3:
-                    server = f"{parts[0]}:{parts[1]}:{parts[2]}"
-                else:
-                    server = f"{parts[0]}:{parts[1]}"
-                if coin_prefix not in electrum_servers:
-                    electrum_servers[coin_prefix] = []
-                electrum_servers[coin_prefix].append(server)
+            if coin_prefix not in electrum_supported_coins.values():
+                exitWithError("Unknown argument {}".format(v))
+            try:
+                _parse_server_string(s[1])
+            except ValueError as e:
+                exitWithError(str(e))
+            electrum_servers.setdefault(coin_prefix, []).append(s[1].strip())
             continue
         if len(s) != 2:
             exitWithError("Unknown argument {}".format(v))
@@ -1787,11 +1792,6 @@ def main():
     }
     for c in evm_contract_coins:
         chainclients[chainparams[c]["name"]] = getEvmConfigSegment(c, chain)
-
-    electrum_supported_coins = {
-        "bitcoin": "btc",
-        "litecoin": "ltc",
-    }
 
     for coin_name, coin_prefix in electrum_supported_coins.items():
         if coin_name not in chainclients:
