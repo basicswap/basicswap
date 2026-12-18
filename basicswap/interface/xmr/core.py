@@ -18,10 +18,10 @@ from basicswap.interface.prepare_util import (
     getOSDirNames,
 )
 
-MONERO_VERSION = os.getenv("MONERO_VERSION", "0.18.5.4")
+MONERO_VERSION = os.getenv("MONERO_VERSION", "0.18.5.5")
 MONERO_VERSION_TAG = os.getenv("MONERO_VERSION_TAG", "")
 XMR_SITE_COMMIT = (
-    "947eb388c5028baea0dacb56cdd37b25710f2b55"  # Lock hashes.txt to monero version
+    "894d6be57caba5fe4cfad2b7257b86cc241a199a"  # Lock hashes.txt to monero version
 )
 monero_signers = {"binaryfate": ("81AC591FE9C4B65C5806AFC3F0AF4D462A0BDF92",)}
 
