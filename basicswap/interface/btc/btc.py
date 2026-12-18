@@ -5931,8 +5931,10 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
                 raise ValueError(f"Duplicate txin {txi_txid_hex} {txi_vout}")
 
             if electrum_backend:
-                tx_info = electrum_backend.getTransaction(txi_txid_hex)
-                prev_tx = self.loadTx(bytes.fromhex(tx_info["hex"]))
+                prev_hex = electrum_backend.findTransaction(txi_txid_hex, verbose=False)
+                if prev_hex is None:
+                    raise ValueError(f"Missing prevout tx {txi_txid_hex}")
+                prev_tx = self.loadTx(bytes.fromhex(prev_hex))
                 if len(prev_tx.vout) <= txi_vout:
                     raise ValueError(f"Missing txout {txi_vout} in {txi_txid_hex} ")
 
@@ -5962,17 +5964,21 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
         if not backend:
             raise TemporaryError(f"No {self.coin_name()} electrum backend")
 
-        tx_info = backend.findTransaction(txid.hex())
-        if tx_info is None or "blockhash" not in tx_info:
+        tx_hex = backend.findTransaction(txid.hex(), verbose=False)
+        if tx_hex is None:
             return None
-        confirmations: int = (
-            0 if "confirmations" not in tx_info else tx_info["confirmations"]
+        script = self.loadTx(bytes.fromhex(tx_hex)).vout[n].scriptPubKey
+        block_height: int = next(
+            (
+                entry["height"]
+                for entry in backend.getScriptHistory(script)
+                if entry["txid"] == txid.hex()
+            ),
+            0,
         )
-        if confirmations < 1:
+        if block_height < 1:
             return None
 
-        chain_tip_height = self.getChainHeight()
-        block_height: int = chain_tip_height - (confirmations - 1)
         verified = self._verifyTxMerkleElectrum(backend, txid.hex(), block_height)
         if verified is False:
             raise ValueError(f"Merkle proof failed for {txid.hex()}")

@@ -480,10 +480,10 @@ class ElectrumBackend(WalletBackend):
                 raise
         return None
 
-    def findTransaction(self, txid: str) -> dict | None:
+    def findTransaction(self, txid: str, verbose: bool = True) -> dict | str | None:
         # None only when the server has no such transaction
         try:
-            tx_info = self._call("blockchain.transaction.get", [txid, True])
+            tx_info = self._call("blockchain.transaction.get", [txid, verbose])
         except Exception as e:
             error_msg = str(e).lower()
             if (
@@ -504,13 +504,10 @@ class ElectrumBackend(WalletBackend):
 
     def getTransactionRaw(self, txid: str) -> str | None:
         try:
-            tx_hex = self._call("blockchain.transaction.get", [txid, False])
+            return self.findTransaction(txid, verbose=False)
         except Exception as e:
             self._log.warning(f"getTransactionRaw failed for {txid[:16]}...: {e}")
             return None
-        if tx_hex and not self._txMatches(txid, tx_hex):
-            return None
-        return tx_hex
 
     def _cacheConfirmedTx(self, txid: str, tx_info: dict) -> None:
         if not tx_info or not tx_info.get("blockhash"):
