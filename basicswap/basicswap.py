@@ -38,6 +38,8 @@ from .basicswap_util import (
     ConnectionRequestTypes,
     DebugTypes,
     describeEventEntry,
+    disableCoinSettings,
+    enableCoinSettings,
     EventLogTypes,
     get_api_key_setting,
     getLastBidState,
@@ -18610,16 +18612,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         settings_cc = self.settings["chainclients"][coin_name]
         if "connection_type_prev" not in settings_cc:
             raise ValueError("Can't find previous value.")
-        settings_cc["connection_type"] = settings_cc["connection_type_prev"]
-        del settings_cc["connection_type_prev"]
-        if "manage_daemon_prev" in settings_cc:
-            settings_cc["manage_daemon"] = settings_cc["manage_daemon_prev"]
-            del settings_cc["manage_daemon_prev"]
-        if "manage_wallet_daemon_prev" in settings_cc:
-            settings_cc["manage_wallet_daemon"] = settings_cc[
-                "manage_wallet_daemon_prev"
-            ]
-            del settings_cc["manage_wallet_daemon_prev"]
+        enableCoinSettings(settings_cc)
 
         settings_path = os.path.join(self.data_dir, cfg.CONFIG_FILENAME)
         shutil.copyfile(settings_path, settings_path + ".last")
@@ -18639,16 +18632,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         if settings_cc["connection_type"] not in ("rpc", "electrum"):
             raise ValueError("Already disabled.")
 
-        settings_cc["manage_daemon_prev"] = settings_cc["manage_daemon"]
-        settings_cc["manage_daemon"] = False
-        settings_cc["connection_type_prev"] = settings_cc["connection_type"]
-        settings_cc["connection_type"] = "none"
-
-        if "manage_wallet_daemon" in settings_cc:
-            settings_cc["manage_wallet_daemon_prev"] = settings_cc[
-                "manage_wallet_daemon"
-            ]
-            settings_cc["manage_wallet_daemon"] = False
+        disableCoinSettings(settings_cc)
 
         settings_path = os.path.join(self.data_dir, cfg.CONFIG_FILENAME)
         shutil.copyfile(settings_path, settings_path + ".last")

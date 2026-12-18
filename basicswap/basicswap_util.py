@@ -941,3 +941,20 @@ def isFailingBidState(state):
 
 def isFinalBidState(state):
     return state in inactive_states
+
+
+def disableCoinSettings(cc: dict) -> None:
+    cc["manage_daemon_prev"] = cc["manage_daemon"]
+    cc["manage_daemon"] = False
+    cc["connection_type_prev"] = cc["connection_type"]
+    cc["connection_type"] = "none"
+    if "manage_wallet_daemon" in cc:
+        cc["manage_wallet_daemon_prev"] = cc["manage_wallet_daemon"]
+        cc["manage_wallet_daemon"] = False
+
+
+def enableCoinSettings(cc: dict) -> None:
+    cc["connection_type"] = cc.pop("connection_type_prev")
+    for key in ("manage_daemon", "manage_wallet_daemon"):
+        if key + "_prev" in cc:
+            cc[key] = cc.pop(key + "_prev")

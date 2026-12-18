@@ -30,6 +30,7 @@ import basicswap.config as cfg
 from basicswap import __version__
 from basicswap.base import getaddrinfo_tor
 from basicswap.basicswap import BasicSwap
+from basicswap.basicswap_util import disableCoinSettings, enableCoinSettings
 from basicswap.chainparams import (
     Coins,
     chainparams,
@@ -1977,10 +1978,7 @@ def main():
             and coin_settings["manage_daemon"] is False
         ):
             exitWithError(f"{disable_coin} is already disabled")
-        coin_settings["connection_type"] = "none"
-        coin_settings["manage_daemon"] = False
-        if "manage_wallet_daemon" in coin_settings:
-            coin_settings["manage_wallet_daemon"] = False
+        disableCoinSettings(coin_settings)
 
         save_config(config_path, settings)
         logger.info("Done.")
@@ -2000,8 +1998,22 @@ def main():
                 and coin_settings["manage_daemon"] is False
             ):
                 logger.info(f"Enabling coin: {add_coin}")
-                if add_coin in evm_coins:
+                requested_mode = coin_modes.get(electrum_supported_coins.get(add_coin))
+                if "connection_type_prev" in coin_settings:
+                    enableCoinSettings(coin_settings)
+                    if requested_mode and (requested_mode == "electrum") != (
+                        coin_settings["connection_type"] == "electrum"
+                    ):
+                        exitWithError(
+                            f"{add_coin} was {coin_settings['connection_type']} when disabled. "
+                            "Re-enable it, then switch wallet modes in Settings."
+                        )
+                elif add_coin in evm_coins:
                     coin_settings["connection_type"] = "web3"
+                elif add_coin in electrum_supported_coins and (
+                    requested_mode == "electrum" or (light_mode and not requested_mode)
+                ):
+                    coin_settings["connection_type"] = "electrum"
                 else:
                     coin_settings["connection_type"] = "rpc"
                     coin_settings["manage_daemon"] = True
