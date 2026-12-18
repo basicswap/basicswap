@@ -21,7 +21,7 @@
     <div class="relative z-20 flex flex-wrap items-center -m-3">
      <div class="w-full md:w-1/2 p-3">
       <h2 class="mb-6 text-4xl font-bold text-white tracking-tighter">Identities</h2>
-      <p class="font-normal text-coolGray-200 dark:text-white">Swap history per address, most successful swaps first.</p>
+      <p class="font-normal text-coolGray-200 dark:text-white">Swap history per address, most completed swaps first.</p>
      </div>
     </div>
    </div>
@@ -29,16 +29,41 @@
  </section>
  {% include 'inc_messages.html' %}
  <section>
+  <div class="pl-6 pr-6 pt-0 mt-5">
+   <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
+    <div class="p-6 bg-coolGray-100 dark:bg-gray-500 rounded-xl">
+     <p class="text-sm text-gray-500 dark:text-gray-300">Makers we've bid on</p>
+     <p class="text-3xl font-bold text-gray-900 dark:text-white">{{ identities_summary.num_makers }}</p>
+    </div>
+    <div class="p-6 bg-coolGray-100 dark:bg-gray-500 rounded-xl">
+     <p class="text-sm text-gray-500 dark:text-gray-300">Takers who bid on us</p>
+     <p class="text-3xl font-bold text-gray-900 dark:text-white">{{ identities_summary.num_takers }}</p>
+    </div>
+    <div class="p-6 bg-coolGray-100 dark:bg-gray-500 rounded-xl">
+     <p class="text-sm text-gray-500 dark:text-gray-300">Completed swaps</p>
+     <p class="text-3xl font-bold text-blue-500">{{ identities_summary.num_successful }}</p>
+    </div>
+    <div class="p-6 bg-coolGray-100 dark:bg-gray-500 rounded-xl">
+     <p class="text-sm text-gray-500 dark:text-gray-300">Failed swaps</p>
+     <p class="text-3xl font-bold text-red-500">{{ identities_summary.num_failed }}</p>
+    </div>
+   </div>
+  </div>
+ </section>
+ <section>
   <div class="pl-6 pr-6 pt-0 mt-5 h-full overflow-hidden">
    <div class="flex flex-wrap items-center justify-between -m-2">
     <div class="w-full pt-2">
      <div class="mb-4 border-b pb-5 border-gray-200 dark:border-gray-500">
       <ul class="flex flex-wrap text-sm font-medium text-center text-gray-500 dark:text-gray-400">
        <li class="mr-2">
-        <a href="/identities" class="inline-block px-4 py-3 rounded-lg focus:outline-none focus:ring-0 {% if not show_own %}bg-gray-100 dark:bg-gray-600 text-gray-900 dark:text-white{% else %}hover:text-gray-600 hover:bg-gray-50 dark:hover:bg-gray-500{% endif %}">Counterparties</a>
+        <a href="/identities" class="inline-block px-4 py-3 rounded-lg focus:outline-none focus:ring-0 {% if tab == "makers" %}bg-gray-100 dark:bg-gray-600 text-gray-900 dark:text-white{% else %}hover:text-gray-600 hover:bg-gray-50 dark:hover:bg-gray-500{% endif %}">Makers We've Bid On</a>
        </li>
        <li class="mr-2">
-        <a href="/identities/mine" class="inline-block px-4 py-3 rounded-lg focus:outline-none focus:ring-0 {% if show_own %}bg-gray-100 dark:bg-gray-600 text-gray-900 dark:text-white{% else %}hover:text-gray-600 hover:bg-gray-50 dark:hover:bg-gray-500{% endif %}">My Addresses</a>
+        <a href="/identities/takers" class="inline-block px-4 py-3 rounded-lg focus:outline-none focus:ring-0 {% if tab == "takers" %}bg-gray-100 dark:bg-gray-600 text-gray-900 dark:text-white{% else %}hover:text-gray-600 hover:bg-gray-50 dark:hover:bg-gray-500{% endif %}">Takers Who Bid On Us</a>
+       </li>
+       <li class="mr-2">
+        <a href="/identities/mine" class="inline-block px-4 py-3 rounded-lg focus:outline-none focus:ring-0 {% if tab == "mine" %}bg-gray-100 dark:bg-gray-600 text-gray-900 dark:text-white{% else %}hover:text-gray-600 hover:bg-gray-50 dark:hover:bg-gray-500{% endif %}">My Addresses</a>
        </li>
       </ul>
      </div>
@@ -61,44 +86,64 @@
              <tr class="text-left">
               <th class="p-0">
                <div class="py-3 px-6 rounded-tl-xl bg-coolGray-200 dark:bg-gray-600">
+                <span class="text-xs text-gray-600 dark:text-gray-300 font-semibold">Rank</span>
+               </div>
+              </th>
+              <th class="p-0">
+               <div class="py-3 px-6 bg-coolGray-200 dark:bg-gray-600">
                 <span class="text-xs text-gray-600 dark:text-gray-300 font-semibold">Address</span>
                </div>
               </th>
               <th class="p-0">
-               <div class="py-3 px-6 bg-coolGray-200 dark:bg-gray-600">
-                <span class="text-xs text-gray-600 dark:text-gray-300 font-semibold">Label</span>
+               <div class="py-3 px-6 text-right bg-coolGray-200 dark:bg-gray-600">
+                <span class="text-xs text-gray-600 dark:text-gray-300 font-semibold">Completed</span>
                </div>
               </th>
               <th class="p-0">
-               <div class="py-3 px-6 bg-coolGray-200 dark:bg-gray-600">
-                <span class="text-xs text-gray-600 dark:text-gray-300 font-semibold">Successful</span>
-               </div>
-              </th>
-              <th class="p-0">
-               <div class="py-3 px-6 bg-coolGray-200 dark:bg-gray-600">
+               <div class="py-3 px-6 text-right bg-coolGray-200 dark:bg-gray-600">
                 <span class="text-xs text-gray-600 dark:text-gray-300 font-semibold">Failed</span>
                </div>
               </th>
               <th class="p-0">
                <div class="py-3 px-6 bg-coolGray-200 dark:bg-gray-600">
-                <span class="text-xs text-gray-600 dark:text-gray-300 font-semibold">Rejected</span>
+                <span class="text-xs text-gray-600 dark:text-gray-300 font-semibold">Success Rate</span>
                </div>
               </th>
               <th class="p-0">
                <div class="py-3 px-6 rounded-tr-xl bg-coolGray-200 dark:bg-gray-600">
-                <span class="text-xs text-gray-600 dark:text-gray-300 font-semibold">Automation Override</span>
+                <span class="text-xs text-gray-600 dark:text-gray-300 font-semibold">Overrides</span>
                </div>
               </th>
              </tr>
             </thead>
             {% for i in identities %}
             <tr class="opacity-100 text-gray-500 dark:text-gray-100 hover:bg-coolGray-200 dark:hover:bg-gray-600">
-             <td class="py-3 px-6 monospace bold"><a href="/identity/{{ i.address }}">{{ i.address }}</a></td>
-             <td class="py-3 px-6">{{ i.label }}</td>
-             <td class="py-3 px-6">{{ i.num_successful }}</td>
-             <td class="py-3 px-6">{{ i.num_failed }}</td>
-             <td class="py-3 px-6">{{ i.num_rejected }}</td>
-             <td class="py-3 px-6">{{ i.str_automation_override }}</td>
+             <td class="py-3 px-6 bold">{{ i.rank }}</td>
+             <td class="py-3 px-6">
+              {% if i.label %}<a href="/identity/{{ i.address }}" class="bold">{{ i.label }}</a><br>{% endif %}
+              <a href="/identity/{{ i.address }}" class="monospace{% if not i.label %} bold{% endif %}">{{ i.address }}</a>
+             </td>
+             <td class="py-3 px-6 text-right">{{ i.num_successful }}</td>
+             <td class="py-3 px-6 text-right">{{ i.num_failed }}</td>
+             <td class="py-3 px-6">
+              {% if i.success_percent is none %}-{% else %}
+              <div class="flex items-center">
+               <div class="w-24 h-2 bg-gray-200 dark:bg-gray-700 rounded-full overflow-hidden">
+                <div class="h-2 {% if i.success_percent >= 60 %}bg-blue-500{% else %}bg-yellow-500{% endif %}" style="width: {{ i.success_percent }}%"></div>
+               </div>
+               <span class="ml-3">{{ i.success_percent }}%</span>
+              </div>
+              {% endif %}
+             </td>
+             <td class="py-3 px-6">
+              {% if i.str_automation_override %}<span class="inline-block px-2.5 py-0.5 mr-1 rounded-full text-xs font-semibold {% if i.automation_override == 1 %}bg-blue-100 text-blue-800{% else %}bg-red-100 text-red-800{% endif %}">{{ i.str_automation_override }}</span>{% endif %}
+              {% if i.str_visibility_override %}<span class="inline-block px-2.5 py-0.5 rounded-full text-xs font-semibold bg-gray-200 text-gray-800">{{ i.str_visibility_override }}</span>{% endif %}
+              {% if not i.str_automation_override and not i.str_visibility_override %}-{% endif %}
+             </td>
+            </tr>
+            {% else %}
+            <tr class="text-gray-500 dark:text-gray-100">
+             <td class="py-3 px-6" colspan="6">No identities yet.</td>
             </tr>
             {% endfor %}
            </table>

@@ -165,8 +165,128 @@
      <div class="w-full pt-2">
       <div class="container mt-5 mx-auto">
        <div class="pt-6 pb-6 bg-coolGray-100 dark:bg-gray-500 rounded-xl">
-        <div class="px-6">
-         <h4 class="font-semibold text-black dark:text-white">Interactions</h4>
+        <details class="px-6">
+         <summary class="font-semibold text-black dark:text-white cursor-pointer">Live Offers</summary>
+         <div class="w-full mt-6 pb-6 overflow-x-auto">
+          <table class="w-full min-w-max text-sm">
+           <thead class="uppercase">
+            <tr class="text-left">
+              <th class="p-0">
+               <div class="py-3 px-4 rounded-tl-xl bg-coolGray-200 dark:bg-gray-600">
+                <span class="text-xs text-gray-600 dark:text-gray-300 font-semibold">Date/Time</span>
+               </div>
+              </th>
+              <th class="p-0 hidden lg:table-cell">
+               <div class="py-3 px-4 bg-coolGray-200 dark:bg-gray-600">
+                <span class="text-xs text-gray-600 dark:text-gray-300 font-semibold">Details</span>
+               </div>
+              </th>
+              <th class="p-0">
+               <div class="py-3 px-4 bg-coolGray-200 dark:bg-gray-600">
+                <span class="text-xs text-gray-600 dark:text-gray-300 font-semibold">You Send</span>
+               </div>
+              </th>
+              <th class="p-0">
+               <div class="py-3 px-4 bg-coolGray-200 dark:bg-gray-600">
+                <span class="text-xs text-gray-600 dark:text-gray-300 font-semibold">You Get</span>
+               </div>
+              </th>
+              <th class="p-0">
+               <div class="py-3 px-4 bg-coolGray-200 dark:bg-gray-600">
+                <span class="text-xs text-gray-600 dark:text-gray-300 font-semibold">Rate</span>
+               </div>
+              </th>
+              <th class="p-0">
+               <div class="py-3 px-4 rounded-tr-xl bg-coolGray-200 dark:bg-gray-600">
+                <span class="text-xs text-gray-600 dark:text-gray-300 font-semibold">Actions</span>
+               </div>
+              </th>
+            </tr>
+           </thead>
+           <tbody id="identity-offers" data-address="{{ data.identity_address }}">
+            <tr class="text-gray-500 dark:text-gray-100">
+             <td class="py-3 px-6" colspan="6">Loading...</td>
+            </tr>
+           </tbody>
+          </table>
+         </div>
+        </details>
+       </div>
+      </div>
+     </div>
+    </div>
+   </div>
+  </div>
+ </section>
+ <section>
+  <div class="pl-6 pr-6 pt-0 pb-0 h-full overflow-hidden">
+   <div class="border-coolGray-100">
+    <div class="flex flex-wrap items-center justify-between -m-2">
+     <div class="w-full pt-2">
+      <div class="container mt-5 mx-auto">
+       <div class="pt-6 pb-6 bg-coolGray-100 dark:bg-gray-500 rounded-xl">
+        <details class="px-6">
+         <summary class="font-semibold text-black dark:text-white cursor-pointer">Historical Swaps</summary>
+         <div class="w-full mt-6 pb-6 overflow-x-auto">
+          <table class="w-full min-w-max text-sm">
+           <thead class="uppercase">
+            <tr class="text-left">
+              <th class="p-0">
+               <div class="py-3 px-4 rounded-tl-xl bg-coolGray-200 dark:bg-gray-600">
+                <span class="text-xs text-gray-600 dark:text-gray-300 font-semibold">Date/Time</span>
+               </div>
+              </th>
+              <th class="p-0 hidden lg:table-cell">
+               <div class="py-3 px-4 bg-coolGray-200 dark:bg-gray-600">
+                <span class="text-xs text-gray-600 dark:text-gray-300 font-semibold">Details</span>
+               </div>
+              </th>
+              <th class="p-0">
+               <div class="py-3 px-4 bg-coolGray-200 dark:bg-gray-600">
+                <span class="text-xs text-gray-600 dark:text-gray-300 font-semibold">You Send</span>
+               </div>
+              </th>
+              <th class="p-0">
+               <div class="py-3 px-4 bg-coolGray-200 dark:bg-gray-600">
+                <span class="text-xs text-gray-600 dark:text-gray-300 font-semibold">You Get</span>
+               </div>
+              </th>
+              <th class="p-0">
+               <div class="py-3 px-4 bg-coolGray-200 dark:bg-gray-600">
+                <span class="text-xs text-gray-600 dark:text-gray-300 font-semibold">Status</span>
+               </div>
+              </th>
+              <th class="p-0">
+               <div class="py-3 px-4 rounded-tr-xl bg-coolGray-200 dark:bg-gray-600">
+                <span class="text-xs text-gray-600 dark:text-gray-300 font-semibold">Actions</span>
+               </div>
+              </th>
+            </tr>
+           </thead>
+           <tbody id="identity-swaps" data-address="{{ data.identity_address }}">
+            <tr class="text-gray-500 dark:text-gray-100">
+             <td class="py-3 px-6" colspan="6">Loading...</td>
+            </tr>
+           </tbody>
+          </table>
+         </div>
+        </details>
+       </div>
+      </div>
+     </div>
+    </div>
+   </div>
+  </div>
+ </section>
+ <section>
+  <div class="pl-6 pr-6 pt-0 pb-0 h-full overflow-hidden">
+   <div class="border-coolGray-100">
+    <div class="flex flex-wrap items-center justify-between -m-2">
+     <div class="w-full pt-2">
+      <div class="container mt-5 mx-auto">
+       <div class="pt-6 pb-6 bg-coolGray-100 dark:bg-gray-500 rounded-xl">
+        <details class="px-6">
+         <summary class="font-semibold text-black dark:text-white cursor-pointer">Interactions</summary>
          <div class="w-full mt-6 pb-6 overflow-x-auto">
           <table class="w-full min-w-max text-sm">
            <thead class="uppercase">
@@ -219,7 +339,7 @@
            {% endfor %}
           </table>
          </div>
-        </div>
+        </details>
        </div>
       </div>
      </div>
@@ -228,6 +348,8 @@
   </div>
  </section>
 </div>
+<script src="/static/js/pages/plan-rows.js?v={{ static_v }}"></script>
+<script src="/static/js/pages/identity-page.js?v={{ static_v }}"></script>
 {% include 'footer.html' %}
 </body>
 </html>

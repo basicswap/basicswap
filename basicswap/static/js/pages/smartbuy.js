@@ -106,62 +106,6 @@
       Show
     </span>`;
 
-  const historyLegRow = (bid, planId, isLast) => {
-    const edge = isLast ? ' border-b-2 border-blue-500' : '';
-    return `
-    <tr class="sb-legs sb-legs-${planId} text-gray-500 dark:text-gray-100 hover:bg-coolGray-200 dark:hover:bg-gray-600" data-plan-id="${planId}">
-      <td class="py-3 pl-8 pr-3 border-l-4 border-blue-500${edge}">
-        <div class="flex items-center min-w-max">
-          <svg class="w-5 h-5 mr-5" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
-            <g stroke-linecap="round" stroke-width="2" fill="none" stroke="${PlanRows.getTimeStrokeColor(bid.expire_at)}" stroke-linejoin="round">
-              <circle cx="12" cy="12" r="11"></circle>
-              <polyline points="12,6 12,12 18,12"></polyline>
-            </g>
-          </svg>
-          <div class="text-xs">${PlanRows.formatTime(bid.created_at)}</div>
-        </div>
-      </td>
-      <td class="p-3 hidden lg:table-cell${edge}">
-        <div class="font-mono text-xs opacity-75">
-          <a href="/offer/${bid.offer_id}">Offer: ${bid.offer_id.slice(8, 20)}...</a>
-        </div>
-      </td>
-      <td class="p-3${edge}">
-        <div class="flex items-center min-w-max">
-          <img class="w-8 h-8 mr-2" src="${PlanRows.coinImage(bid.coin_to)}" alt="${bid.coin_to}"
-               onerror="this.src='/static/images/coins/default.png'">
-          <div>
-            <div class="text-sm font-medium monospace">${bid.amount_to}</div>
-            <div class="text-xs opacity-75 monospace">${bid.coin_to}</div>
-          </div>
-        </div>
-      </td>
-      <td class="p-3${edge}">
-        <div class="flex items-center min-w-max">
-          <img class="w-8 h-8 mr-2" src="${PlanRows.coinImage(bid.coin_from)}" alt="${bid.coin_from}"
-               onerror="this.src='/static/images/coins/default.png'">
-          <div>
-            <div class="text-sm font-medium monospace">${bid.amount_from}</div>
-            <div class="text-xs opacity-75 monospace">${bid.coin_from}</div>
-          </div>
-        </div>
-      </td>
-      <td class="py-3 px-6${edge}">
-        <div class="relative flex justify-center">
-          <span class="w-full lg:w-7/8 xl:w-2/3 px-2.5 py-1 inline-flex items-center justify-center text-center rounded-full text-xs font-medium bold ${PlanRows.getStatusClass(bid.bid_state)}">${bid.bid_state}</span>
-        </div>
-      </td>
-      <td class="py-3 pr-4${edge}">
-        <div class="flex justify-center">
-          <a href="/bid/${bid.bid_id}"
-            class="inline-block w-20 py-1 px-2 font-medium text-center text-sm rounded-md bg-blue-500 text-white border border-blue-500 hover:bg-blue-600 transition duration-200">
-            View Bid
-          </a>
-        </div>
-      </td>
-    </tr>`;
-  };
-
   const togglePlanLegs = (row) => {
     const toggle = row.querySelector('.sb-plan-toggle');
     const planId = row.dataset.planId;
@@ -173,7 +117,11 @@
     }
     const plan = historyPlans.get(planId);
     if (!plan) return;
-    row.insertAdjacentHTML('afterend', plan.bids.map((b, i) => historyLegRow(b, planId, i === plan.bids.length - 1)).join(''));
+    row.insertAdjacentHTML('afterend', plan.bids.map((b, i) => PlanRows.createBidRow(b, {
+      legOf: planId,
+      isLast: i === plan.bids.length - 1,
+      rowClass: `sb-legs sb-legs-${planId}`
+    })).join(''));
     if (toggle) toggle.textContent = 'Hide';
   };
 

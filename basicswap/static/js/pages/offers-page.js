@@ -1347,6 +1347,18 @@ function getIdentityInfo(address, identity) {
     };
 }
 
+function identityRecordClass(stats) {
+    const successful = stats.sentBidsSuccessful + stats.recvBidsSuccessful;
+    const failed = stats.sentBidsFailed + stats.recvBidsFailed;
+    if (successful === 0 && failed === 0) {
+        return 'text-gray-400 dark:text-white';
+    }
+    if (successful > failed) {
+        return 'text-green-500';
+    }
+    return failed > (successful + failed) * 0.75 ? 'text-red-500' : 'text-yellow-500';
+}
+
 function createTableRow(offer, identity = null) {
    const row = document.createElement('tr');
    const uniqueId = `${offer.offer_id}_${offer.created_at}`;
@@ -1496,7 +1508,7 @@ function createDetailsColumn(offer, identity = null) {
                 ` : ''}
 
                 <a data-tooltip-target="tooltip-recipient-${escapeHtml(offer.offer_id)}" href="/identity/${escapeHtml(addrFrom)}" class="flex items-center">
-                    <svg class="w-4 h-4 mr-2 text-gray-400 dark:text-white" fill="currentColor" viewBox="0 0 20 20" xmlns="http://www.w3.org/2000/svg">
+                    <svg class="w-4 h-4 mr-2 ${identityRecordClass(identityInfo.stats)}" fill="currentColor" viewBox="0 0 20 20" xmlns="http://www.w3.org/2000/svg">
                      <path fill-rule="evenodd" d="M10 9a3 3 0 100-6 3 3 0 000 6zm-7 9a7 7 0 1114 0H3z" clip-rule="evenodd"></path>
                     </svg>
                     <span class="${identifierTextClass}">

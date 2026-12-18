@@ -527,6 +527,8 @@ def js_offers(self, url_split, post_string, is_json, sent=False) -> bytes:
             filters["active"] = get_data_entry(post_data, "active")
         if have_data_entry(post_data, "include_sent"):
             filters["include_sent"] = toBool(get_data_entry(post_data, "include_sent"))
+        if have_data_entry(post_data, "addr_from"):
+            filters["addr_from"] = get_data_entry(post_data, "addr_from")
 
         if have_data_entry(post_data, "with_extra_info"):
             with_extra_info = toBool(get_data_entry(post_data, "with_extra_info"))
@@ -638,6 +640,9 @@ def parseBidFilters(post_data):
     if have_data_entry(post_data, "offer_id"):
         offer_id = bytes.fromhex(get_data_entry(post_data, "offer_id"))
         ensure(len(offer_id) == 28, "Invalid offer id size")
+
+    if have_data_entry(post_data, "counterparty"):
+        filters["counterparty"] = get_data_entry(post_data, "counterparty")
 
     if have_data_entry(post_data, "sort_by"):
         sort_by = get_data_entry(post_data, "sort_by")

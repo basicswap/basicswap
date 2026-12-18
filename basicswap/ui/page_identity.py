@@ -6,7 +6,9 @@
 
 from basicswap.basicswap_util import (
     AutomationOverrideOptions,
+    VisibilityOverrideOptions,
     strAutomationOverrideOption,
+    strVisibilityOverrideOption,
 )
 from basicswap.util import (
     ensure,
@@ -102,32 +104,44 @@ def page_identities(self, url_split, post_string):
     swap_client = self.server.swap_client
     swap_client.checkSystemStatus()
     summary = swap_client.getSummary()
-    show_own: bool = len(url_split) > 2 and url_split[2] == "mine"
+    tab: str = url_split[2] if len(url_split) > 2 else "makers"
+    ensure(tab in ("makers", "takers", "mine"), "Unknown identities tab")
+    show_own: bool = tab == "mine"
+    role = {"makers": "maker", "takers": "taker"}.get(tab)
 
     filters = {
         "page_no": 1,
         "limit": PAGE_LIMIT,
         "sort_by": "num_successful",
         "own": show_own,
+        "role": role,
     }
     err_messages = []
     form_data = self.checkForm(post_string, "identities", err_messages)
     set_pagination_filters(form_data, filters)
 
     identities = swap_client.listIdentities(filters)
-    for identity in identities:
-        identity["num_successful"] = (
-            identity["num_sent_bids_successful"] + identity["num_recv_bids_successful"]
+    sides = {"maker": ("recv",), "taker": ("sent",)}.get(role, ("sent", "recv"))
+    for rank, identity in enumerate(identities, start=filters.get("offset", 0) + 1):
+        identity["rank"] = rank
+        identity["num_successful"] = sum(
+            identity[f"num_{side}_bids_successful"] for side in sides
         )
-        identity["num_failed"] = (
-            identity["num_sent_bids_failed"] + identity["num_recv_bids_failed"]
+        identity["num_failed"] = sum(
+            identity[f"num_{side}_bids_failed"] for side in sides
         )
-        identity["num_rejected"] = (
-            identity["num_sent_bids_rejected"] + identity["num_recv_bids_rejected"]
+        num_ended: int = identity["num_successful"] + identity["num_failed"]
+        identity["success_percent"] = (
+            None if num_ended == 0 else identity["num_successful"] * 100 // num_ended
         )
-        identity["str_automation_override"] = strAutomationOverrideOption(
-            identity["automation_override"]
-        )
+        if identity["automation_override"] != AutomationOverrideOptions.DEFAULT:
+            identity["str_automation_override"] = strAutomationOverrideOption(
+                identity["automation_override"]
+            )
+        if identity["visibility_override"] != VisibilityOverrideOptions.DEFAULT:
+            identity["str_visibility_override"] = strVisibilityOverrideOption(
+                identity["visibility_override"]
+            )
 
     template = self.server.env.get_template("identities.html")
     return self.render_template(
@@ -136,8 +150,9 @@ def page_identities(self, url_split, post_string):
             "messages": [],
             "err_messages": err_messages,
             "filters": filters,
-            "show_own": show_own,
+            "tab": tab,
             "identities": identities,
+            "identities_summary": swap_client.getIdentitiesSummary(),
             "summary": summary,
         },
     )
