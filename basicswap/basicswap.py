@@ -9255,11 +9255,13 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         tx_type,
         txn: bytes,
         lock_remaining: int | None = None,
+        agreed_rate: int | None = None,
         cursor=None,
     ) -> dict | None:
         """The confirmed tx once txn has blocks_confirmed confirmations, else
         None, rebroadcasting it every redeem_rebroadcast_seconds. lock_remaining
-        is the time left before the counterparty's spend unlocks."""
+        is the time left before the counterparty's spend unlocks, agreed_rate the
+        fee rate txn was agreed at (sat/kvB)."""
         txid = ci.getTxid(txn)
         found = ci.findConfirmedTxnByHash(txid.hex())
         if found is not None:
@@ -9285,7 +9287,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         if published_at == 0 and not urgent:
             return None
         try:
-            bumped = ci.bumpTxCPFP(txn, urgent)
+            bumped = ci.bumpTxCPFP(txn, urgent, agreed_rate)
         except Exception as e:
             self.log.warning(
                 f"CPFP of redeem tx {self.logIDT(txid)} for bid {self.log.id(bid.bid_id)} failed: {e}"
@@ -9893,6 +9895,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                             xmr_offer.lock_time_2,
                             bid.txns.get(TxTypes.XMR_SWAP_A_LOCK_REFUND),
                         ),
+                        xmr_offer.b_fee_rate if reverse_bid else xmr_offer.a_fee_rate,
                         cursor=cursor,
                     )
                     if found:
@@ -10335,6 +10338,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                         self.coinALockRemaining(
                             ci_from, offer, xmr_offer.lock_time_1, bid.xmr_a_lock_tx
                         ),
+                        xmr_offer.b_fee_rate if reverse_bid else xmr_offer.a_fee_rate,
                         cursor=cursor,
                     )
             elif state == BidStates.XMR_SWAP_SCRIPT_TX_REDEEMED:
@@ -10378,6 +10382,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     self.coinALockRemaining(
                         ci_from, offer, xmr_offer.lock_time_1, bid.xmr_a_lock_tx
                     ),
+                    xmr_offer.b_fee_rate if reverse_bid else xmr_offer.a_fee_rate,
                     cursor=cursor,
                 ):
                     rv = True  # Remove from swaps_in_progress

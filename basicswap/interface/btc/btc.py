@@ -122,6 +122,7 @@ SEQUENCE_LOCKTIME_TYPE_FLAG = 1 << 22
 SEQUENCE_LOCKTIME_MASK = 0x0000FFFF
 MAX_PROOF_UTXOS = 4
 CPFP_URGENT_MULTIPLIER = 1.5
+CPFP_MAX_RATE_MULTIPLIER = 8
 
 
 def ensure_op(v, err_string="Bad opcode"):
@@ -689,10 +690,14 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
             return None
         return self.rpc("getrawtransaction", [txid.hex()])
 
-    def bumpTxCPFP(self, tx: bytes, urgent: bool = False) -> tuple | None:
+    def bumpTxCPFP(
+        self, tx: bytes, urgent: bool = False, agreed_rate: int | None = None
+    ) -> tuple | None:
         """Spend this wallet's output of unconfirmed tx so the pair reaches the
-        2-block feerate, with a premium when urgent. A tx the node rejected for
-        its fee goes in as a package. (child txid, sat/vB) if bumped."""
+        2-block feerate, with a premium when urgent. Not urgent, the package pays
+        at most CPFP_MAX_RATE_MULTIPLIER x agreed_rate (sat/kvB), or x the tx's
+        own rate without one; urgent, at most high_feerate. A tx the node rejected
+        for its fee goes in as a package. (child txid, sat/vB) if bumped."""
         if self.coin_type() != Coins.BTC:
             return None
         parent = self.loadTx(tx)
@@ -711,11 +716,22 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
         state = self._cpfpParentState(parent, n)
         if state is None:
             return None
-        parent_fee, child_fee, in_mempool = state
+        child_fee, in_mempool = state
+        parent_fee: int | None = self._cpfpParentFee(parent)
+        if parent_fee is None:
+            return None
+        parent_vsize: int = self.getTxVSize(parent)
 
         target: int = self.make_int(self.get_fee_rate(2)[0], r=1)
         if urgent:
             target = int(target * CPFP_URGENT_MULTIPLIER)
+            max_rate: int = self._high_feerate
+        else:
+            if agreed_rate is None:
+                agreed_rate = parent_fee * 1000 // parent_vsize
+            max_rate = agreed_rate * CPFP_MAX_RATE_MULTIPLIER
+        if max_rate > 0:
+            target = min(target, max_rate)
         child = CTransaction()
         child.nVersion = self.txVersion()
         child.vin.append(
@@ -728,13 +744,17 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
                 [self.getP2WPKHDummyWitness()]
             ),
         )
-        package_vsize: int = self.getTxVSize(parent) + child_vsize
+        package_vsize: int = parent_vsize + child_vsize
         if (parent_fee + child_fee) * 1000 >= target * package_vsize:
             return None
         fee: int = self.feeForVSize(target, package_vsize) - parent_fee
         if child_fee:
             # BIP125 replacement pays the incremental relay fee, 1 sat/vB
             fee = max(fee, child_fee + child_vsize)
+        if max_rate > 0 and parent_fee + fee > self.feeForVSize(
+            max_rate, package_vsize
+        ):
+            return None
         child.vout[0].nValue = parent.vout[n].nValue - fee
         if child.vout[0].nValue <= self.getdustlimit():
             return None
@@ -763,7 +783,7 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
         return child_txid, target / 1000
 
     def _cpfpParentState(self, parent, n: int) -> tuple | None:
-        """(parent fee, fee of its children, in mempool) if a child can help."""
+        """(fee of its children, in mempool) if a child can help."""
         txid: str = parent.hash
         if self.useBackend():
             backend = self.getBackend()
@@ -771,7 +791,7 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
             fees = {h["txid"]: h["fee"] for h in history if h["height"] <= 0}
             if txid not in fees:
                 return None
-            parent_fee: int = fees.pop(txid)
+            fees.pop(txid)
             # Anyone can pay this script, only a spend of parent:n is a child
             child_fee: int = 0
             for other_txid, other_hex in backend.getTransactionBatchRaw(
@@ -782,11 +802,14 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
                     for i in self.loadTx(bytes.fromhex(other_hex)).vin
                 ):
                     child_fee += fees[other_txid]
-            return parent_fee, child_fee, True
+            return child_fee, True
         try:
             entry = self.rpc("getmempoolentry", [txid])
-            base: int = self.make_int(entry["fees"]["base"])
-            return base, self.make_int(entry["fees"]["descendant"]) - base, True
+            return (
+                self.make_int(entry["fees"]["descendant"])
+                - self.make_int(entry["fees"]["base"]),
+                True,
+            )
         except RPCError:
             pass
         reason = self.rpc("testmempoolaccept", [[parent.serialize().hex()]])[0].get(
@@ -794,9 +817,31 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
         )
         if reason != "mempool min fee not met":
             return None
-        prevout = parent.vin[0].prevout
-        spent = self.getTxOut(prevout.hash.to_bytes(32, "big"), prevout.n)
-        return spent.nValue - sum(o.nValue for o in parent.vout), 0, False
+        return 0, False
+
+    def _cpfpParentFee(self, parent) -> int | None:
+        """parent's fee from its inputs' values, read from the node, or from
+        txid-checked prev txs with Electrum, never a server's fee figure."""
+        values: list[int] = []
+        if self.useBackend():
+            prev_txs = self.getBackend().getTransactionBatchRaw(
+                list({i2h(i.prevout.hash) for i in parent.vin})
+            )
+            for i in parent.vin:
+                prev_hex = prev_txs.get(i2h(i.prevout.hash))
+                if not prev_hex:
+                    return None
+                prev = self.loadTx(bytes.fromhex(prev_hex))
+                if i.prevout.n >= len(prev.vout):
+                    return None
+                values.append(prev.vout[i.prevout.n].nValue)
+        else:
+            for i in parent.vin:
+                txout = self.rpc("gettxout", [i2h(i.prevout.hash), i.prevout.n, False])
+                if txout is None:
+                    return None
+                values.append(self.make_int(txout["value"]))
+        return sum(values) - sum(o.nValue for o in parent.vout)
 
     def getBlockHeaderFromHeight(self, height):
         if self._connection_type == "electrum":

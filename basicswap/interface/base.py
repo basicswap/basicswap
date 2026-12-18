@@ -389,7 +389,9 @@ class Secp256k1Interface(CoinInterface, AdaptorSigInterface):
     def decodeSwapDest(self, address: str) -> bytes:
         return self.decodeAddress(address)
 
-    def bumpTxCPFP(self, tx: bytes, urgent: bool = False) -> tuple | None:
+    def bumpTxCPFP(
+        self, tx: bytes, urgent: bool = False, agreed_rate: int | None = None
+    ) -> tuple | None:
         return None
 
     def getMedianTimePastAtHeight(self, height: int) -> int | None:
