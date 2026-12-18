@@ -275,6 +275,7 @@ class EventLogTypes(IntEnum):
     SMSG_SEND_FAILED = auto()
     AUTOMATION_RATE_CHECK = auto()
     LATE_COMPLETION = auto()
+    TX_CPFP_BUMPED = auto()
 
 
 class XmrSplitMsgTypes(IntEnum):
@@ -566,6 +567,10 @@ def strTxType(tx_type):
         return "Mercy Tx"
     if tx_type == TxTypes.SWIPE_SWEEP:
         return "Swipe Payout Sweep Tx"
+    if tx_type == TxTypes.ITX_REDEEM:
+        return "Initiate Redeem Tx"
+    if tx_type == TxTypes.PTX_REDEEM:
+        return "Participate Redeem Tx"
     return "Unknown"
 
 
@@ -710,6 +715,8 @@ def describeEventEntry(event_type, event_msg):
         return "Failed to send message: " + event_msg
     if event_type == EventLogTypes.LATE_COMPLETION:
         return "Late completion: " + event_msg
+    if event_type == EventLogTypes.TX_CPFP_BUMPED:
+        return "Fee bumped (CPFP): " + event_msg
 
 
 def getVoutByAddress(txjs, p2sh):

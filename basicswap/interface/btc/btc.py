@@ -85,6 +85,7 @@ from basicswap.contrib.test_framework.messages import (
     CTxIn,
     CTxInWitness,
     CTxOut,
+    MAX_BIP125_RBF_SEQUENCE,
     StrictBytesIO,
 )
 from basicswap.contrib.test_framework.script import (
@@ -120,6 +121,8 @@ SEQUENCE_LOCKTIME_GRANULARITY = 9  # 512 seconds
 SEQUENCE_LOCKTIME_TYPE_FLAG = 1 << 22
 SEQUENCE_LOCKTIME_MASK = 0x0000FFFF
 MAX_PROOF_UTXOS = 4
+CPFP_URGENT_MULTIPLIER = 1.5
+CPFP_MAX_RATE_MULTIPLIER = 8
 
 
 def ensure_op(v, err_string="Bad opcode"):
@@ -686,6 +689,159 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
                     return tx_hex
             return None
         return self.rpc("getrawtransaction", [txid.hex()])
+
+    def bumpTxCPFP(
+        self, tx: bytes, urgent: bool = False, agreed_rate: int | None = None
+    ) -> tuple | None:
+        """Spend this wallet's output of unconfirmed tx so the pair reaches the
+        2-block feerate, with a premium when urgent. Not urgent, the package pays
+        at most CPFP_MAX_RATE_MULTIPLIER x agreed_rate (sat/kvB), or x the tx's
+        own rate without one; urgent, at most high_feerate. A tx the node rejected
+        for its fee goes in as a package. (child txid, sat/vB) if bumped."""
+        if self.coin_type() != Coins.BTC:
+            return None
+        parent = self.loadTx(tx)
+        parent.rehash()
+        n = next(
+            (
+                i
+                for i, o in enumerate(parent.vout)
+                if bytes(o.scriptPubKey[:2]) == b"\x00\x14"
+                and self.isAddressMine(self.getAddressFromScriptPubKey(o.scriptPubKey))
+            ),
+            None,
+        )
+        if n is None:
+            return None
+        state = self._cpfpParentState(parent, n)
+        if state is None:
+            return None
+        child_fee, in_mempool = state
+        parent_fee: int | None = self._cpfpParentFee(parent)
+        if parent_fee is None:
+            return None
+        parent_vsize: int = self.getTxVSize(parent)
+
+        target: int = self.make_int(self.get_fee_rate(2)[0], r=1)
+        if urgent:
+            target = int(target * CPFP_URGENT_MULTIPLIER)
+            max_rate: int = self._high_feerate
+        else:
+            if agreed_rate is None:
+                agreed_rate = parent_fee * 1000 // parent_vsize
+            max_rate = agreed_rate * CPFP_MAX_RATE_MULTIPLIER
+        if max_rate > 0:
+            target = min(target, max_rate)
+        child = CTransaction()
+        child.nVersion = self.txVersion()
+        child.vin.append(
+            CTxIn(COutPoint(parent.sha256, n), nSequence=MAX_BIP125_RBF_SEQUENCE)
+        )
+        child.vout.append(self.txoType()(0, parent.vout[n].scriptPubKey))
+        child_vsize: int = self.getTxVSize(
+            child,
+            add_witness_bytes=self.getWitnessStackSerialisedLength(
+                [self.getP2WPKHDummyWitness()]
+            ),
+        )
+        package_vsize: int = parent_vsize + child_vsize
+        if (parent_fee + child_fee) * 1000 >= target * package_vsize:
+            return None
+        fee: int = self.feeForVSize(target, package_vsize) - parent_fee
+        if child_fee:
+            # BIP125 replacement pays the incremental relay fee, 1 sat/vB
+            fee = max(fee, child_fee + child_vsize)
+        if max_rate > 0 and parent_fee + fee > self.feeForVSize(
+            max_rate, package_vsize
+        ):
+            return None
+        child.vout[0].nValue = parent.vout[n].nValue - fee
+        if child.vout[0].nValue <= self.getdustlimit():
+            return None
+        # An unconfirmed Electrum receive output can't be spent, so a re-bump
+        # can't evict a tx built on the child
+        dest_addr: str = (
+            self.getNewAddress(True)
+            if self.useBackend()
+            else self.rpc_wallet("getrawchangeaddress", ["bech32"])
+        )
+        child.vout[0].scriptPubKey = self.getDestForAddress(dest_addr)
+
+        prevtx = {
+            "txid": parent.hash,
+            "vout": n,
+            "scriptPubKey": parent.vout[n].scriptPubKey.hex(),
+            "amount": self.format_amount(parent.vout[n].nValue),
+        }
+        signed: bytes = self.signTxWithWallet(child.serialize(), [prevtx])
+        if in_mempool:
+            child_txid = self.publishTx(signed)
+        else:
+            rv = self.rpc("submitpackage", [[tx.hex(), signed.hex()]])
+            ensure(rv["package_msg"] == "success", f"submitpackage: {rv}")
+            child_txid = self.getTxid(signed).hex()
+        return child_txid, target / 1000
+
+    def _cpfpParentState(self, parent, n: int) -> tuple | None:
+        """(fee of its children, in mempool) if a child can help."""
+        txid: str = parent.hash
+        if self.useBackend():
+            backend = self.getBackend()
+            history = backend.getScriptHistory(bytes(parent.vout[n].scriptPubKey))
+            fees = {h["txid"]: h["fee"] for h in history if h["height"] <= 0}
+            if txid not in fees:
+                return None
+            fees.pop(txid)
+            # Anyone can pay this script, only a spend of parent:n is a child
+            child_fee: int = 0
+            for other_txid, other_hex in backend.getTransactionBatchRaw(
+                list(fees)
+            ).items():
+                if other_hex and any(
+                    i.prevout.hash == parent.sha256 and i.prevout.n == n
+                    for i in self.loadTx(bytes.fromhex(other_hex)).vin
+                ):
+                    child_fee += fees[other_txid]
+            return child_fee, True
+        try:
+            entry = self.rpc("getmempoolentry", [txid])
+            return (
+                self.make_int(entry["fees"]["descendant"])
+                - self.make_int(entry["fees"]["base"]),
+                True,
+            )
+        except RPCError:
+            pass
+        reason = self.rpc("testmempoolaccept", [[parent.serialize().hex()]])[0].get(
+            "reject-reason"
+        )
+        if reason != "mempool min fee not met":
+            return None
+        return 0, False
+
+    def _cpfpParentFee(self, parent) -> int | None:
+        """parent's fee from its inputs' values, read from the node, or from
+        txid-checked prev txs with Electrum, never a server's fee figure."""
+        values: list[int] = []
+        if self.useBackend():
+            prev_txs = self.getBackend().getTransactionBatchRaw(
+                list({i2h(i.prevout.hash) for i in parent.vin})
+            )
+            for i in parent.vin:
+                prev_hex = prev_txs.get(i2h(i.prevout.hash))
+                if not prev_hex:
+                    return None
+                prev = self.loadTx(bytes.fromhex(prev_hex))
+                if i.prevout.n >= len(prev.vout):
+                    return None
+                values.append(prev.vout[i.prevout.n].nValue)
+        else:
+            for i in parent.vin:
+                txout = self.rpc("gettxout", [i2h(i.prevout.hash), i.prevout.n, False])
+                if txout is None:
+                    return None
+                values.append(self.make_int(txout["value"]))
+        return sum(values) - sum(o.nValue for o in parent.vout)
 
     def getBlockHeaderFromHeight(self, height):
         if self._connection_type == "electrum":
@@ -2973,18 +3129,20 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
             if "expected unspent output" not in str(e):
                 raise
 
-    def signTxWithWallet(self, tx: bytes) -> bytes:
+    def signTxWithWallet(self, tx: bytes, prevtxs: list | None = None) -> bytes:
         if self.useBackend():
-            return self._signTxWithWalletElectrum(tx)
+            return self._signTxWithWalletElectrum(tx, prevtxs)
 
-        rv = self.rpc_wallet("signrawtransactionwithwallet", [tx.hex()])
+        rv = self.rpc_wallet("signrawtransactionwithwallet", [tx.hex(), prevtxs or []])
         ensure(
             rv.get("complete", False),
             "Wallet could not sign tx: {}".format(rv.get("errors", "")),
         )
         return bytes.fromhex(rv["hex"])
 
-    def _signTxWithWalletElectrum(self, tx: bytes) -> bytes:
+    def _signTxWithWalletElectrum(
+        self, tx: bytes, prevtxs: list | None = None
+    ) -> bytes:
         from coincurve import PrivateKey
 
         wm = self.getWalletManager()
@@ -2999,71 +3157,41 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
         if not utxos or len(utxos) != len(parsed_tx.vin):
             fetched_from_backend = True
             utxos = []
-            txids_to_fetch = [i2h(vin.prevout.hash) for vin in parsed_tx.vin]
-
-            tx_batch = {}
-            if hasattr(backend, "getTransactionBatch"):
-                tx_batch = backend.getTransactionBatch(txids_to_fetch)
-
-            needs_raw = any(
-                tx_batch.get(t) is None or not isinstance(tx_batch.get(t), dict)
-                for t in txids_to_fetch
+            known = {(p["txid"], p["vout"]): p for p in prevtxs or []}
+            tx_batch_raw = backend.getTransactionBatchRaw(
+                [
+                    i2h(vin.prevout.hash)
+                    for vin in parsed_tx.vin
+                    if (i2h(vin.prevout.hash), vin.prevout.n) not in known
+                ]
             )
 
-            if needs_raw:
-                if hasattr(backend, "getTransactionBatchRaw"):
-                    tx_batch_raw = backend.getTransactionBatchRaw(txids_to_fetch)
+            for vin in parsed_tx.vin:
+                txid_hex = i2h(vin.prevout.hash)
+                vout_n = vin.prevout.n
+                prev = known.get((txid_hex, vout_n))
+                if prev is not None:
+                    script = bytes.fromhex(prev["scriptPubKey"])
+                    value = self.make_int(prev["amount"])
                 else:
-                    tx_batch_raw = {
-                        t: backend.getTransactionRaw(t) for t in txids_to_fetch
-                    }
-
-                for vin in parsed_tx.vin:
-                    txid_hex = i2h(vin.prevout.hash)
-                    vout_n = vin.prevout.n
                     prev_tx_hex = tx_batch_raw.get(txid_hex)
-                    if prev_tx_hex:
-                        prev_tx = self.loadTx(bytes.fromhex(prev_tx_hex))
-                        if vout_n < len(prev_tx.vout):
-                            prev_out = prev_tx.vout[vout_n]
-                            addr = self.getAddressFromScriptPubKey(
-                                prev_out.scriptPubKey
-                            )
-                            utxos.append(
-                                {
-                                    "address": addr,
-                                    "value": prev_out.nValue,
-                                    "txid": txid_hex,
-                                    "vout": vout_n,
-                                }
-                            )
-            else:
-                for vin in parsed_tx.vin:
-                    txid_hex = i2h(vin.prevout.hash)
-                    vout = vin.prevout.n
-                    prev_tx = tx_batch.get(txid_hex)
-                    if prev_tx and "vout" in prev_tx:
-                        vouts = prev_tx["vout"]
-                        if vout >= len(vouts):
-                            self._log.warning(
-                                f"_signTxWithWalletElectrum: vout {vout} out of range for {txid_hex[:16]}..."
-                            )
-                            continue
-                        prev_out = vouts[vout]
-                        if "scriptPubKey" in prev_out:
-                            addr = prev_out["scriptPubKey"].get(
-                                "address",
-                                prev_out["scriptPubKey"].get("addresses", [None])[0],
-                            )
-                            value = int(prev_out.get("value", 0) * 100000000)
-                            utxos.append(
-                                {
-                                    "address": addr,
-                                    "value": value,
-                                    "txid": txid_hex,
-                                    "vout": vout,
-                                }
-                            )
+                    if not prev_tx_hex:
+                        raise ValueError(f"Previous tx {txid_hex} not found")
+                    prev_tx = self.loadTx(bytes.fromhex(prev_tx_hex))
+                    if vout_n >= len(prev_tx.vout):
+                        raise ValueError(
+                            f"Previous tx {txid_hex} has no output {vout_n}"
+                        )
+                    script = prev_tx.vout[vout_n].scriptPubKey
+                    value = prev_tx.vout[vout_n].nValue
+                utxos.append(
+                    {
+                        "address": self.getAddressFromScriptPubKey(script),
+                        "value": value,
+                        "txid": txid_hex,
+                        "vout": vout_n,
+                    }
+                )
 
         for i, (vin, utxo) in enumerate(zip(parsed_tx.vin, utxos)):
             address = utxo.get("address")

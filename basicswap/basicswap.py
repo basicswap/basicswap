@@ -54,6 +54,7 @@ from .basicswap_util import (
     OfferStates,
     PRICE_TRADING_MAX_AGE,
     strBidState,
+    strTxType,
     SwapTypes,
     TxLockTypes,
     TxStates,
@@ -6547,11 +6548,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
     def getLegLockRemaining(self, leg, leg_offer, reverse_bid: bool, cursor):
         """Seconds left on a ready leg's coin A lock refund timelock, or None
         when it cannot be determined."""
-        if leg.state != BidStates.XMR_SWAP_SCRIPT_COIN_LOCKED:
-            return None
-        if leg_offer is None or leg_offer.lock_type != TxLockTypes.SEQUENCE_LOCK_TIME:
-            return None
-        if leg.xmr_a_lock_tx is None:
+        if leg.state != BidStates.XMR_SWAP_SCRIPT_COIN_LOCKED or leg_offer is None:
             return None
         leg_xmr_offer = self.queryOne(
             XmrOffer, cursor, {"offer_id": leg_offer.offer_id}
@@ -6559,11 +6556,17 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         if leg_xmr_offer is None:
             return None
         chain_a_ci = self.ci(leg_offer.coin_to if reverse_bid else leg_offer.coin_from)
-        return chain_a_ci.csvLockRemaining(
-            leg_offer.lock_type,
-            leg_xmr_offer.lock_time_1,
-            leg.xmr_a_lock_tx.block_height,
-            leg.xmr_a_lock_tx.block_time,
+        return self.coinALockRemaining(
+            chain_a_ci, leg_offer, leg_xmr_offer.lock_time_1, leg.xmr_a_lock_tx
+        )
+
+    def coinALockRemaining(self, ci_from, offer, lock_time: int, tx) -> int | None:
+        """Seconds until the lock_time CSV on tx's output matures, None for
+        block count locks or while tx's block is unknown."""
+        if offer.lock_type != TxLockTypes.SEQUENCE_LOCK_TIME or tx is None:
+            return None
+        return ci_from.csvLockRemaining(
+            offer.lock_type, lock_time, tx.block_height, tx.block_time
         )
 
     def getCoinALockChainInfo(self, bid, xmr_swap, ci_from):
@@ -9245,9 +9248,20 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 f"Publishing redeem tx {self.logIDT(txid)} for bid {self.log.id(bid.bid_id)} failed, will retry: {e}"
             )
 
-    def rebroadcastRedeemTxn(self, ci, bid, tx_type, txn: bytes) -> dict | None:
+    def rebroadcastRedeemTxn(
+        self,
+        ci,
+        bid,
+        tx_type,
+        txn: bytes,
+        lock_remaining: int | None = None,
+        agreed_rate: int | None = None,
+        cursor=None,
+    ) -> dict | None:
         """The confirmed tx once txn has blocks_confirmed confirmations, else
-        None, rebroadcasting it every redeem_rebroadcast_seconds."""
+        None, rebroadcasting it every redeem_rebroadcast_seconds. lock_remaining
+        is the time left before the counterparty's spend unlocks, agreed_rate the
+        fee rate txn was agreed at (sat/kvB)."""
         txid = ci.getTxid(txn)
         found = ci.findConfirmedTxnByHash(txid.hex())
         if found is not None:
@@ -9266,6 +9280,36 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             self.log.debug(
                 f"Rebroadcasting redeem tx {self.logIDT(txid)} for bid {self.log.id(bid.bid_id)}: {e}"
             )
+        urgent: bool = (
+            lock_remaining is not None
+            and lock_remaining < self._sc_lock_spend_min_margin
+        )
+        if published_at == 0 and not urgent:
+            return None
+        try:
+            bumped = ci.bumpTxCPFP(txn, urgent, agreed_rate)
+        except Exception as e:
+            self.log.warning(
+                f"CPFP of redeem tx {self.logIDT(txid)} for bid {self.log.id(bid.bid_id)} failed: {e}"
+            )
+            return None
+        if bumped is None:
+            return None
+        child_txid, fee_rate = bumped
+        self.log.info(
+            f"CPFP: bumped redeem tx {self.logIDT(txid)} for bid {self.log.id(bid.bid_id)} to {fee_rate} sat/vB, child {self.logIDT(bytes.fromhex(child_txid))}."
+        )
+        use_cursor = self.openDB(cursor)
+        try:
+            self.logBidEvent(
+                bid.bid_id,
+                EventLogTypes.TX_CPFP_BUMPED,
+                f"{strTxType(tx_type)} to {fee_rate} sat/vB, child {child_txid}",
+                use_cursor,
+            )
+        finally:
+            if cursor is None:
+                self.closeDB(use_cursor)
         return None
 
     def checkRedeemTxns(self, bid, offer) -> bool:
@@ -9845,6 +9889,14 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                         bid,
                         TxTypes.XMR_SWAP_A_LOCK_REFUND_SPEND,
                         xmr_swap.a_lock_refund_spend_tx,
+                        self.coinALockRemaining(
+                            ci_from,
+                            offer,
+                            xmr_offer.lock_time_2,
+                            bid.txns.get(TxTypes.XMR_SWAP_A_LOCK_REFUND),
+                        ),
+                        xmr_offer.b_fee_rate if reverse_bid else xmr_offer.a_fee_rate,
+                        cursor=cursor,
                     )
                     if found:
                         refund_spend_tx.chain_height = found["height"]
@@ -10283,6 +10335,11 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                         bid,
                         TxTypes.XMR_SWAP_A_LOCK_SPEND,
                         xmr_swap.a_lock_spend_tx,
+                        self.coinALockRemaining(
+                            ci_from, offer, xmr_offer.lock_time_1, bid.xmr_a_lock_tx
+                        ),
+                        xmr_offer.b_fee_rate if reverse_bid else xmr_offer.a_fee_rate,
+                        cursor=cursor,
                     )
             elif state == BidStates.XMR_SWAP_SCRIPT_TX_REDEEMED:
                 if (
@@ -10322,6 +10379,11 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     bid,
                     TxTypes.XMR_SWAP_A_LOCK_SPEND,
                     xmr_swap.a_lock_spend_tx,
+                    self.coinALockRemaining(
+                        ci_from, offer, xmr_offer.lock_time_1, bid.xmr_a_lock_tx
+                    ),
+                    xmr_offer.b_fee_rate if reverse_bid else xmr_offer.a_fee_rate,
+                    cursor=cursor,
                 ):
                     rv = True  # Remove from swaps_in_progress
                     bid.setState(BidStates.SWAP_COMPLETED)
@@ -15419,15 +15481,8 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         # Block count locks are regtest only and have no comparable margin
         if offer.lock_type == TxLockTypes.SEQUENCE_LOCK_TIME:
             ci_from = self.ci(Coins(offer.coin_to if reverse_bid else offer.coin_from))
-            lock_remaining = (
-                None
-                if bid.xmr_a_lock_tx is None
-                else ci_from.csvLockRemaining(
-                    offer.lock_type,
-                    xmr_offer.lock_time_1,
-                    bid.xmr_a_lock_tx.block_height,
-                    bid.xmr_a_lock_tx.block_time,
-                )
+            lock_remaining = self.coinALockRemaining(
+                ci_from, offer, xmr_offer.lock_time_1, bid.xmr_a_lock_tx
             )
             if lock_remaining is None:
                 raise TemporaryError(
@@ -15536,15 +15591,8 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
 
         # Block count locks are regtest only and have no comparable margin
         if offer.lock_type == TxLockTypes.SEQUENCE_LOCK_TIME:
-            lock_remaining = (
-                None
-                if bid.xmr_a_lock_tx is None
-                else ci_from.csvLockRemaining(
-                    offer.lock_type,
-                    xmr_offer.lock_time_1,
-                    bid.xmr_a_lock_tx.block_height,
-                    bid.xmr_a_lock_tx.block_time,
-                )
+            lock_remaining = self.coinALockRemaining(
+                ci_from, offer, xmr_offer.lock_time_1, bid.xmr_a_lock_tx
             )
             if lock_remaining is None:
                 raise TemporaryError(

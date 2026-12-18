@@ -3576,6 +3576,8 @@ class BasicSwapTest(TestFunctions):
         swap_clients[1].setBidDebugInd(bid_id, DebugTypes.SKIP_FIRST_REDEEM_BROADCAST)
 
         rebroadcast_seconds = swap_clients[1]._redeem_rebroadcast_seconds
+        ci1_from_settings = swap_clients[1].getChainClientSettings(coin_from)
+        old_override_feerate1 = ci1_from_settings.get("override_feerate", None)
         try:
             swap_clients[1]._redeem_rebroadcast_seconds = 10
             wait_for_event(
@@ -3586,6 +3588,17 @@ class BasicSwapTest(TestFunctions):
                 EventLogTypes.DEBUG_TWEAK_APPLIED,
                 wait_for=180,
             )
+            # The redeem is presigned, raise the fee estimate before its rebroadcast
+            ci1_from_settings["override_feerate"] = 0.002
+            if coin_from == Coins.BTC:
+                wait_for_event(
+                    test_delay_event,
+                    swap_clients[1],
+                    Concepts.BID,
+                    bid_id,
+                    EventLogTypes.TX_CPFP_BUMPED,
+                    wait_for=60,
+                )
             wait_for_bid(
                 test_delay_event,
                 swap_clients[0],
@@ -3603,6 +3616,7 @@ class BasicSwapTest(TestFunctions):
             )
         finally:
             swap_clients[1]._redeem_rebroadcast_seconds = rebroadcast_seconds
+            ci1_from_settings["override_feerate"] = old_override_feerate1
 
     def test_01_c_full_swap_to_part(self):
         if not self.has_segwit:

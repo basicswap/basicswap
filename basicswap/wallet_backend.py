@@ -729,7 +729,12 @@ class ElectrumBackend(WalletBackend):
             [scripthash_from_script(script)], "blockchain.scripthash.get_history"
         )[0]
         return [
-            {"txid": h.get("tx_hash"), "height": h.get("height", 0)} for h in history
+            {
+                "txid": h.get("tx_hash"),
+                "height": h.get("height", 0),
+                "fee": h.get("fee"),
+            }
+            for h in history
         ]
 
     def getAddressHistoryBackground(self, address: str) -> list[dict]:
