@@ -45,8 +45,8 @@ class UIApp:
     def getIdentitiesSummary(self) -> dict:
         """Counterparties only: each swap is counted once."""
         own_query, query_data = ownSMSGAddressesQuery()
+        cursor = self.openDB()
         try:
-            cursor = self.openDB()
             row = cursor.execute(
                 "SELECT"
                 + " SUM(COALESCE(num_recv_bids_successful, 0) + COALESCE(num_recv_bids_failed, 0) > 0),"
