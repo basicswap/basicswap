@@ -672,11 +672,22 @@ class BaseTestWithPrepare(unittest.TestCase):
 
         random.seed(time.time())
 
-        if "ethereum" in cls.test_coins_list:
-            # prepare points the nodes at anvil and its SwapCreator through these
-            cls.anvil = Anvil(ANVIL_PORT)
-            os.environ["ETH_RPC_URL"] = f"http://127.0.0.1:{ANVIL_PORT}"
-            os.environ["ETH_CONTRACT_ADDRESS"] = cls.anvil.contract_address
+        if "ethereum" in cls.test_coins_list or "arc" in cls.test_coins_list:
+            arc = "arc" in cls.test_coins_list
+            if arc and "ethereum" in cls.test_coins_list:
+                raise ValueError("Use one EVM chain per pair test")
+            prefix = "ARC" if arc else "ETH"
+            wallet = "USDC_ARC" if arc else "ETH"
+            cls.anvil = Anvil(ANVIL_PORT, "swapfactory" if arc else "swapcreator")
+            cls.enterClassContext(
+                patch.dict(
+                    os.environ,
+                    {
+                        f"{prefix}_RPC_URL": f"http://127.0.0.1:{ANVIL_PORT}",
+                        f"{prefix}_CONTRACT_ADDRESS": cls.anvil.contract_address,
+                    },
+                )
+            )
 
         if os.path.exists(test_path) and not RESET_TEST:
             logging.info(f"Continuing with existing directory: {test_path}")
@@ -694,7 +705,9 @@ class BaseTestWithPrepare(unittest.TestCase):
         waitForServer(cls.delay_event, UI_PORT + 1)
 
         if cls.anvil is not None:
-            address = post_json_api(UI_PORT + 0, "wallets/eth/nextdepositaddr", {})
+            address = post_json_api(
+                UI_PORT + 0, f"wallets/{wallet}/nextdepositaddr", {}
+            )
             txid = cls.anvil.iface(KEY_0).withdrawCoin("1000", address, False)
             cls.anvil.rpc.wait_receipt(bytes.fromhex(txid))
 
