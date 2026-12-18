@@ -8,6 +8,7 @@ from basicswap.interface.btc.btc import BTCInterface
 from basicswap.chainparams import Coins
 from basicswap.util.crypto import hash160
 
+from coincurve.keys import PublicKey
 from basicswap.contrib.test_framework.script import (
     CScript,
     OP_DUP,
@@ -15,6 +16,8 @@ from basicswap.contrib.test_framework.script import (
     OP_HASH160,
     OP_EQUAL,
     OP_EQUALVERIFY,
+    LegacySignatureHash,
+    SIGHASH_ALL,
 )
 
 
@@ -58,6 +61,48 @@ class DOGEInterface(BTCInterface):
         assert len(script_hash) == 20
 
         return CScript([OP_HASH160, script_hash, OP_EQUAL])
+
+    def verifyOwnershipProof(
+        self, proof: bytes, outpoints: list, utxos: dict, commitment: bytes
+    ) -> bool:
+        try:
+            tx = self.loadTx(proof)
+            expect = self.getOwnershipProofTx(
+                outpoints,
+                utxos[outpoints[0]].scriptPubKey,
+                sum(utxos[outpoint].nValue for outpoint in outpoints),
+                commitment,
+            )
+            if len(tx.vin) != len(outpoints):
+                return False
+            unsigned = self.loadTx(proof)
+            for txin in unsigned.vin:
+                txin.scriptSig = b""
+            if self.getTxid(unsigned) != self.getTxid(expect):
+                return False
+            for i, outpoint in enumerate(outpoints):
+                pushes = list(CScript(tx.vin[i].scriptSig))
+                if len(pushes) != 2:
+                    return False
+                sig, pubkey = pushes
+                prevout_script = utxos[outpoint].scriptPubKey
+                if prevout_script != self.getScriptForPubkeyHash(
+                    self.getPubkeyHash(pubkey)
+                ):
+                    return False
+                if len(sig) < 1 or sig[-1] != SIGHASH_ALL:
+                    return False
+                sighash, err = LegacySignatureHash(
+                    CScript(prevout_script), tx, i, SIGHASH_ALL
+                )
+                if err is not None:
+                    return False
+                if not PublicKey(pubkey).verify(sig[:-1], sighash, hasher=None):
+                    return False
+        except Exception as e:
+            self._log.debug(f"verifyOwnershipProof: {e}")
+            return False
+        return True
 
     def getScriptForPubkeyHash(self, pkh: bytes) -> bytearray:
         # Return P2PKH

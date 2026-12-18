@@ -16,8 +16,9 @@ import threading
 import urllib
 from urllib.request import urlopen
 
-from basicswap.basicswap import Coins
-from basicswap.basicswap_util import BidStates
+import basicswap.funds_proof as funds_proof
+from basicswap.basicswap import BasicSwap, Coins
+from basicswap.basicswap_util import BidStates, SwapTypes
 from basicswap.rpc import callrpc, close_rpc_connections
 from basicswap.util import toBool
 from basicswap.util import toBool as make_boolean  # noqa: F401
@@ -29,6 +30,8 @@ TEST_HTTP_HOST = os.getenv(
     "TEST_HTTP_HOST", "127.0.0.1"
 )  # Set to 0.0.0.0 when used in docker
 TEST_HTTP_PORT = 1800
+# Every adaptor-sig offer the rigs post asks bidders to prove their funds
+TEST_FUNDS_PROOF: bool = toBool(os.getenv("TEST_FUNDS_PROOF", "false"))
 
 BASE_P2P_PORT = 12792
 
@@ -144,10 +147,102 @@ def read_json_api(port, path=None, json_data=None):
 
 
 def post_json_api(port, path, json_data):
+    if (
+        TEST_FUNDS_PROOF
+        and path == "offers/new"
+        and json_data.get("swap_type") == "adaptor_sig"
+    ):
+        json_data = dict(json_data, funds_proof=True)
     url = f"http://127.0.0.1:{port}/json"
     if path is not None:
         url += "/" + path
     return json.loads(post_json_req(url, json_data))
+
+
+def ensureXmrProofOutputs(swap_client, delay_event, amount: int) -> None:
+    ci = swap_client.ci(Coins.XMR)
+    max_outputs: int = funds_proof.MAX_FUNDS_PROOF_OUTPUTS
+
+    def provable() -> int:
+        with ci._mx_wallet:
+            ci.openWallet(ci._wallet_filename)
+            ci.rpc_wallet("refresh")
+            transfers = ci.rpc_wallet(
+                "incoming_transfers", {"transfer_type": "available"}
+            ).get("transfers", [])
+        amounts = sorted(
+            (t["amount"] for t in transfers if t["unlocked"]), reverse=True
+        )
+        return sum(amounts[:max_outputs])
+
+    if provable() >= amount:
+        return
+    logging.info(
+        f"Sweeping the XMR wallet: its largest {max_outputs} unlocked outputs don't cover {ci.format_amount(amount)}"
+    )
+    address: str = ci.getMainWalletAddress()
+    with ci._mx_wallet:
+        ci.openWallet(ci._wallet_filename)
+        ci.rpc_wallet(
+            "sweep_all",
+            {"address": address, "account_index": 0, "subaddr_indices_all": True},
+            timeout=ci._walletrpctimeoutlong,
+        )
+    for i in range(120):
+        if delay_event.is_set():
+            raise ValueError("Test stopped.")
+        delay_event.wait(1.0)
+        if provable() >= amount:
+            return
+    raise ValueError(f"Swept XMR outputs don't cover {ci.format_amount(amount)}")
+
+
+def checkBidXmrProofOutputs(
+    swap_client, delay_event, offer_id, amount, extra_options
+) -> None:
+    offer = swap_client.getOffer(offer_id)
+    if not (offer.funds_proof and Coins(offer.coin_to) == Coins.XMR):
+        return
+    _, amount_to, _ = swap_client.setBidAmounts(
+        amount, offer, extra_options, swap_client.ci(offer.coin_from)
+    )
+    ensureXmrProofOutputs(swap_client, delay_event, amount_to)
+
+
+def checkXmrProofOutputsBeforeBids(delay_event) -> None:
+    """For nodes run in a process of their own, which the test can't reach."""
+    post_xmr_bid = BasicSwap.postXmrBid
+
+    def postXmrBid(self, offer_id, amount, addr_send_from=None, extra_options={}):
+        checkBidXmrProofOutputs(self, delay_event, offer_id, amount, extra_options)
+        return post_xmr_bid(self, offer_id, amount, addr_send_from, extra_options)
+
+    BasicSwap.postXmrBid = postXmrBid
+
+
+def requireFundsProofs(swap_client, delay_event) -> None:
+    post_offer = swap_client.postOffer
+    post_xmr_bid = swap_client.postXmrBid
+
+    def postOffer(
+        coin_from, coin_to, amount, rate, min_bid_amount, swap_type, *args, **kwargs
+    ):
+        if swap_type == SwapTypes.XMR_SWAP and swap_client.ci(coin_to).canProveFunds():
+            kwargs["extra_options"] = dict(
+                kwargs.get("extra_options", {}), funds_proof=True
+            )
+        return post_offer(
+            coin_from, coin_to, amount, rate, min_bid_amount, swap_type, *args, **kwargs
+        )
+
+    def postXmrBid(offer_id, amount, addr_send_from=None, extra_options={}):
+        checkBidXmrProofOutputs(
+            swap_client, delay_event, offer_id, amount, extra_options
+        )
+        return post_xmr_bid(offer_id, amount, addr_send_from, extra_options)
+
+    swap_client.postOffer = postOffer
+    swap_client.postXmrBid = postXmrBid
 
 
 def waitForServer(delay_event, port, wait_for=40):

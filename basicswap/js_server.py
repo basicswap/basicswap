@@ -598,6 +598,8 @@ def js_offers(self, url_split, post_string, is_json, sent=False) -> bytes:
             offer_data["earnest_burn"] = swap_client.ci(Coins.PART).format_amount(
                 o.earnest_burn_amount
             )
+        if o.funds_proof:
+            offer_data["funds_proof"] = True
 
         if with_extra_info:
             offer_data["amount_negotiable"] = o.amount_negotiable

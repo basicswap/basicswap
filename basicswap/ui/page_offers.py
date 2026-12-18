@@ -28,6 +28,7 @@ from basicswap.db import (
 from basicswap.util import (
     ensure,
     format_amount,
+    toBool,
 )
 from basicswap.basicswap_util import (
     BidStates,
@@ -265,6 +266,11 @@ def parseOfferFormData(swap_client, form_data, page_data, options={}):
         page_data["swap_style"] = "xmr"
     else:
         page_data["swap_style"] = "atomic"
+    page_data["funds_proof_allowed"] = (
+        swap_type == SwapTypes.XMR_SWAP
+        and "coin_to" in parsed_data
+        and swap_client.ci(parsed_data["coin_to"]).canProveFunds()
+    )
 
     if "swap_type" in parsed_data:
         try:
@@ -315,6 +321,11 @@ def parseOfferFormData(swap_client, form_data, page_data, options={}):
             parsed_data["earnest_burn_amount"] = inputAmount(
                 page_data["earnest_burn"], swap_client.ci(Coins.PART)
             )
+    if have_data_entry(form_data, "funds_proof") and toBool(
+        get_data_entry(form_data, "funds_proof")
+    ):
+        page_data["funds_proof"] = True
+        parsed_data["funds_proof"] = True
 
     if have_data_entry(form_data, "validhrs"):
         page_data["validhrs"] = int(get_data_entry(form_data, "validhrs"))
@@ -437,6 +448,8 @@ def postNewOfferFromParsed(swap_client, parsed_data):
         extra_options["valid_for_seconds"] = parsed_data["valid_for_seconds"]
     if "earnest_burn_amount" in parsed_data:
         extra_options["earnest_burn_amount"] = parsed_data["earnest_burn_amount"]
+    if parsed_data.get("funds_proof", False):
+        extra_options["funds_proof"] = True
 
     if "addr_to" in parsed_data:
         extra_options["addr_send_to"] = parsed_data["addr_to"]
@@ -1030,6 +1043,7 @@ def page_offer(self, url_split: list[str], post_string: str) -> bytes:
             if offer.earnest_burn_amount
             else None
         ),
+        "funds_proof": bool(offer.funds_proof),
         "bid_amount": bid_amount,
         "bid_rate": bid_rate,
         "debug_ui": swap_client.debug_ui,

@@ -872,6 +872,7 @@ function formatInitialData(data) {
         is_public: offer.is_public !== undefined ? Boolean(offer.is_public) : false,
         auto_accept_type: offer.auto_accept_type !== undefined ? Number(offer.auto_accept_type) : 0,
         earnest_burn: offer.earnest_burn ? String(offer.earnest_burn) : '',
+        funds_proof: Boolean(offer.funds_proof),
         unique_id: `${offer.offer_id}_${offer.created_at}_${offer.coin_from}_${offer.coin_to}`
     }));
 }
@@ -1508,6 +1509,8 @@ function createDetailsColumn(offer, identity = null) {
                 ${showPublicPrivateTags ? `<span class="inline-flex pl-6 pr-6 py-1 justify-center text-[10px] w-1/4 font-medium text-gray-100 rounded-md ${tagClass}">${tagText}</span>
                 ` : ''}
                 ${offer.earnest_burn ? `<span class="inline-flex pl-6 pr-6 py-1 justify-center text-[10px] w-1/4 font-medium text-gray-100 rounded-md bg-yellow-600" title="Earnest burn of ${escapeHtml(offer.earnest_burn)} PART">Earnest Burn</span>
+                ` : ''}
+                ${offer.funds_proof ? `<span class="inline-flex pl-6 pr-6 py-1 justify-center text-[10px] w-1/4 font-medium text-gray-100 rounded-md bg-blue-600" title="Bids must prove their funds">Proof of Funds</span>
                 ` : ''}
 
                 <a data-tooltip-target="tooltip-recipient-${escapeHtml(offer.offer_id)}" href="/identity/${escapeHtml(addrFrom)}" class="flex items-center">
