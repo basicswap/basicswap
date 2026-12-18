@@ -69,6 +69,9 @@ from basicswap.util.smsg import (
     smsgTargetFromCompact,
 )
 
+# Above this multiple of the floor's work, messages go on networks without SMSG proof of work
+SMSG_SWITCH_WORK: int = 16
+
 # particld's smsgsend refusals that a later send can get past, once the difficulty changes
 SMSG_SEND_TEMPORARY_ERRORS = (
     "Difficulty above maxSendWork",
@@ -571,6 +574,26 @@ class BSXNetwork:
     def selectMessageNetStringForConcept(
         self, linked_type: int, linked_id: bytes, remote_message_nets: str, cursor
     ) -> str:
+        local_network_ids = {
+            networkTypeToID(network["type"]) for network in self.active_networks
+        }
+        remote_active_network_ids, _ = self.expandMessageNets(remote_message_nets)
+        # TODO: revisit the preference between nostr and simplex
+        shared_network_ids = [
+            network_id
+            for network_id in (MessageNetworks.NOSTR, MessageNetworks.SIMPLEX)
+            if network_id in local_network_ids
+            and network_id in remote_active_network_ids
+        ]
+        if (
+            MessageNetworks.SMSG in local_network_ids
+            and len(shared_network_ids) > 0
+            and self.smsgWorkAboveSwitch(self.callrpc("smsggetdifficulty", [-1, True]))
+        ):
+            network_type: str = networkIDToType(shared_network_ids[0])
+            self.log.info(f"SMSG work above {SMSG_SWITCH_WORK}x, using {network_type}.")
+            return network_type
+
         received_on_network_ids = set()
         query = """SELECT network_id FROM message_network_links
                    WHERE linked_type = :linked_type AND linked_id = :linked_id AND link_type = :link_type"""
@@ -661,6 +684,7 @@ class BSXNetwork:
         sign_privkey: bytes = None,  # Nostr only, overrides the node key
         header_signed: bool = False,  # Both peers read smsg 2.3
         expire_at: int = None,  # Nostr only, when the message is useless before its TTL ends
+        always_smsg: bool = False,  # Still queued for SMSG when other networks are used
     ) -> bytes:
         message_id: bytes = None
         active_networks_list, bridged_networks_list = self.expandMessageNets(
@@ -734,7 +758,50 @@ class BSXNetwork:
         else:
             self.log.debug("TODO, get difficulty from a portal")
 
-        if self.sendsOnActiveNetwork(networks_list, MessageNetworks.SMSG):
+        active_other_ids = []
+        other_network_ids = []
+        for network in self.active_networks:
+            network_types = [network["type"]] + [
+                bridged_network["type"]
+                for bridged_network in network.get("bridged", [])
+            ]
+            for i, network_type in enumerate(network_types):
+                network_id: int = networkTypeToID(network_type)
+                if network_id == MessageNetworks.SMSG or (
+                    len(networks_list) > 0 and network_id not in networks_list
+                ):
+                    continue
+                if i == 0:
+                    active_other_ids.append(network_id)
+                if network_id not in other_network_ids:
+                    other_network_ids.append(network_id)
+        if (
+            self.sendsOnActiveNetwork(networks_list, MessageNetworks.SMSG)
+            and len(active_other_ids) > 0
+            and self.smsgWorkAboveSwitch(smsg_difficulty)
+        ):
+            self.log.info(f"SMSG work above {SMSG_SWITCH_WORK}x, skipping SMSG.")
+            if always_smsg:
+                try:
+                    self.queueSmsg(
+                        addr_from,
+                        addr_to,
+                        payload_hex,
+                        msg_valid,
+                        cursor,
+                        linked_type,
+                        linked_id,
+                        timestamp,
+                        deterministic,
+                        networkIDToType(MessageNetworks.SMSG),
+                        smsg_version,
+                        smsg_difficulty,
+                    )
+                except TemporaryError as e:
+                    self.log.warning(f"Not sent on SMSG: {e}")
+            networks_list = other_network_ids
+            smsg_difficulty = self.routeSmsgDifficulty()
+        elif self.sendsOnActiveNetwork(networks_list, MessageNetworks.SMSG):
             return self.queueSmsg(
                 addr_from,
                 addr_to,
@@ -994,6 +1061,13 @@ class BSXNetwork:
     def smsgWorkAboveLimit(self, difficulty_target: int) -> bool:
         return smsgSendWorkAboveLimit(
             self._smsg_max_send_work,
+            difficulty_target,
+            chainparams[Coins.PART][self.chain]["smsg_min_difficulty"],
+        )
+
+    def smsgWorkAboveSwitch(self, difficulty_target: int) -> bool:
+        return smsgSendWorkAboveLimit(
+            SMSG_SWITCH_WORK,
             difficulty_target,
             chainparams[Coins.PART][self.chain]["smsg_min_difficulty"],
         )

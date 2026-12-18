@@ -4983,6 +4983,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 linked_id=offer_id,
                 header_signed=self.headerSignedForAll(offer.swap_type),
                 expire_at=offer.expire_at,
+                always_smsg=True,
             )
             self.log.debug(
                 f"Revoked offer {self.log.id(offer_id)} in msg {self.log.id(msg_id)}"
