@@ -32,7 +32,8 @@
     'Completed'
   ]);
 
-  const REFRESH_EVENTS = new Set(['new_offer', 'offer_created', 'offer_revoked', 'offer_expired']);
+  const OFFER_ADDED_EVENTS = new Set(['new_offer', 'offer_created']);
+  const OFFER_REMOVED_EVENTS = new Set(['offer_revoked', 'offer_expired']);
   const BID_EVENTS = new Set(['bid_changed', 'swap_completed']);
   const REFRESH_DEBOUNCE = 1500;
 
@@ -47,6 +48,9 @@
   let pollTimer = null;
   let refreshTimer = null;
   let historyTimer = null;
+  let searchTimer = null;
+  let searches = 0;
+  let planSeq = 0;
   let showExcluded = false;
   const picks = new Set();
 
@@ -434,6 +438,44 @@
     setPlaceEnabled(plan.num_bids > 0);
   };
 
+  const startSearch = (title) => {
+    searches += 1;
+    el('previewBtn').disabled = true;
+    el('previewSpinner').classList.remove('hidden');
+    el('previewBtnText').textContent = 'Searching offers...';
+    setPlaceEnabled(false);
+    if (!el('planBody').classList.contains('hidden')) {
+      el('planBody').classList.add('opacity-50');
+      el('planUpdating').classList.remove('hidden');
+      return;
+    }
+    el('planEmpty').classList.add('hidden');
+    el('planError').classList.add('hidden');
+    el('planSearchingTitle').textContent = title;
+    const started = Date.now();
+    const tick = () => {
+      el('planSearchingTime').textContent = `${Math.floor((Date.now() - started) / 1000)} s`;
+    };
+    tick();
+    clearInterval(searchTimer);
+    searchTimer = setInterval(tick, 1000);
+    el('planSearching').classList.remove('hidden');
+  };
+
+  const endSearch = () => {
+    searches -= 1;
+    if (searches > 0) {
+      return;
+    }
+    clearInterval(searchTimer);
+    el('planSearching').classList.add('hidden');
+    el('planBody').classList.remove('opacity-50');
+    el('planUpdating').classList.add('hidden');
+    el('previewSpinner').classList.add('hidden');
+    el('previewBtnText').textContent = 'Find the cheapest fill';
+    el('previewBtn').disabled = false;
+  };
+
   const preview = async () => {
     const spending = activeSide === 'pay';
     const amount = el(spending ? 'pay_amount' : 'receive_amount').value.trim();
@@ -460,9 +502,16 @@
       body.manual_offers = [...picks];
     }
 
-    el('previewBtn').disabled = true;
+    const coinName = selected(el(spending ? 'coin_to' : 'coin_from')).text;
+    startSearch(spending && spendMax
+      ? `Finding the cheapest way to spend your ${coinName} balance`
+      : `Finding the cheapest way to ${spending ? 'spend' : 'receive'} ${amount} ${coinName}`);
+    const seq = ++planSeq;
     try {
       const plan = await postJson('/json/bids/plan', body);
+      if (seq !== planSeq) {
+        return;
+      }
       currentPlan = plan;
       bidByOffer = {};
 
@@ -487,9 +536,11 @@
         box.classList.remove('hidden');
       }
     } catch (error) {
-      showError(error.message);
+      if (seq === planSeq) {
+        showError(error.message);
+      }
     } finally {
-      el('previewBtn').disabled = false;
+      endSearch();
     }
   };
 
@@ -517,6 +568,16 @@
     historyTimer = setTimeout(loadHistory, REFRESH_DEBOUNCE);
   };
 
+  const changesPlan = (data) => {
+    if (OFFER_ADDED_EVENTS.has(data.event)) {
+      return String(data.coin_from) === el('coin_from').value && String(data.coin_to) === el('coin_to').value;
+    }
+    if (OFFER_REMOVED_EVENTS.has(data.event) && currentPlan) {
+      return [...currentPlan.legs, ...currentPlan.excluded].some((offer) => offer.offer_id === data.offer_id);
+    }
+    return false;
+  };
+
   const setupLiveOffers = () => {
     const wsm = window.WebSocketManager;
     if (!wsm) {
@@ -526,7 +587,7 @@
       if (!data) {
         return;
       }
-      if (REFRESH_EVENTS.has(data.event)) {
+      if (changesPlan(data)) {
         scheduleRefresh();
       }
       if (BID_EVENTS.has(data.event)) {
@@ -657,6 +718,19 @@
     }
   };
 
+  const clearPlan = () => {
+    planSeq += 1;
+    currentPlan = null;
+    bidByOffer = {};
+    picks.clear();
+    showExcluded = false;
+    clearTimeout(refreshTimer);
+    ['planBody', 'planError', 'planSearching', 'planExhaustive'].forEach((id) => el(id).classList.add('hidden'));
+    el('planEmpty').classList.remove('hidden');
+    renderExcludedToggle();
+    setPlaceEnabled(false);
+  };
+
   const flip = () => {
     const payCoin = el('coin_to');
     const receiveCoin = el('coin_from');
@@ -669,6 +743,7 @@
     spendMax = false;
     el('pay_amount').value = '';
     el('receive_amount').value = '';
+    clearPlan();
     syncCoins();
     saveSettings();
   };
@@ -713,6 +788,7 @@
       el(id).addEventListener('change', () => {
         retryPlanId = null;
         spendMax = false;
+        clearPlan();
       });
     });
 
@@ -747,7 +823,7 @@
         el('pay_amount').value = !spendMax && amount > 0 ? amount : '';
         el('receive_amount').value = '';
         activeSide = 'pay';
-        if (spendMax) {
+        if (spendMax || amount > 0) {
           picks.clear();
           preview();
         }
