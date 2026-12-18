@@ -65,6 +65,12 @@ any BasicSwap node — and anyone else who has that key — can read them.
 
 ## Enabling
 
+A mainnet node without a `networks` setting enables Nostr alongside SMSG
+on its next start, with the default relays and a new key, and saves that
+to `basicswap.json`.  Disable it on the Settings → Networks tab or with
+`--disablenetwork=nostr`; nodes with a `networks` setting are left as they
+are.
+
 From Settings → Networks, use **Add Nostr**, or:
 
 ```
