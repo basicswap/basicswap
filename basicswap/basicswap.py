@@ -4851,6 +4851,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 cursor,
                 linked_type=Concepts.OFFER,
                 header_signed=self.headerSignedForAll(swap_type),
+                expire_at=offer_created_at + valid_for_seconds,
             )
 
             security_token = extra_options.get("security_token", None)
@@ -5009,6 +5010,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 linked_type=Concepts.OFFER,
                 linked_id=offer_id,
                 header_signed=self.headerSignedForAll(offer.swap_type),
+                expire_at=offer.expire_at,
             )
             self.log.debug(
                 f"Revoked offer {self.log.id(offer_id)} in msg {self.log.id(msg_id)}"

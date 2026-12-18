@@ -123,9 +123,12 @@ def publishNostrSmsg(
     network,
     smsg_msg: bytes,
     sign_privkey: bytes = None,
+    expire_at: int = None,
 ) -> None:
     client: NostrClient = network["client"]
     expiration: int = smsgGetTimestamp(smsg_msg) + smsgGetTTL(smsg_msg)
+    if expire_at is not None:
+        expiration = min(expiration, expire_at)
     event = client.buildEvent(
         encode_base64(smsg_msg),
         expiration=expiration,
@@ -150,6 +153,7 @@ def sendNostrMsg(
     pubkey_to: bytes = None,
     sign_privkey: bytes = None,
     smsg_version: bytes = SMSG_VERSION_LEGACY,
+    expire_at: int = None,
 ) -> bytes:
     self.logD(LC.NET, "sendNostrMsg")
 
@@ -168,16 +172,18 @@ def sendNostrMsg(
     )
     smsg_id = smsgGetID(smsg_msg)
 
-    publishNostrSmsg(self, network, smsg_msg, sign_privkey=sign_privkey)
+    publishNostrSmsg(
+        self, network, smsg_msg, sign_privkey=sign_privkey, expire_at=expire_at
+    )
 
     if return_msg:
         return smsg_id, smsg_msg
     return smsg_id
 
 
-def forwardNostrMsg(self, network, smsg_msg: bytes) -> bytes:
+def forwardNostrMsg(self, network, smsg_msg: bytes, expire_at: int = None) -> bytes:
     smsg_id = smsgGetID(smsg_msg)
-    publishNostrSmsg(self, network, smsg_msg)
+    publishNostrSmsg(self, network, smsg_msg, expire_at=expire_at)
     return smsg_id
 
 
