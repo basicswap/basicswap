@@ -77,6 +77,8 @@ def make_swap_client(action_rows):
     sc.delay_event = SimpleNamespace(is_set=lambda: False)
     sc.errored_bids = []
     sc.events = []
+    sc._activate_retry = set()
+    sc._activate_failed = set()
 
     cursor = FakeCursor(action_rows)
     sc._test_cursor = cursor
@@ -327,6 +329,7 @@ def make_activation_client():
     sc.log = BSXLogger("test")
     sc.swaps_in_progress = {}
     sc._activate_retry = set()
+    sc._activate_failed = set()
     sc.coin_clients = {
         Coins.BTC: {
             "watched_outputs": [],

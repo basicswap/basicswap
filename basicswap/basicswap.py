@@ -835,6 +835,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
 
         self.swaps_in_progress = dict()
         self._activate_retry = set()
+        self._activate_failed = set()
         self._redeem_published_at = dict()
 
         self.threads = []
@@ -3991,6 +3992,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         self.log.info("Loading data from db")
         self.swaps_in_progress.clear()
         self._activate_retry.clear()
+        self._activate_failed.clear()
         bid_cursor = None
         try:
             cursor = self.openDB()
@@ -4012,6 +4014,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         try:
             self.activateBid(cursor, bid)
             self._activate_retry.discard(bid.bid_id)
+            self._activate_failed.discard(bid.bid_id)
         except Exception as ex:
             # The bid and its queued actions stay as they are until it activates
             self.swaps_in_progress.pop(bid.bid_id, None)
@@ -4022,6 +4025,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 )
                 return
             self._activate_retry.discard(bid.bid_id)
+            self._activate_failed.add(bid.bid_id)
             self.logException(f"Failed to activate bid! Error: {ex}")
             self.logEvent(
                 Concepts.BID,
@@ -12289,6 +12293,13 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
 
             for row in rows:
                 action_id, action_type, linked_id = row
+                if (
+                    linked_id in self._activate_retry
+                    or linked_id in self._activate_failed
+                ):
+                    # Nothing watches the swap until its bid activates
+                    retry_action_ids.append(action_id)
+                    continue
                 accepting_bid: bool = False
                 try:
                     if action_type == ActionTypes.ACCEPT_BID:
