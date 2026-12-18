@@ -151,6 +151,7 @@ class BidStates(IntEnum):
     BID_REVOKED = 40
     XMR_SWAP_FAILED_NOTHING_TO_RECOVER = 41
     XMR_SWAP_EARNEST_BURN_WAIT = 42  # Offerer waits for the bidder's burn before lock A
+    XMR_SWAP_FAILED_EARNEST_BURN_UNPAID = 43
 
 
 class TxStates(IntEnum):
@@ -470,6 +471,8 @@ def strBidState(state):
         return "Failed, nothing to recover"
     if state == BidStates.XMR_SWAP_EARNEST_BURN_WAIT:
         return "Waiting for earnest burn"
+    if state == BidStates.XMR_SWAP_FAILED_EARNEST_BURN_UNPAID:
+        return "Failed, earnest burn not paid"
     if state == BidStates.SWAP_DELAYING:
         return "Delaying"
     if state == BidStates.XMR_SWAP_MSG_SCRIPT_LOCK_TX_SIGS:
@@ -535,6 +538,7 @@ _XMR_SWAP_BID_STATES = (
     BidStates.XMR_SWAP_MSG_SCRIPT_LOCK_TX_SIGS,
     BidStates.XMR_SWAP_MSG_SCRIPT_LOCK_SPEND_TX,
     BidStates.XMR_SWAP_EARNEST_BURN_WAIT,
+    BidStates.XMR_SWAP_FAILED_EARNEST_BURN_UNPAID,
 )
 _EVM_XMR_SWAP_BID_STATES = (
     BidStates.XMR_SWAP_SCRIPT_COIN_LOCKED,
@@ -869,6 +873,7 @@ inactive_states = [
     BidStates.XMR_SWAP_FAILED_SWIPED_USED_MERCY,
     BidStates.XMR_SWAP_FAILED_SWIPED_MERCY_UNUSED,
     BidStates.XMR_SWAP_FAILED_NOTHING_TO_RECOVER,
+    BidStates.XMR_SWAP_FAILED_EARNEST_BURN_UNPAID,
 ]
 
 # Counted as a failed swap in a known identity's record
@@ -878,7 +883,7 @@ failed_swap_states = (
     BidStates.XMR_SWAP_FAILED_SWIPED,
     BidStates.XMR_SWAP_FAILED,
     BidStates.XMR_SWAP_FAILED_NOTHING_TO_RECOVER,
-    BidStates.SWAP_TIMEDOUT,
+    BidStates.XMR_SWAP_FAILED_EARNEST_BURN_UNPAID,
 )
 
 
@@ -956,6 +961,7 @@ def isFailingBidState(state):
         BidStates.XMR_SWAP_FAILED_SWIPED_MERCY_UNUSED,
         BidStates.XMR_SWAP_FAILED,
         BidStates.XMR_SWAP_FAILED_NOTHING_TO_RECOVER,
+        BidStates.XMR_SWAP_FAILED_EARNEST_BURN_UNPAID,
     )
 
 

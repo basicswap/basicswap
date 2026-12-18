@@ -641,12 +641,18 @@ class Test(TestFunctions):
         )
         self.do_test_evm_follower_short_lock(DebugTypes.B_LOCK_TX_MISSED_SEND)
 
-    def earnestBurnOffer(self, coin_from, coin_to, burn: str) -> dict:
+    def earnestBurnOffer(
+        self, coin_from, coin_to, burn: str, amt_from: str | None = None
+    ) -> dict:
         data = {
             "addr_from": "-1",
             "coin_from": getTickerFromCoinId(coin_from),
             "coin_to": getTickerFromCoinId(coin_to),
-            "amt_from": self.randomAmountStr(self.port_node_0, coin_from),
+            "amt_from": (
+                self.randomAmountStr(self.port_node_0, coin_from)
+                if amt_from is None
+                else amt_from
+            ),
             "amt_to": self.randomAmountStr(self.port_node_0, coin_to),
             "lockhrs": "24",
             "swap_type": "adaptor_sig",
@@ -666,14 +672,17 @@ class Test(TestFunctions):
         return post_json_api(self.port_node_1, "bids/new", data)
 
     def seedPrices(self, coin_a) -> None:
-        price_coin_a: int = priceCoin(coin_a)
-        if price_coin_a == int(Coins.PART):
-            return
-        db_path: str = os.path.join(TEST_PATH, "client1", "db_regtest.sqlite")
+        # The bidder checks the burn amount in USD, the offerer values swaps in USD to waive it
+        rates = {priceCoin(coin_a): 1.0, int(Coins.PART): 0.1}
+        for client in ("client0", "client1"):
+            self.seedClientPrices(client, rates)
+
+    def seedClientPrices(self, client: str, rates: dict) -> None:
+        db_path: str = os.path.join(TEST_PATH, client, "db_regtest.sqlite")
         assert os.path.exists(db_path), db_path
         conn = sqlite3.connect(db_path, timeout=30)
         try:
-            for coin_id, rate in ((price_coin_a, 1.0), (int(Coins.PART), 0.1)):
+            for coin_id, rate in rates.items():
                 conn.execute(
                     "INSERT INTO coinrates (currency_from, currency_to, rate, source, last_updated)"
                     " VALUES (?, ?, ?, ?, ?)",
@@ -746,8 +755,12 @@ class Test(TestFunctions):
             "Bid Exchanged script lock tx sigs msg"
         )
 
-        logger.info("---------- Test an address with a completed swap burns nothing")
-        offer_id = self.earnestBurnOffer(coin_a, coin_b, "0.00000001")["offer_id"]
+        logger.info(
+            "---------- Test an address with a completed swap of the bid's value burns nothing"
+        )
+        offer_id = self.earnestBurnOffer(
+            coin_a, coin_b, "0.00000001", amt_from=offer["amount_from"]
+        )["offer_id"]
         labels = self.earnestBurnSwap(coin_a, coin_b, offer_id, addr_from)
         assert "Bid Waiting for earnest burn" not in labels
 

@@ -202,6 +202,9 @@ def upgradeDatabaseData(self, data_version):
 
         if data_version > 0 and data_version < 12:
             addBidState(self, BidStates.XMR_SWAP_EARNEST_BURN_WAIT, now, cursor)
+            addBidState(
+                self, BidStates.XMR_SWAP_FAILED_EARNEST_BURN_UNPAID, now, cursor
+            )
 
         if data_version > 0 and data_version < 11 and self.settings.get("debug", False):
             # Configs from before 0.19.2 have debug on by default, which accepts 60 second refund locks

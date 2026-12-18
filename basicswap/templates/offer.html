@@ -173,7 +173,7 @@
            </tr>
            {% if data.earnest_burn %}
            <tr class="opacity-100 text-gray-500 dark:text-gray-100 hover:bg-coolGray-200 dark:hover:bg-gray-600">
-            <td class="py-3 px-6 bold" title="Burned by the bidder before the offerer sends its lock tx. Waived if the offerer has more successful than failed swaps with the bidder's address.">Earnest Burn</td>
+            <td class="py-3 px-6 bold" title="Burned by the bidder before the offerer sends its lock tx. Waived when the bidder's completed swaps with the offerer, each worth at least a tenth of the bid, add up to the bid's USD value, plus three times the bid for each failed swap and once for each unpaid burn. Also waived when the bidder's reputation in the bid's USD range and above is positive: +1 per completed swap, -3 per failed one, -1 per unpaid burn.">Earnest Burn</td>
             <td class="py-3 px-6">{{ data.earnest_burn }} PART<br><span class="text-xs">Burned before the offerer sends its lock tx, and lost if the offerer never sends it.</span></td>
            </tr>
            {% endif %}
@@ -445,12 +445,12 @@
           <option value="-1" {% if data.nb_addr_from=="-1" %} selected{% endif %}>New Address</option>
           {% for a in addrs %}
           {% set burn_history = earnest_burn_history.get(a[0]) if earnest_burn_history else None %}
-          <option value="{{ a[0] }}" {% if burn_history %} data-burn-successful="{{ burn_history[0] }}" data-burn-failed="{{ burn_history[1] }}"{% endif %}{% if data.nb_addr_from==a[0] %} selected{% endif %}>{{ a[0] }} {{ a[1] }}</option>
+          <option value="{{ a[0] }}" {% if burn_history %} data-burn-values="{{ burn_history[0] }}" data-burn-failed="{{ burn_history[1] }}" data-burn-failed-weight="{{ burn_history[2] }}"{% endif %}{% if data.nb_addr_from==a[0] %} selected{% endif %}>{{ a[0] }} {{ a[1] }}</option>
           {% endfor %}
         </select>
       </div>
       {% if data.earnest_burn %}
-      <div class="text-sm text-gray-500 dark:text-gray-400 mt-1" id="earnest_burn_history"></div>
+      <div class="text-sm text-gray-500 dark:text-gray-400 mt-1" id="earnest_burn_history" data-burn-price="{{ earnest_burn_price if earnest_burn_price is not none else '' }}" data-burn-window="{{ earnest_burn_window }}"></div>
       {% endif %}
     </div>
   </td>
@@ -719,7 +719,7 @@
           <div class="bg-gray-50 dark:bg-gray-600 rounded-lg p-4">
             <div class="text-sm text-gray-600 dark:text-gray-400 mb-1">Earnest Burn:</div>
             <div class="font-medium text-gray-900 dark:text-white text-lg">{{ data.earnest_burn }} PART</div>
-            <div class="text-sm text-gray-500 dark:text-gray-400 mt-1">Burned before the offerer sends its lock tx, unless the offerer has more successful than failed swaps with your sending address. A new address has none. The burn is lost if the offerer never sends its lock tx.</div>
+            <div class="text-sm text-gray-500 dark:text-gray-400 mt-1">Burned before the offerer sends its lock tx, unless your sending address's completed swaps with the offerer, each worth at least a tenth of this bid, add up to its USD value, plus three times the bid for each failed swap and once for each unpaid burn. It's also waived when your reputation with the offerer in this bid's USD range and above is positive: +1 per completed swap, -3 per failed one, -1 per unpaid burn. A new address has none. The burn is lost if the offerer never sends its lock tx.</div>
             <div class="text-sm text-gray-500 dark:text-gray-400 mt-1" id="modal-earnest-burn-history"></div>
           </div>
           {% endif %}
