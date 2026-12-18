@@ -7668,10 +7668,11 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             ensure(
                 xmr_offer, f"Adaptor-sig offer not found: {self.log.id(bid.offer_id)}."
             )
-            ensure(offer.expire_at > now, "Offer has expired")
-            ensure(offer.active_ind == 1, "Offer not active")
-
             reverse_bid: bool = self.is_reverse_ads_bid(offer.coin_from, offer.coin_to)
+            # A reverse bid's taker is finishing a swap the maker already accepted
+            if not reverse_bid:
+                ensure(offer.expire_at > now, "Offer has expired")
+                ensure(offer.active_ind == 1, "Offer not active")
             coin_from = Coins(offer.coin_to if reverse_bid else offer.coin_from)
             coin_to = Coins(offer.coin_from if reverse_bid else offer.coin_to)
             ci_from = self.ci(coin_from)
