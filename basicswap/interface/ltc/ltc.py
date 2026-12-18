@@ -137,9 +137,15 @@ class LTCInterface(BTCInterface):
     def getWalletInfo(self):
         rv = super(LTCInterface, self).getWalletInfo()
         if not self.useBackend():
-            rv["balance"] = (
-                self.make_int(rv["balance"]) - self.getMWEBBalance()
-            ) / self.COIN()
+            mweb_in_plain: int = self.getMWEBBalance()
+            mweb_in_plain_confirmed: int = self.getMWEBBalance(min_conf=1)
+            rv["balance"] = (self.make_int(rv["balance"]) - mweb_in_plain) / self.COIN()
+            if mweb_in_plain_confirmed > 0:
+                rv["mweb_in_plain"] = self.format_amount(mweb_in_plain_confirmed)
+            if mweb_in_plain > mweb_in_plain_confirmed:
+                rv["mweb_in_plain_pending"] = self.format_amount(
+                    mweb_in_plain - mweb_in_plain_confirmed
+                )
             try:
                 mweb_info = self.rpc_wallet_mweb("getwalletinfo")
                 rv["mweb_balance"] = mweb_info["balance"]

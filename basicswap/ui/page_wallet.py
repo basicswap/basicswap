@@ -580,9 +580,9 @@ def page_wallet(self, url_split, post_string):
                 )
 
         if k == Coins.LTC and ci.useBackend() is False:
-            mweb_value: int = ci.getMWEBBalance(min_conf=1)
-            if mweb_value > 0:
-                wallet_data["mweb_in_plain"] = ci.format_amount(mweb_value)
+            for field in ("mweb_in_plain", "mweb_in_plain_pending"):
+                if field in w:
+                    wallet_data[field] = w[field]
         if show_utxo_groups:
             utxo_groups = ""
             unspent_by_addr = ci.getUnspentsByAddr()

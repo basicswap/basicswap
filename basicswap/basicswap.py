@@ -18339,6 +18339,9 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                         rv["mweb_pending"] = walletinfo.get(
                             "mweb_unconfirmed", 0
                         ) + walletinfo.get("mweb_immature", 0)
+                    for field in ("mweb_in_plain", "mweb_in_plain_pending"):
+                        if field in walletinfo:
+                            rv[field] = walletinfo[field]
             elif coin == Coins.FIRO:
                 try:
                     rv["spark_address"] = self.getCachedStealthAddressForCoin(
