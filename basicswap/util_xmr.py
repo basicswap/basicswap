@@ -183,3 +183,27 @@ def owned_outputs(tx: dict, view_key: bytes, spend_pubkey: bytes) -> list:
             owned.append((i, amount))
             break
     return owned
+
+
+def reserve_proof_outputs(proof: str) -> list:
+    """The (txid, output index, key image) of each entry of a wallet2 ReserveProofV2."""
+    header: str = "ReserveProofV2"
+    if not proof.startswith(header):
+        raise ValueError("Not a ReserveProofV2")
+    data: bytes = bytes.fromhex(xmr_b58decode(proof[len(header) :]))
+    count, pos = decode_varint(data)
+    outputs = []
+    for _ in range(count):
+        version, nb = decode_varint(data, pos)
+        if version != 0:
+            raise ValueError(f"Unknown reserve proof entry version {version}")
+        pos += nb
+        txid: bytes = data[pos : pos + 32]
+        index, nb = decode_varint(data, pos + 32)
+        # shared secret, key image and their two signatures
+        key_image: bytes = data[pos + 32 + nb + 32 : pos + 32 + nb + 64]
+        pos += 32 + nb + 32 + 32 + 64 + 64
+        if pos > len(data):
+            raise ValueError("Reserve proof too short")
+        outputs.append((txid, index, key_image))
+    return outputs

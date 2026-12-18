@@ -32,7 +32,9 @@ import json
 import logging
 import os
 import shutil
+import sqlite3
 import sys
+import time
 import unittest
 
 from basicswap.basicswap_util import (
@@ -44,9 +46,11 @@ from basicswap.chainparams import (
     chainparams,
     Coins,
     evm_contract_coins,
+    Fiat,
     getCoinIdFromName,
     xmr_based_coins,
 )
+from basicswap.oracles import priceCoin
 
 from basicswap.util import format_amount
 from tests.basicswap.util.common import (
@@ -280,6 +284,8 @@ class Test(TestFunctions):
             settings["chainclients"][params["name"]]["min_amount"] = format_amount(
                 params["mainnet"]["min_amount"], params["decimal_places"]
             )
+        # test_09_earnest_burn seeds the prices its bidder reads
+        settings["fetchpricesthread"] = False
         with open(config_path, "w") as fp:
             json.dump(settings, fp, indent=4)
 
@@ -634,6 +640,135 @@ class Test(TestFunctions):
             True,
         )
         self.do_test_evm_follower_short_lock(DebugTypes.B_LOCK_TX_MISSED_SEND)
+
+    def earnestBurnOffer(
+        self, coin_from, coin_to, burn: str, amt_from: str | None = None
+    ) -> dict:
+        data = {
+            "addr_from": "-1",
+            "coin_from": getTickerFromCoinId(coin_from),
+            "coin_to": getTickerFromCoinId(coin_to),
+            "amt_from": (
+                self.randomAmountStr(self.port_node_0, coin_from)
+                if amt_from is None
+                else amt_from
+            ),
+            "amt_to": self.randomAmountStr(self.port_node_0, coin_to),
+            "lockhrs": "24",
+            "swap_type": "adaptor_sig",
+            "earnest_burn": burn,
+        }
+        return post_json_api(self.port_node_0, "offers/new", data)
+
+    def earnestBurnBid(self, offer_id: str, addr_from: str) -> dict:
+        wait_for_offer(self.delay_event, self.port_node_1, offer_id)
+        offer = read_json_api(self.port_node_1, f"offers/{offer_id}")[0]
+        data = {
+            "offer_id": offer_id,
+            "amount_from": offer["amount_from"],
+            "validmins": 60,
+            "addr_from": addr_from,
+        }
+        return post_json_api(self.port_node_1, "bids/new", data)
+
+    def seedPrices(self, coin_a) -> None:
+        # The bidder checks the burn amount in USD, the offerer values swaps in USD to waive it
+        rates = {priceCoin(coin_a): 1.0, int(Coins.PART): 0.1}
+        for client in ("client0", "client1"):
+            self.seedClientPrices(client, rates)
+
+    def seedClientPrices(self, client: str, rates: dict) -> None:
+        db_path: str = os.path.join(TEST_PATH, client, "db_regtest.sqlite")
+        assert os.path.exists(db_path), db_path
+        conn = sqlite3.connect(db_path, timeout=30)
+        try:
+            for coin_id, rate in rates.items():
+                conn.execute(
+                    "INSERT INTO coinrates (currency_from, currency_to, rate, source, last_updated)"
+                    " VALUES (?, ?, ?, ?, ?)",
+                    (
+                        coin_id,
+                        int(Fiat.USD),
+                        str(rate),
+                        "coingecko.com",
+                        int(time.time()),
+                    ),
+                )
+            conn.commit()
+        finally:
+            conn.close()
+
+    def earnestBurnSwap(self, coin_a, coin_b, offer_id: str, addr_from: str) -> list:
+        self.seedPrices(coin_a)
+        rv = self.earnestBurnBid(offer_id, addr_from)
+        bid_id: str = rv["bid_id"]
+        wait_for_bid_state(
+            self.delay_event, self.port_node_0, bid_id, BidStates.BID_RECEIVED
+        )
+        rv = post_json_api(self.port_node_0, f"bids/{bid_id}", {"accept": True})
+        assert rv["bid_state"] in ("Accepted", "Request accepted")
+        wait_for_bid_states(
+            self.delay_event,
+            bid_id,
+            self.port_node_0,
+            BidStates.SWAP_COMPLETED,
+            self.port_node_1,
+            BidStates.SWAP_COMPLETED,
+            300,
+        )
+        return [s[1] for s in read_json_api(self.port_node_0, f"bids/{bid_id}/states")]
+
+    def test_09_earnest_burn(self):
+        self.requireAdaptorPair()
+        coin_a, coin_b = self.test_coin_a, self.test_coin_b
+        if is_reverse_bid(coin_a, coin_b):
+            logger.info("---------- Test a reverse offer can't carry an earnest burn")
+            rv = self.earnestBurnOffer(coin_a, coin_b, "0.00000001")
+            assert "forward adaptor-sig" in rv.get("error", ""), rv
+            return
+
+        prepare_balance(
+            self.delay_event, coin_b, 100, self.port_node_1, self.port_node_0, True
+        )
+        # The bidder burns PART: a stake would make its PART immature
+        type(self).callpartrpc(1, "reservebalance", [True, 1000000])
+        prepare_balance(
+            self.delay_event, Coins.PART, 10, self.port_node_1, self.port_node_0, True
+        )
+        # A new address has no history with the offerer, so it must burn
+        addr_from = post_json_api(
+            self.port_node_1, "smsgaddresses/new", {"addressnote": "earnest burn"}
+        )["new_address"]
+        offer_id = self.earnestBurnOffer(coin_a, coin_b, "0.00000001")["offer_id"]
+        wait_for_offer(self.delay_event, self.port_node_1, offer_id)
+        offer = read_json_api(self.port_node_1, f"offers/{offer_id}")[0]
+        assert offer["earnest_burn"] == "0.00000001"
+
+        if priceCoin(coin_a) != int(Coins.PART):
+            logger.info("---------- Test the bidder refuses a burn it has no price for")
+            rv = self.earnestBurnBid(offer_id, addr_from)
+            assert "No recent" in rv.get("error", ""), rv
+
+        logger.info("---------- Test an earnest burn before lock A")
+        labels = self.earnestBurnSwap(coin_a, coin_b, offer_id, addr_from)
+        assert labels.index("Bid Waiting for earnest burn") < labels.index(
+            "Bid Exchanged script lock tx sigs msg"
+        )
+
+        logger.info(
+            "---------- Test an address with a completed swap of the bid's value burns nothing"
+        )
+        offer_id = self.earnestBurnOffer(
+            coin_a, coin_b, "0.00000001", amt_from=offer["amount_from"]
+        )["offer_id"]
+        labels = self.earnestBurnSwap(coin_a, coin_b, offer_id, addr_from)
+        assert "Bid Waiting for earnest burn" not in labels
+
+        logger.info("---------- Test a burn far above the lock fees is refused")
+        offer_id = self.earnestBurnOffer(coin_a, coin_b, "1000")["offer_id"]
+        self.seedPrices(coin_a)
+        rv = self.earnestBurnBid(offer_id, addr_from)
+        assert "more than" in rv.get("error", ""), rv
 
 
 if __name__ == "__main__":

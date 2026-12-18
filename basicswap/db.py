@@ -12,8 +12,8 @@ import time
 from contextlib import contextmanager
 from enum import IntEnum, auto
 
-CURRENT_DB_VERSION = 47
-CURRENT_DB_DATA_VERSION = 11
+CURRENT_DB_VERSION = 48
+CURRENT_DB_DATA_VERSION = 12
 
 
 class Concepts(IntEnum):
@@ -215,6 +215,8 @@ class Offer(Table, StateRows):
     rate_negotiable = Column("bool")
     auto_accept_type = Column("integer")
     message_nets = Column("string")
+    earnest_burn_amount = Column("integer")
+    funds_proof = Column("bool")
 
     # Local fields
     auto_accept_bids = Column("bool")
@@ -267,6 +269,7 @@ class Bid(Table, StateRows):
     was_received = Column("bool")
     contract_count = Column("integer")
     debug_ind = Column("integer")
+    funds_proof = Column("blob")
     security_token = Column("blob")
 
     chain_a_height_start = Column("integer")  # Height of script chain before the swap
@@ -340,6 +343,8 @@ class SwapTx(Table, StateRows):
     block_hash = Column("blob")
     block_height = Column("integer")
     block_time = Column("integer")
+
+    scan_height = Column("integer")  # Next block to search for a tx found by scanning
 
     primary_key = PrimaryKeyConstraint("bid_id", "tx_type")
 
@@ -505,6 +510,8 @@ class XmrSwap(Table):
 
     msg_split_info = Column("string")
 
+    earnest_burn = Column("bool")  # The offerer's accept requires the bidder to burn
+
     index = Index("xmr_swaps_bid_id_index", "bid_id")
 
     def getMsgSplitInfo(self):
@@ -652,6 +659,12 @@ class KnownIdentity(Table):
     num_recv_bids_rejected = Column("integer")
     num_sent_bids_failed = Column("integer")
     num_recv_bids_failed = Column("integer")
+    reputation_usd_under_10 = Column("integer")
+    reputation_usd_under_100 = Column("integer")
+    reputation_usd_under_1k = Column("integer")
+    reputation_usd_under_10k = Column("integer")
+    reputation_usd_under_100k = Column("integer")
+    reputation_usd_over_100k = Column("integer")
     automation_override = Column("integer")  # AutomationOverrideOptions
     visibility_override = Column("integer")  # VisibilityOverrideOptions
     data = Column("blob")

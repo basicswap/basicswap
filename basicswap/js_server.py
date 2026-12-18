@@ -594,6 +594,13 @@ def js_offers(self, url_split, post_string, is_json, sent=False) -> bytes:
                     tracking["min_wallet_reserve"]
                 )
 
+        if o.earnest_burn_amount:
+            offer_data["earnest_burn"] = swap_client.ci(Coins.PART).format_amount(
+                o.earnest_burn_amount
+            )
+        if o.funds_proof:
+            offer_data["funds_proof"] = True
+
         if with_extra_info:
             offer_data["amount_negotiable"] = o.amount_negotiable
             offer_data["rate_negotiable"] = o.rate_negotiable
