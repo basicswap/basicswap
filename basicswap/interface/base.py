@@ -84,6 +84,10 @@ class CoinInterface:
     def setTxLockTime(tx, locktime: int) -> None:
         tx.nLockTime = locktime
 
+    @staticmethod
+    def canProveFunds() -> bool:
+        return False
+
     def __init__(self, network, **kwargs):
         self.setDefaults()
         self._network = network

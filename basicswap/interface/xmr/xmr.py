@@ -73,10 +73,19 @@ class FeeOutputsError(ValueError):
     pass
 
 
+class ReserveProofOutput(NamedTuple):
+    hash: int
+    n: int
+
+
 class XMRInterface(CoinInterface):
     @staticmethod
     def curve_type():
         return Curves.ed25519
+
+    @staticmethod
+    def canProveFunds() -> bool:
+        return True
 
     @staticmethod
     def coin_type():
@@ -648,6 +657,87 @@ class XMRInterface(CoinInterface):
             return None
         fee = json.loads(txs[0]["as_json"]).get("rct_signatures", {}).get("txnFee")
         return None if fee is None else (fee, len(txs[0]["as_hex"]) // 2)
+
+    def getWalletOwnershipProof(
+        self, amount: int, commitment: bytes, held=frozenset()
+    ) -> bytes:
+        """held: (txid, output index) outputs the proof can't name.  wallet2 picks
+        a reserve proof's outputs itself, so a proof naming one of those, or one not
+        yet spendable, is made again with it frozen."""
+        address: str = self.getMainWalletAddress()
+        with self._mx_wallet:
+            self.openWallet(self._wallet_filename)
+            transfers = self.rpc_wallet(
+                "incoming_transfers", {"transfer_type": "available"}
+            ).get("transfers", [])
+            spendable = {t["key_image"] for t in transfers if t["unlocked"]}
+            # Nothing stays frozen outside a proof, so this also thaws what a crash left
+            frozen = {t["key_image"] for t in transfers if t["frozen"]}
+            try:
+                while True:
+                    rv = self.rpc_wallet(
+                        "get_reserve_proof",
+                        {
+                            "all": False,
+                            "account_index": 0,
+                            "amount": amount,
+                            "message": commitment.hex(),
+                        },
+                    )
+                    clash = {
+                        key_image.hex()
+                        for txid, index, key_image in xmr_util.reserve_proof_outputs(
+                            rv["signature"]
+                        )
+                        if (txid, index) in held or key_image.hex() not in spendable
+                    } - frozen
+                    if len(clash) < 1:
+                        break
+                    self._log.debug(
+                        f"Reserve proof named {len(clash)} held or unspendable outputs, making it again with them frozen"
+                    )
+                    for key_image in clash:
+                        self.rpc_wallet("freeze", {"key_image": key_image})
+                    frozen |= clash
+            finally:
+                for key_image in frozen:
+                    self.rpc_wallet("thaw", {"key_image": key_image})
+        return f"{address}:{rv['signature']}".encode()
+
+    def getOwnershipProofOutpoints(self, proof: bytes) -> list:
+        _, signature = proof.decode().split(":")
+        return [
+            ReserveProofOutput(int.from_bytes(txid, "big"), index)
+            for txid, index, _ in xmr_util.reserve_proof_outputs(signature)
+        ]
+
+    def reserveProofKeyImages(self, proof: str) -> list[bytes]:
+        return [key_image for _, _, key_image in xmr_util.reserve_proof_outputs(proof)]
+
+    def fundsProofError(
+        self, proof: bytes, outpoints: list, amount: int, commitment: bytes
+    ) -> str | None:
+        address, signature = proof.decode().split(":")
+        if not self.verifyReserveProof(address, commitment.hex(), signature, amount):
+            return "invalid funds proof"
+        return None
+
+    def verifyReserveProof(
+        self, address: str, message: str, proof: str, amount: int
+    ) -> bool:
+        """Whether proof, signed over message, shows unspent outputs at address
+        worth amount or more."""
+        with self._mx_wallet:
+            self.openWallet(self._wallet_filename)
+            rv = self.rpc_wallet(
+                "check_reserve_proof",
+                {"address": address, "message": message, "signature": proof},
+            )
+        return (
+            rv.get("good", False) is True
+            and rv.get("spent", 1) == 0
+            and rv.get("total", 0) >= amount
+        )
 
     def get_fee_rate(self, conf_target: int = 2):
         # fees - array of unsigned int; Represents the base fees at different priorities [slow, normal, fast, fastest].

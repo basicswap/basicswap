@@ -123,6 +123,8 @@ SEQUENCE_LOCKTIME_MASK = 0x0000FFFF
 MAX_PROOF_UTXOS = 4
 CPFP_URGENT_MULTIPLIER = 1.5
 CPFP_MAX_RATE_MULTIPLIER = 8
+# The highest height a locktime can name, so an ownership proof can never be mined
+OWNERSHIP_PROOF_LOCKTIME = 499999999
 
 
 def ensure_op(v, err_string="Bad opcode"):
@@ -232,6 +234,10 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
     @staticmethod
     def coin_type():
         return Coins.BTC
+
+    @staticmethod
+    def canProveFunds() -> bool:
+        return True
 
     @staticmethod
     def COIN():
@@ -2640,6 +2646,112 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
         pubkey = PublicKey(K)
         return pubkey.verify(sig[:-1], sig_hash, hasher=None)
 
+    def getOwnershipProofTx(
+        self, outpoints: list, return_script: bytes, total_value: int, commitment: bytes
+    ) -> CTransaction:
+        tx = CTransaction()
+        tx.nVersion = self.txVersion()
+        tx.nLockTime = OWNERSHIP_PROOF_LOCKTIME
+        for outpoint in outpoints:
+            tx.vin.append(
+                CTxIn(COutPoint(outpoint.hash, outpoint.n), nSequence=0xFFFFFFFE)
+            )
+        tx.vout.append(self.txoType()(0, CScript([OP_RETURN, commitment])))
+        tx.vout.append(self.txoType()(total_value, return_script))
+        return tx
+
+    def verifyOwnershipProof(
+        self, proof: bytes, outpoints: list, utxos: dict, commitment: bytes
+    ) -> bool:
+        try:
+            tx = self.loadTx(proof)
+            expect = self.getOwnershipProofTx(
+                outpoints,
+                utxos[outpoints[0]].scriptPubKey,
+                sum(utxos[outpoint].nValue for outpoint in outpoints),
+                commitment,
+            )
+            if self.getTxid(tx) != self.getTxid(expect):
+                return False
+            if len(tx.wit.vtxinwit) != len(outpoints):
+                return False
+            tx_bytes = expect.serialize_without_witness()
+            for i, outpoint in enumerate(outpoints):
+                stack = tx.wit.vtxinwit[i].scriptWitness.stack
+                if len(stack) != 2:
+                    return False
+                sig, pubkey = stack
+                pkh = self.getPubkeyHash(pubkey)
+                if utxos[outpoint].scriptPubKey != self.getScriptForPubkeyHash(pkh):
+                    return False
+                script_code = CScript(
+                    [OP_DUP, OP_HASH160, pkh, OP_EQUALVERIFY, OP_CHECKSIG]
+                )
+                if not self.verifyTxSig(
+                    tx_bytes, sig, pubkey, i, script_code, utxos[outpoint].nValue
+                ):
+                    return False
+        except Exception as e:
+            self._log.debug(f"verifyOwnershipProof: {e}")
+            return False
+        return True
+
+    def getOwnershipProofOutpoints(self, proof: bytes) -> list:
+        return [txin.prevout for txin in self.loadTx(proof).vin]
+
+    def fundsProofError(
+        self, proof: bytes, outpoints: list, amount: int, commitment: bytes
+    ) -> str | None:
+        utxos = {}
+        for outpoint in outpoints:
+            txo = self.getTxOut(outpoint.hash.to_bytes(32, "big"), outpoint.n)
+            if txo is None:
+                return "funds proof input not in the UTXO set"
+            utxos[outpoint] = txo
+        if sum(txo.nValue for txo in utxos.values()) < amount:
+            return "funds proof below the amount offered"
+        if not self.verifyOwnershipProof(proof, outpoints, utxos, commitment):
+            return "invalid funds proof"
+        return None
+
+    def isOwnershipProofScript(self, script: bytes) -> bool:
+        if self.isScriptP2WPKH(script):
+            pkh = script[2:]
+        elif self.isScriptP2PKH(script):
+            pkh = script[3:23]
+        else:
+            return False
+        return script == self.getScriptForPubkeyHash(pkh)
+
+    def getWalletOwnershipProof(
+        self, amount: int, commitment: bytes, held=frozenset()
+    ) -> bytes:
+        """held: (txid, vout) outpoints the proof can't name."""
+        usable = []
+        for utxo in self.listUtxos():
+            script = bytes.fromhex(utxo["scriptPubKey"])
+            if not self.isOwnershipProofScript(script):
+                continue
+            if not utxo.get("spendable", True):
+                continue
+            if (bytes.fromhex(utxo["txid"]), utxo["vout"]) in held:
+                continue
+            outpoint = COutPoint(int(utxo["txid"], 16), utxo["vout"])
+            usable.append((self.make_int(utxo["amount"]), outpoint, script))
+        usable.sort(key=lambda u: u[0], reverse=True)
+        chosen = []
+        total: int = 0
+        for value, outpoint, script in usable:
+            if total >= amount:
+                break
+            chosen.append((outpoint, script))
+            total += value
+        ensure(total >= amount, "Not enough single-key funds for an ownership proof")
+        tx = self.getOwnershipProofTx(
+            [outpoint for outpoint, _ in chosen], chosen[0][1], total, commitment
+        )
+        return self.signTxWithWallet(tx.serialize())
+
     def fundTx(
         self,
         tx: bytes,
@@ -4914,16 +5026,16 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
             return []
 
         utxos = []
-        addresses = []
-        if hasattr(self, "_wallet_manager") and self._wallet_manager:
-            addresses = list(self._wallet_manager._addresses.values())
+        wm = self.getWalletManager()
+        addresses = list(wm.getSignableAddresses(self.coin_type())) if wm else []
 
         chain_height = backend.getBlockHeight()
         for address in addresses:
             try:
-                scripthash = self.encodeScriptHash(self.decodeAddress(address))
+                script: bytes = self.getDestForAddress(address)
                 addr_utxos = backend._server.call(
-                    "blockchain.scripthash.listunspent", [scripthash]
+                    "blockchain.scripthash.listunspent",
+                    [self.scriptToScripthash(script)],
                 )
                 for u in addr_utxos:
                     height = u.get("height", 0)
@@ -4935,6 +5047,7 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
                             "txid": u["tx_hash"],
                             "vout": u["tx_pos"],
                             "address": address,
+                            "scriptPubKey": script.hex(),
                             "amount": u["value"] / self.COIN(),
                             "confirmations": confirmations,
                             "spendable": True,
@@ -4998,7 +5111,7 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
             return 0
 
         try:
-            scripthash = self.encodeScriptHash(self.decodeAddress(address))
+            scripthash = self.scriptToScripthash(self.getDestForAddress(address))
             utxos = backend._server.call(
                 "blockchain.scripthash.listunspent", [scripthash]
             )
@@ -6000,6 +6113,8 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
         }
 
     def getTxOut(self, txid: bytes, n: int):
+        if self.useBackend():
+            return self._getTxOutElectrum(txid, n)
         txout = self.rpc("gettxout", [txid.hex(), n])
         if txout is None:
             return None
@@ -6007,6 +6122,22 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
             self.make_int(txout["value"]),
             bytes.fromhex(txout["scriptPubKey"]["hex"]),
         )
+
+    def _getTxOutElectrum(self, txid: bytes, n: int):
+        backend = self.getBackend()
+        tx_hex = backend.getTransactionRaw(txid.hex())
+        if tx_hex is None:
+            return None
+        tx = self.loadTx(bytes.fromhex(tx_hex))
+        if n >= len(tx.vout):
+            return None
+        script = bytes(tx.vout[n].scriptPubKey)
+        unspent = backend._server.call(
+            "blockchain.scripthash.listunspent", [self.scriptToScripthash(script)]
+        )
+        if not any(u["tx_hash"] == txid.hex() and u["tx_pos"] == n for u in unspent):
+            return None
+        return self.txoType()(tx.vout[n].nValue, script)
 
     def getTxOutInfo(
         self, txid: bytes, n: int, include_mempool: bool = False

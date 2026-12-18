@@ -384,6 +384,10 @@ class PARTInterfaceBlind(PARTInterface):
         return BalanceTypes.BLIND
 
     @staticmethod
+    def canProveFunds() -> bool:
+        return False
+
+    @staticmethod
     def est_lock_tx_vsize() -> int:
         return 980
 
@@ -1717,6 +1721,10 @@ class PARTInterfaceAnon(PARTInterface):
     @staticmethod
     def balance_type():
         return BalanceTypes.ANON
+
+    @staticmethod
+    def canProveFunds() -> bool:
+        return False
 
     @staticmethod
     def est_lock_tx_vsize() -> int:

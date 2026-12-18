@@ -132,6 +132,7 @@ from .util import (
     h2b,
     i2b,
     make_int,
+    toBool,
     zeroIfNone,
 )
 from .util.address import (
@@ -241,6 +242,7 @@ import basicswap.protocols.atomic_swap_1 as atomic_swap_1
 import basicswap.protocols.xmr_swap_1 as xmr_swap_1
 import basicswap.protocols.evm_xmr_swap_1 as evm_xmr_swap_1
 import basicswap.earnest_burn as earnest_burn
+import basicswap.funds_proof as funds_proof
 
 PROTOCOL_VERSION_SECRET_HASH = 6
 MINPROTO_VERSION_SECRET_HASH = 4
@@ -4718,6 +4720,18 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 )
                 msg_buf.protocol_version = PROTOCOL_VERSION_EARNEST_BURN
                 msg_buf.earnest_burn_amount = earnest_burn_amount
+            funds_proof_required: bool = toBool(extra_options.get("funds_proof", False))
+            if funds_proof_required:
+                ensure(
+                    swap_type == SwapTypes.XMR_SWAP,
+                    "A funds proof needs an adaptor-sig offer",
+                )
+                ensure(
+                    ci_to.canProveFunds(),
+                    f"{ci_to.coin_name()} bids can't prove their funds",
+                )
+                msg_buf.protocol_version = PROTOCOL_VERSION_EARNEST_BURN
+                msg_buf.funds_proof = 1
             msg_buf.coin_from = int(coin_from)
             msg_buf.coin_to = int(coin_to)
             msg_buf.amount_from = int(amount)
@@ -4893,6 +4907,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 auto_accept_type=msg_buf.auto_accept_type,
                 message_nets=msg_buf.message_nets,
                 earnest_burn_amount=earnest_burn_amount,
+                funds_proof=funds_proof_required,
             )
             offer.setState(OfferStates.OFFER_SENT)
 
@@ -7024,6 +7039,8 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         # Set msg_buf.message_nets to let the remote node know what networks to respond on.
         # bid.message_nets is a local field denoting the network/s to send to
         msg_buf.message_nets = self.getMessageNetsString()
+        if bid.funds_proof:
+            msg_buf.funds_proof = bid.funds_proof
 
         return msg_buf
 
@@ -7075,6 +7092,8 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         # Set msg_buf.message_nets to let the remote node know what networks to respond on.
         # bid.message_nets is a local field denoting the network/s to send to
         msg_buf.message_nets = self.getMessageNetsString()
+        if bid.funds_proof:
+            msg_buf.funds_proof = bid.funds_proof
 
         return msg_buf
 
@@ -7437,6 +7456,10 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     message_nets=bid_message_nets,
                 )
 
+                if offer.funds_proof:
+                    bid.funds_proof = funds_proof.makeFundsProof(
+                        self.ci(offer.coin_to), self.getADSBidIntentMessage(bid, offer)
+                    )
                 if route_id and route_established is False:
                     msg_buf = self.getADSBidIntentMessage(bid, offer)
                     msg_valid: int = max(self.SMSG_SECONDS_IN_HOUR, valid_for_seconds)
@@ -7611,6 +7634,13 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 message_nets=bid_message_nets,
             )
 
+            if offer.funds_proof:
+                xmr_swap.msg_split_info = funds_proof.splitInfoWithFullSplits(
+                    xmr_swap, len(xmr_swap.kbsf_dleag)
+                )
+                bid.funds_proof = funds_proof.makeFundsProof(
+                    self.ci(offer.coin_to), self.getXmrBidMessage(bid, xmr_swap, offer)
+                )
             if route_id and route_established is False:
                 msg_buf = self.getXmrBidMessage(bid, xmr_swap, offer)
                 msg_valid: int = max(self.SMSG_SECONDS_IN_HOUR, valid_for_seconds)
@@ -13067,6 +13097,20 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 earnest_burn_amount <= self.ci(Coins.PART).max_amount(),
                 "Earnest burn amount out of range",
             )
+        funds_proof_required: bool = bool(getattr(offer_data, "funds_proof", 0))
+        if funds_proof_required:
+            ensure(
+                offer_data.swap_type == SwapTypes.XMR_SWAP,
+                "Funds proof on an offer that isn't adaptor-sig",
+            )
+            ensure(
+                offer_data.protocol_version >= PROTOCOL_VERSION_EARNEST_BURN,
+                "Funds proof needs a newer offer protocol version",
+            )
+            ensure(
+                ci_to.canProveFunds(),
+                f"{ci_to.coin_name()} bids can't prove their funds",
+            )
 
         offer_id = bytes.fromhex(msg["msgid"])
 
@@ -13141,6 +13185,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     message_nets=offer_data.message_nets,
                     smsg_payload_version=msg.get("payloadversion", 2),
                     earnest_burn_amount=earnest_burn_amount,
+                    funds_proof=funds_proof_required,
                 )
                 offer.setState(OfferStates.OFFER_RECEIVED)
                 self.add(offer, cursor)
@@ -14532,6 +14577,10 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         self.validateMessageNets(bid_data.message_nets)
 
         bid_id = bytes.fromhex(msg["msgid"])
+        if offer.funds_proof:
+            error = funds_proof.fundsProofError(ci_to, bid_data)
+            ensure(error is None, f"Funds proof: {error}")
+            self.log.debug(f"Funds proof checked for bid {self.log.id(bid_id)}.")
 
         network_type: str = msg.get("msg_net", "smsg")
         network_type_received_on_id: int = networkTypeToID(network_type)
@@ -17284,6 +17333,10 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         _, _ = self.expandMessageNets(bid_data.message_nets)
 
         bid_id = bytes.fromhex(msg["msgid"])
+        if offer.funds_proof:
+            error = funds_proof.fundsProofError(self.ci(offer.coin_to), bid_data)
+            ensure(error is None, f"Funds proof: {error}")
+            self.log.debug(f"Funds proof checked for bid {self.log.id(bid_id)}.")
 
         bid, xmr_swap = self.getXmrBid(bid_id)
         pk_from: bytes = getMsgPubkey(self, msg)
