@@ -42,7 +42,7 @@ Create offers
             # Optional
             "enabled": Set to false to ignore offer template.
             "swap_type": Type of swap, defaults to "adaptor_sig"
-            "lock_hours": Contract lock period in hours. One of 4, 8, 12 or 24 (default: 24).
+            "lock_hours": Contract lock period in hours. One of 4, 8, 12 or 24 (default: 4).
             "min_swap_amount": Sets "amt_bid_min" on the offer, minimum purchase quantity when offer amount is variable.
             "revoke_drift_percent": Revoke and repost a live offer when its rate differs from the current template rate by more than this percent (minimum 0.5), 0 disables (default: the larger of "ratetweakpercent" and 1, or 0 for "static", "only" and "minrate" rate modes).
         },
@@ -135,7 +135,7 @@ DEFAULT_STATE_FILE: str = "createoffers_state.json"
 
 # Contract lock period options offered in the AMM GUI, in hours.
 VALID_LOCK_HOURS: tuple = (4, 8, 12, 24)
-DEFAULT_LOCK_HOURS: int = 24
+DEFAULT_LOCK_HOURS: int = 4
 MIN_REVOKE_DRIFT_PERCENT: float = 0.5
 
 MIN_BUDGET_DELTA: float = 1e-8
