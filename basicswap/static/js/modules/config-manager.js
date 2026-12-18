@@ -221,6 +221,7 @@ const ConfigManager = (function() {
                 'dogecoin': { usd: null, btc: null },
                 'decred': { usd: null, btc: null },
                 'namecoin': { usd: null, btc: null },
+                'projectxcl': { usd: null, btc: null },
                 'litecoin': { usd: null, btc: null },
                 'particl': { usd: null, btc: null },
                 'pivx': { usd: null, btc: null },
