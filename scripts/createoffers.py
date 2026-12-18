@@ -63,7 +63,7 @@ Create offers
             "max_concurrent": Maximum number of bids to have active at once, default 1.
             "amount_variable": Can send bids below the set "amount" where possible if true.
             "max_coin_from_balance": Won't send bids if wallet amount of "coin_from" would be above.
-            "address": Address offer is sent from, default will generate a new address per bid.
+            "address": Address bid is sent from. "auto" (default) reuses the address last bid from to the offer's maker, or a new address if none; -1 always uses a new address.
             "use_balance_bidding": If true, calculates bid amount as (wallet_balance - offer_min_amount) instead of using template amount.
         },
         ...
@@ -2094,8 +2094,8 @@ def process_bids(args, config, script_state) -> None:
 
             if "address" in bid_template:
                 addr_from = bid_template["address"]
-                if addr_from != -1 and addr_from != "auto":
-                    bid_data["addr_from"] = addr_from
+                if addr_from != "auto":
+                    bid_data["addr_from"] = str(addr_from)
 
             if config.get("test_mode", False):
                 print("Would create bid: {}".format(bid_data))
