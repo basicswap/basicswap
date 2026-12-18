@@ -59,6 +59,8 @@ jobs:
             - 'basicswap/interface/bch/**'
           doge:
             - 'basicswap/interface/doge/**'
+          xcl:
+            - 'basicswap/interface/xcl/**'
           plans:
             - 'basicswap/multibid.py'
             - 'basicswap/bidplanner.py'
@@ -90,6 +92,7 @@ jobs:
         FIRO_CHANGED: ${{ steps.filter.outputs.firo }}
         BCH_CHANGED: ${{ steps.filter.outputs.bch }}
         DOGE_CHANGED: ${{ steps.filter.outputs.doge }}
+        XCL_CHANGED: ${{ steps.filter.outputs.xcl }}
         EVM_CHANGED: ${{ steps.filter.outputs.evm }}
       run: |
         entries=""
@@ -133,6 +136,9 @@ jobs:
         fi
         if [ "$DOGE_CHANGED" = "true" ]; then
           add_entry test_doge dogecoin
+        fi
+        if [ "$XCL_CHANGED" = "true" ]; then
+          add_entry test_xcl projectxcl
         fi
         if [ "$EVM_CHANGED" = "true" ]; then
           add_entry test_eth ethereum

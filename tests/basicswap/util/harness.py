@@ -96,6 +96,10 @@ BITCOINCASH_RPC_PORT_BASE = int(
     os.getenv("BITCOINCASH_RPC_PORT_BASE", BCH_BASE_RPC_PORT)
 )
 DOGECOIN_RPC_PORT_BASE = int(os.getenv("DOGECOIN_RPC_PORT_BASE", DOGE_BASE_RPC_PORT))
+XCL_BASE_PORT = 9911
+XCL_BASE_RPC_PORT = 9921
+XCL_BASE_TOR_PORT = 9931
+PROJECTXCL_RPC_PORT_BASE = int(os.getenv("PROJECTXCL_RPC_PORT_BASE", XCL_BASE_RPC_PORT))
 
 EXTRA_CONFIG_JSON = json.loads(os.getenv("EXTRA_CONFIG_JSON", "{}"))
 
@@ -177,6 +181,9 @@ def run_prepare(
     os.environ["BCH_RPC_PORT"] = str(BITCOINCASH_RPC_PORT_BASE)
     os.environ["DOGE_PORT"] = str(DOGE_BASE_PORT)
     os.environ["DOGE_RPC_PORT"] = str(DOGECOIN_RPC_PORT_BASE)
+    os.environ["XCL_PORT"] = str(XCL_BASE_PORT)
+    os.environ["XCL_RPC_PORT"] = str(PROJECTXCL_RPC_PORT_BASE)
+    os.environ["XCL_ONION_PORT"] = str(XCL_BASE_TOR_PORT)
 
     testargs = [
         f'-datadir="{datadir_path}"',
@@ -568,6 +575,40 @@ def run_prepare(
                         "connect=127.0.0.1:{}\n".format(DOGE_BASE_PORT + ip + port_ofs)
                     )
             for opt in EXTRA_CONFIG_JSON.get(f"doge{node_id}", []):
+                fp.write(opt + "\n")
+
+    if "projectxcl" in coins_array:
+        config_filename = os.path.join(datadir_path, "projectxcl", "projectxcl.conf")
+        with open(config_filename, "r") as fp:
+            lines = fp.readlines()
+        with open(config_filename, "w") as fp:
+            for line in lines:
+                if not line.startswith("prune"):
+                    fp.write(line)
+            fp.write("bind=127.0.0.1\n")
+            fp.write("dnsseed=0\n")
+            fp.write("discover=0\n")
+            fp.write("listenonion=0\n")
+            fp.write("upnp=0\n")
+            fp.write("debug=1\n")
+            fp.write("fallbackfee=0.0002\n")
+            if use_rpcauth:
+                salt = generate_salt(16)
+                rpc_user = "test_xcl_" + str(node_id)
+                rpc_pass = "test_xcl_pwd_" + str(node_id)
+                fp.write(
+                    "rpcauth={}:{}${}\n".format(
+                        rpc_user, salt, password_to_hmac(salt, rpc_pass)
+                    )
+                )
+                settings["chainclients"]["projectxcl"]["rpcuser"] = rpc_user
+                settings["chainclients"]["projectxcl"]["rpcpassword"] = rpc_pass
+            for ip in range(num_nodes):
+                if ip != node_id:
+                    fp.write(
+                        "connect=127.0.0.1:{}\n".format(XCL_BASE_PORT + ip + port_ofs)
+                    )
+            for opt in EXTRA_CONFIG_JSON.get(f"xcl{node_id}", []):
                 fp.write(opt + "\n")
 
     settings["debug"] = True

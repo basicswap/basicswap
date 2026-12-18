@@ -131,6 +131,15 @@ const CoinManager = (function() {
             icon: 'Namecoin.png'
         },
         {
+            symbol: 'XCL',
+            name: 'projectxcl',
+            displayName: 'Project Excelsior',
+            aliases: ['xcl', 'projectxcl', 'project excelsior'],
+            priceKey: 'projectxcl',
+            historicalDays: 30,
+            icon: 'Project-Excelsior.png'
+        },
+        {
             symbol: 'WOW',
             name: 'wownero',
             displayName: 'Wownero',

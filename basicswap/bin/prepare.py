@@ -77,6 +77,7 @@ from basicswap.interface.pivx.core import prepare_module as pivx_prepare
 from basicswap.interface.firo.core import prepare_module as firo_prepare
 from basicswap.interface.doge.core import prepare_module as doge_prepare
 from basicswap.interface.nmc.core import prepare_module as nmc_prepare
+from basicswap.interface.xcl.core import prepare_module as xcl_prepare
 from basicswap.network.nostr.prepare import prepare_module as nostr_prepare
 from basicswap.network.simplex.prepare import prepare_module as simplex_prepare
 
@@ -89,6 +90,7 @@ coin_prepare_modules = {
     "decred": dcr_prepare,
     "dogecoin": doge_prepare,
     "namecoin": nmc_prepare,
+    "projectxcl": xcl_prepare,
     "monero": xmr_prepare,
     "wownero": wow_prepare,
     "pivx": pivx_prepare,
@@ -155,6 +157,11 @@ known_coins = {
         doge_prepare.version,
         doge_prepare.version_tag,
         doge_prepare.signers.keys(),
+    ),
+    "projectxcl": (
+        xcl_prepare.version,
+        xcl_prepare.version_tag,
+        xcl_prepare.signers.keys(),
     ),
 }
 
@@ -763,6 +770,8 @@ def modify_tor_config(
             default_onionport = ltc_prepare.onion_port
         elif coin == "dogecoin":
             default_onionport = doge_prepare.onion_port
+        elif coin == "projectxcl":
+            default_onionport = xcl_prepare.onion_port
         elif coin in ("decred",):
             pass
         else:
@@ -1802,6 +1811,7 @@ def main():
         "firo": firo_prepare.getConfigSegment(prepare_ctx),
         "bitcoincash": bch_prepare.getConfigSegment(prepare_ctx),
         "dogecoin": doge_prepare.getConfigSegment(prepare_ctx),
+        "projectxcl": xcl_prepare.getConfigSegment(prepare_ctx),
     }
     for c in evm_contract_coins:
         chainclients[chainparams[c]["name"]] = getEvmConfigSegment(c, chain)
