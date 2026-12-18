@@ -12,6 +12,7 @@ import copy
 import datetime as dt
 import json
 import logging
+import math
 import os
 import random
 import secrets
@@ -203,7 +204,7 @@ from .db import (
     XmrSwap,
 )
 from .multibid import (
-    CONFIRM_INTERVAL_MULTIPLE,
+    CONFIRM_TAIL_SIGMAS,
     MAX_CONFIRM_WAIT_SECONDS,
     MIN_LEG_TIMEOUT_SECONDS,
     plan_batch_decision,
@@ -6492,20 +6493,16 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
     def getPlanConfirmTimeout(self, ci_from, ready_timeout: int) -> int:
         """How long a ready cohort waits for a seen coin A lock to confirm,
         sized from coin A's own block time."""
-        blocks_target = ci_from.chainparams().get("blocks_target")
-        if blocks_target is None:
+        if "blocks_target" not in ci_from.chainparams():
             return ready_timeout
-        expected: int = int(
-            ci_from.blocks_confirmed * blocks_target * CONFIRM_INTERVAL_MULTIPLE
-        )
+        expected: int = self.getConfirmAllowance(ci_from)
         return min(max(expected, ready_timeout), MAX_CONFIRM_WAIT_SECONDS)
 
     def getConfirmAllowance(self, ci) -> int:
         """Seconds to allow for a txn to reach blocks_confirmed."""
+        n: int = ci.blocks_confirmed
         return int(
-            ci.blocks_confirmed
-            * ci.chainparams()["blocks_target"]
-            * CONFIRM_INTERVAL_MULTIPLE
+            (n + CONFIRM_TAIL_SIGMAS * math.sqrt(n)) * ci.chainparams()["blocks_target"]
         )
 
     def getAdaptorSigMinLock(self, coin_from, coin_to) -> int:
