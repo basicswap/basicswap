@@ -4,7 +4,11 @@
 # Distributed under the MIT software license, see the accompanying
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
 
+import json
+import threading
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from basicswap.contrib.test_framework.script import (
     CScript,
@@ -18,6 +22,7 @@ from basicswap.contrib.test_framework.messages import (
     CTxOut,
 )
 from basicswap import funds_proof
+import basicswap.util_xmr as xmr_util
 from basicswap.interface.bch.bch import BCHInterface
 from basicswap.interface.btc.btc import BTCInterface
 from basicswap.interface.dash.dash import DASHInterface
@@ -34,6 +39,8 @@ from basicswap.interface.part.part import (
 )
 from basicswap.interface.wow.wow import WOWInterface
 from basicswap.interface.xmr.xmr import XMRInterface
+from basicswap.basicswap import BasicSwap
+from basicswap.chainparams import Coins
 from basicswap.db import XmrSwap
 from basicswap.messages_npb import ADSBidIntentMessage, XmrBidMessage
 from basicswap.util.crypto import hash160, sha256
@@ -162,7 +169,7 @@ class RecordingCi:
         self.num_outputs = num_outputs
         self.calls = []
 
-    def getWalletOwnershipProof(self, amount, commitment):
+    def getWalletOwnershipProof(self, amount, commitment, held=None, only=None):
         self.calls.append(("prove", amount, commitment))
         return b"proof"
 
@@ -218,6 +225,12 @@ class ProveAndCheckTest(unittest.TestCase):
                         commitment,
                     ),
                 )
+
+    def test_the_proof_covers_the_bidders_lock_fee_too(self):
+        msg = bidMessages()[0]
+        ci = RecordingCi()
+        funds_proof.makeFundsProof(ci, msg, lock_fee=500)
+        self.assertEqual(ci.calls[0][1], msg.amount_to + 500)
 
     def test_a_missing_or_failing_proof_is_an_error(self):
         msg = bidMessages()[0]
@@ -308,6 +321,203 @@ class LegacyOwnershipProofTest(unittest.TestCase):
                         ci, proof, outpoints, utxos, commitment
                     )
                 )
+
+
+class RecordingWallet:
+    def __init__(self, transfers=(), fail_transfer=False):
+        self.transfers = [dict(t) for t in transfers]
+        self.fail_transfer = fail_transfer
+        self.calls = []
+
+    def __call__(self, method, params=None, **kwargs):
+        self.calls.append((method, (params or {}).get("key_image")))
+        if method == "incoming_transfers":
+            return {"transfers": self.transfers}
+        if method == "transfer" and self.fail_transfer:
+            raise ValueError("not enough money")
+        if method == "get_reserve_proof":
+            return {"signature": "sig"}
+        return {"tx_hash": "00" * 32}
+
+
+def fakeXmr(wallet):
+    return SimpleNamespace(
+        rpc_wallet=wallet,
+        _mx_wallet=threading.Lock(),
+        _wallet_filename="w",
+        openWallet=lambda name: None,
+        getMainWalletAddress=lambda: "addr",
+        _log=SimpleNamespace(debug=lambda *a: None),
+    )
+
+
+class HeldOutputsTest(unittest.TestCase):
+    def btc(self):
+        settings = dict(REQUIRED_SETTINGS)
+        settings.update({"rpcport": 0, "rpcauth": "none", "use_segwit": True})
+        ci = BTCInterface(settings, "regtest")
+        script = bytes(ci.getScriptForPubkeyHash(bytes(20))).hex()
+        ci.listUtxos = lambda: [
+            {"txid": f"{n:064x}", "vout": n, "amount": n, "scriptPubKey": script}
+            for n in (1, 2, 3, 4)
+        ]
+        ci.signTxWithWallet = lambda tx: tx
+        return ci
+
+    def test_a_bitcoin_proof_skips_held_outputs_and_keeps_to_only(self):
+        ci = self.btc()
+
+        def key(n: int) -> tuple:
+            return bytes.fromhex(f"{n:064x}"), n
+
+        def named(proof: bytes) -> set:
+            return {o.n for o in ci.getOwnershipProofOutpoints(proof)}
+
+        self.assertEqual(
+            named(ci.getWalletOwnershipProof(5 * 10**8, bytes(32))), {4, 3}
+        )
+        proof = ci.getWalletOwnershipProof(5 * 10**8, bytes(32), held={key(4)})
+        self.assertEqual(named(proof), {3, 2})
+        proof = ci.getWalletOwnershipProof(2 * 10**8, bytes(32), only={key(1), key(2)})
+        self.assertEqual(named(proof), {2})
+
+    def test_a_bitcoin_proofs_outputs_are_locked_for_its_bid(self):
+        ci = self.btc()
+        locked = []
+        ci.lockOutput = lambda txid, vout, bid_id=None, cursor=None: locked.append(
+            (txid, vout, bid_id)
+        )
+        proof = ci.getWalletOwnershipProof(5 * 10**8, bytes(32))
+        prevouts = ci.holdOwnershipProofOutputs(proof, b"bid", None)
+        self.assertEqual(
+            prevouts,
+            [{"txid": f"{n:064x}", "vout": n} for n in (4, 3)],
+        )
+        self.assertEqual(locked, [(f"{n:064x}", n, b"bid") for n in (4, 3)])
+
+    def test_a_monero_lock_spends_only_its_bids_held_outputs(self):
+        transfers = [
+            {"key_image": "own", "frozen": True},
+            {"key_image": "free", "frozen": False},
+            {"key_image": "other_bid", "frozen": True},
+        ]
+        wallet = RecordingWallet(transfers)
+        XMRInterface._transferFrom(fakeXmr(wallet), {}, [{"key_image": "own"}])
+        self.assertEqual(
+            wallet.calls,
+            [
+                ("incoming_transfers", None),
+                ("thaw", "own"),
+                ("freeze", "free"),
+                ("transfer", None),
+                ("thaw", "free"),
+            ],
+        )
+        wallet = RecordingWallet(transfers, fail_transfer=True)
+        with self.assertRaises(ValueError):
+            XMRInterface._transferFrom(fakeXmr(wallet), {}, [{"key_image": "own"}])
+        self.assertEqual(wallet.calls[-2:], [("freeze", "own"), ("thaw", "free")])
+
+    def test_a_monero_proof_leaves_other_bids_held_outputs_frozen(self):
+        wallet = RecordingWallet(
+            [{"key_image": "held", "frozen": True, "unlocked": True}]
+        )
+        named = [(bytes(32), 0, bytes.fromhex("aa" * 32))]
+        wallet.transfers.append(
+            {"key_image": "aa" * 32, "frozen": False, "unlocked": True}
+        )
+        with patch.object(xmr_util, "reserve_proof_outputs", return_value=named):
+            XMRInterface.getWalletOwnershipProof(fakeXmr(wallet), 1, bytes(32))
+        self.assertNotIn(("thaw", "held"), wallet.calls)
+
+        wallet = RecordingWallet(
+            [
+                {"key_image": "held", "frozen": True},
+                {"key_image": "stale", "frozen": True},
+                {"key_image": "free", "frozen": False},
+            ]
+        )
+        XMRInterface.releaseUnheldOutputs(
+            fakeXmr(wallet), [{"key_image": "held"}, {"txid": "00", "vout": 0}]
+        )
+        self.assertEqual(
+            [c for c in wallet.calls if c[0] == "thaw"], [("thaw", "stale")]
+        )
+
+    def swapClient(self, kv: dict) -> SimpleNamespace:
+        released = []
+        sc = SimpleNamespace(
+            kv=kv,
+            released=released,
+            getStringKV=lambda key, cursor=None: kv.get(key),
+            clearStringKV=lambda key, cursor=None: kv.pop(key),
+            ci=lambda coin: SimpleNamespace(
+                unlockPrevout=lambda prevout, cursor=None: released.append(prevout)
+            ),
+            log=SimpleNamespace(warning=lambda *a: None),
+        )
+        return sc
+
+    def test_releasing_a_bid_unlocks_and_forgets_its_held_outputs(self):
+        held = [{"txid": "aa", "vout": 1}]
+        sc = self.swapClient({"bid_prevouts:01": json.dumps(held)})
+        BasicSwap.unlockPlanReservedOutputs(sc, b"\x01", Coins.BTC, None)
+        self.assertEqual(sc.released, held)
+        self.assertEqual(sc.kv, {})
+        BasicSwap.unlockPlanReservedOutputs(sc, b"\x01", Coins.BTC, None)
+        self.assertEqual(sc.released, held)
+
+    def test_held_outputs_fund_a_lock_only_when_every_bid_has_them(self):
+        sc = self.swapClient(
+            {
+                "bid_prevouts:01": json.dumps([{"txid": "aa", "vout": 1}]),
+                "bid_prevouts:02": json.dumps([{"txid": "bb", "vout": 2}]),
+            }
+        )
+
+        def bid(n: int) -> SimpleNamespace:
+            return SimpleNamespace(bid_id=bytes((n,)))
+
+        proof_offer = SimpleNamespace(funds_proof=True)
+        held = BasicSwap.heldLockPrevouts(
+            sc, [(bid(1), proof_offer), (bid(2), proof_offer)], None
+        )
+        self.assertEqual([p["txid"] for p in held], ["aa", "bb"])
+        self.assertIsNone(
+            BasicSwap.heldLockPrevouts(
+                sc, [(bid(1), proof_offer), (bid(3), proof_offer)], None
+            )
+        )
+        self.assertIsNone(
+            BasicSwap.heldLockPrevouts(
+                sc, [(bid(1), SimpleNamespace(funds_proof=None))], None
+            )
+        )
+
+
+class BidFundsProofTest(unittest.TestCase):
+    def test_a_bid_proves_its_own_lock_and_a_plan_leg_its_reserved_outputs(self):
+        calls = []
+        ci = SimpleNamespace(
+            releaseUnheldOutputs=lambda held: calls.append(("release", held)),
+            feeForVSize=lambda rate, vsize: rate * vsize,
+            est_lock_tx_vsize=lambda: 100,
+            lockedOutpoints=lambda: {"locked"},
+        )
+        sc = SimpleNamespace(ci=lambda coin: ci, heldPrevouts=lambda cursor: ["held"])
+        offer = SimpleNamespace(coin_to=Coins.BTC)
+        xmr_offer = SimpleNamespace(a_fee_rate=2, b_fee_rate=3)
+        reserved = [{"txid": "aa" * 32, "vout": 1}]
+        for extra_options, only in (
+            ({}, None),
+            ({"reserved_prevouts": reserved}, {(bytes.fromhex("aa" * 32), 1)}),
+        ):
+            with patch.object(funds_proof, "makeFundsProof") as make:
+                BasicSwap.makeBidFundsProof(
+                    sc, offer, xmr_offer, "msg", extra_options, None
+                )
+            make.assert_called_once_with(ci, "msg", 300, {"locked"}, only)
+        self.assertEqual(calls, [("release", ["held"])] * 2)
 
 
 class CanProveFundsTest(unittest.TestCase):

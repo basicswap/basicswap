@@ -21,8 +21,11 @@ def fundsProofCommitment(msg) -> bytes:
     return sha256(FUNDS_PROOF_TAG + unsigned.to_bytes())
 
 
-def makeFundsProof(ci, msg) -> bytes:
-    proof: bytes = ci.getWalletOwnershipProof(msg.amount_to, fundsProofCommitment(msg))
+def makeFundsProof(ci, msg, lock_fee: int = 0, held=frozenset(), only=None) -> bytes:
+    """The proof covers the bidder's lock with its fee, as the outputs it names fund it."""
+    proof: bytes = ci.getWalletOwnershipProof(
+        msg.amount_to + lock_fee, fundsProofCommitment(msg), held=held, only=only
+    )
     num_outputs: int = len(ci.getOwnershipProofOutpoints(proof))
     ensure(
         num_outputs <= MAX_FUNDS_PROOF_OUTPUTS,

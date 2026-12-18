@@ -172,7 +172,8 @@ def ensureXmrProofOutputs(swap_client, delay_event, amount: int) -> None:
                 "incoming_transfers", {"transfer_type": "available"}
             ).get("transfers", [])
         amounts = sorted(
-            (t["amount"] for t in transfers if t["unlocked"]), reverse=True
+            (t["amount"] for t in transfers if t["unlocked"] and not t["frozen"]),
+            reverse=True,
         )
         return sum(amounts[:max_outputs])
 
@@ -207,7 +208,10 @@ def checkBidXmrProofOutputs(
     _, amount_to, _ = swap_client.setBidAmounts(
         amount, offer, extra_options, swap_client.ci(offer.coin_from)
     )
-    ensureXmrProofOutputs(swap_client, delay_event, amount_to)
+    ci = swap_client.ci(Coins.XMR)
+    xmr_offer = swap_client.getXmrOffer(offer_id)[1]
+    lock_fee = ci.feeForVSize(xmr_offer.b_fee_rate, ci.est_lock_tx_vsize())
+    ensureXmrProofOutputs(swap_client, delay_event, amount_to + lock_fee)
 
 
 def checkXmrProofOutputsBeforeBids(delay_event) -> None:

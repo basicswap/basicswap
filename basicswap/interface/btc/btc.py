@@ -2724,9 +2724,10 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
         return script == self.getScriptForPubkeyHash(pkh)
 
     def getWalletOwnershipProof(
-        self, amount: int, commitment: bytes, held=frozenset()
+        self, amount: int, commitment: bytes, held=frozenset(), only=None
     ) -> bytes:
-        """held: (txid, vout) outpoints the proof can't name."""
+        """held: (txid, vout) outpoints the proof can't name; only: the outpoints it
+        must pick from, when set."""
         usable = []
         for utxo in self.listUtxos():
             script = bytes.fromhex(utxo["scriptPubKey"])
@@ -2734,7 +2735,10 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
                 continue
             if not utxo.get("spendable", True):
                 continue
-            if (bytes.fromhex(utxo["txid"]), utxo["vout"]) in held:
+            outpoint_key = (bytes.fromhex(utxo["txid"]), utxo["vout"])
+            if outpoint_key in held:
+                continue
+            if only is not None and outpoint_key not in only:
                 continue
             outpoint = COutPoint(int(utxo["txid"], 16), utxo["vout"])
             usable.append((self.make_int(utxo["amount"]), outpoint, script))
@@ -2751,6 +2755,27 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
             [outpoint for outpoint, _ in chosen], chosen[0][1], total, commitment
         )
         return self.signTxWithWallet(tx.serialize())
+
+    def lockedOutpoints(self) -> set:
+        if self.useBackend():
+            wm = self.getWalletManager()
+            locked = wm.getLockedUTXOs(self.coin_type()) if wm else []
+        else:
+            locked = self.rpc_wallet("listlockunspent")
+        return {(bytes.fromhex(u["txid"]), u["vout"]) for u in locked}
+
+    def holdOwnershipProofOutputs(
+        self, proof: bytes, bid_id: bytes, cursor=None
+    ) -> list[dict]:
+        prevouts = [
+            {"txid": outpoint.hash.to_bytes(32, "big").hex(), "vout": outpoint.n}
+            for outpoint in self.getOwnershipProofOutpoints(proof)
+        ]
+        for prevout in prevouts:
+            self.lockOutput(
+                prevout["txid"], prevout["vout"], bid_id=bid_id, cursor=cursor
+            )
+        return prevouts
 
     def fundTx(
         self,
@@ -3922,6 +3947,7 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
         bid_id: bytes = None,
         cursor=None,
         fee_outputs=(),
+        prevouts=None,
     ) -> tuple[bytes, int] | None:
         """Returned signed but unpublished, so the tx is recorded before it
         can be on chain."""
@@ -3930,7 +3956,9 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
             tx = self.loadTx(b_lock_tx, allow_witness=False)
             tx.vout += fee_outputs
             b_lock_tx = tx.serialize()
-        b_lock_tx = self.fundTx(b_lock_tx, feerate, bid_id=bid_id, cursor=cursor)
+        b_lock_tx = self.fundTx(
+            b_lock_tx, feerate, bid_id=bid_id, cursor=cursor, prevouts=prevouts
+        )
         lock_vout = findOutput(self.loadTx(b_lock_tx), self.getPkDest(Kbs))
         return self.signTxWithWallet(b_lock_tx), lock_vout
 
@@ -3942,15 +3970,16 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
         feerate: int,
         unlock_time: int = 0,
         fee_outputs=(),
+        prevouts=None,
     ) -> tuple[bytes, int | None]:
         b_lock_tx, lock_vout = self.fundBLockTx(
-            Kbs, output_amount, feerate, fee_outputs=fee_outputs
+            Kbs, output_amount, feerate, fee_outputs=fee_outputs, prevouts=prevouts
         )
         txid = bytes.fromhex(self.publishTx(b_lock_tx))
         return txid, lock_vout
 
     def fundBLockTxs(
-        self, locks, feerate: int, bid_id: bytes = None, cursor=None
+        self, locks, feerate: int, bid_id: bytes = None, cursor=None, prevouts=None
     ) -> bytes | None:
         """Lock several swaps in one transaction, so their change is not chained.
         Returned signed but unpublished, so the tx is recorded before it can be
@@ -3961,12 +3990,14 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
             tx.vout.append(self.txoType()(output_amount, self.getPkDest(Kbs)))
 
         return self.signTxWithWallet(
-            self.fundTx(tx.serialize(), feerate, bid_id=bid_id, cursor=cursor)
+            self.fundTx(
+                tx.serialize(), feerate, bid_id=bid_id, cursor=cursor, prevouts=prevouts
+            )
         )
 
-    def publishBLockTxs(self, locks, feerate: int, unlock_time: int = 0):
+    def publishBLockTxs(self, locks, feerate: int, unlock_time: int = 0, prevouts=None):
         """Returns the txid and the indexes of locks it pays."""
-        b_lock_tx = self.fundBLockTxs(locks, feerate)
+        b_lock_tx = self.fundBLockTxs(locks, feerate, prevouts=prevouts)
         txid = bytes.fromhex(self.publishTx(b_lock_tx))
         self._log.info(
             "publishBLockTxs {} to {} lock outputs".format(

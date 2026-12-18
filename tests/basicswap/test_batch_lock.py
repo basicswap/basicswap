@@ -845,7 +845,7 @@ class TestBLockTxRetry(unittest.TestCase):
         ci._log = BSXLogger("test")
         funded = []
 
-        def fund_tx(tx_bytes, feerate, bid_id=None, cursor=None):
+        def fund_tx(tx_bytes, feerate, bid_id=None, cursor=None, prevouts=None):
             funded.append(bid_id)
             tx = ci.loadTx(tx_bytes, allow_witness=False)
             tx.vin.append(CTxIn(COutPoint(len(funded), 0)))

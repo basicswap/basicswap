@@ -659,7 +659,7 @@ class XMRInterface(CoinInterface):
         return None if fee is None else (fee, len(txs[0]["as_hex"]) // 2)
 
     def getWalletOwnershipProof(
-        self, amount: int, commitment: bytes, held=frozenset()
+        self, amount: int, commitment: bytes, held=frozenset(), only=None
     ) -> bytes:
         """held: (txid, output index) outputs the proof can't name.  wallet2 picks
         a reserve proof's outputs itself, so a proof naming one of those, or one not
@@ -671,8 +671,7 @@ class XMRInterface(CoinInterface):
                 "incoming_transfers", {"transfer_type": "available"}
             ).get("transfers", [])
             spendable = {t["key_image"] for t in transfers if t["unlocked"]}
-            # Nothing stays frozen outside a proof, so this also thaws what a crash left
-            frozen = {t["key_image"] for t in transfers if t["frozen"]}
+            frozen: set = set()
             try:
                 while True:
                     rv = self.rpc_wallet(
@@ -703,6 +702,67 @@ class XMRInterface(CoinInterface):
                 for key_image in frozen:
                     self.rpc_wallet("thaw", {"key_image": key_image})
         return f"{address}:{rv['signature']}".encode()
+
+    @staticmethod
+    def lockedOutpoints() -> set:
+        return set()
+
+    def holdOwnershipProofOutputs(
+        self, proof: bytes, bid_id: bytes, cursor=None
+    ) -> list[dict]:
+        _, signature = proof.decode().split(":")
+        prevouts = [
+            {"txid": txid.hex(), "vout": index, "key_image": key_image.hex()}
+            for txid, index, key_image in xmr_util.reserve_proof_outputs(signature)
+        ]
+        with self._mx_wallet:
+            self.openWallet(self._wallet_filename)
+            for prevout in prevouts:
+                self.rpc_wallet("freeze", {"key_image": prevout["key_image"]})
+        return prevouts
+
+    def unlockPrevout(self, prevout: dict, cursor=None) -> None:
+        with self._mx_wallet:
+            self.openWallet(self._wallet_filename)
+            self.rpc_wallet("thaw", {"key_image": prevout["key_image"]})
+
+    def releaseUnheldOutputs(self, held_prevouts: list) -> None:
+        """Thaws what a crash left frozen: in bsx only held outputs stay frozen."""
+        held = {p["key_image"] for p in held_prevouts if "key_image" in p}
+        with self._mx_wallet:
+            self.openWallet(self._wallet_filename)
+            transfers = self.rpc_wallet(
+                "incoming_transfers", {"transfer_type": "available"}
+            ).get("transfers", [])
+            for t in transfers:
+                if t["frozen"] and t["key_image"] not in held:
+                    self.rpc_wallet("thaw", {"key_image": t["key_image"]})
+
+    def _transferFrom(self, params: dict, prevouts) -> dict:
+        """transfer, spending only prevouts' outputs: wallet2 picks its own inputs,
+        so every other spendable output is frozen for the call."""
+        own = {p["key_image"] for p in prevouts}
+        transfers = self.rpc_wallet(
+            "incoming_transfers", {"transfer_type": "available"}
+        ).get("transfers", [])
+        others = {
+            t["key_image"]
+            for t in transfers
+            if not t["frozen"] and t["key_image"] not in own
+        }
+        for key_image in own:
+            self.rpc_wallet("thaw", {"key_image": key_image})
+        for key_image in others:
+            self.rpc_wallet("freeze", {"key_image": key_image})
+        try:
+            return self.rpc_wallet("transfer", params)
+        except Exception:
+            for key_image in own:
+                self.rpc_wallet("freeze", {"key_image": key_image})
+            raise
+        finally:
+            for key_image in others:
+                self.rpc_wallet("thaw", {"key_image": key_image})
 
     def getOwnershipProofOutpoints(self, proof: bytes) -> list:
         _, signature = proof.decode().split(":")
@@ -851,6 +911,7 @@ class XMRInterface(CoinInterface):
         feerate: int,
         unlock_time: int = 0,
         fee_outputs=(),
+        prevouts=None,
     ) -> tuple[bytes, int | None]:
         with self._mx_wallet:
             self.openWallet(self._wallet_filename)
@@ -877,7 +938,11 @@ class XMRInterface(CoinInterface):
             }
             if self._fee_priority > 0:
                 params["priority"] = self._fee_priority
-            rv = self.rpc_wallet("transfer", params)
+            rv = (
+                self._transferFrom(params, prevouts)
+                if prevouts
+                else self.rpc_wallet("transfer", params)
+            )
             self._log.info(
                 "publishBLockTx {} to address_b58 {}".format(
                     self._log.id(rv["tx_hash"]),
@@ -967,7 +1032,9 @@ class XMRInterface(CoinInterface):
             best = max(best, covered - fee_for(max(n_inputs, 2)))
         return max(0, best - (num_locks - 1) * fee_for(1))
 
-    def publishBLockTxs(self, locks, feerate: int = 0, unlock_time: int = 0):
+    def publishBLockTxs(
+        self, locks, feerate: int = 0, unlock_time: int = 0, prevouts=None
+    ):
         """Lock for several swaps at once, so their change is not chained.
 
         Returns the txid and the indexes of locks it pays.
@@ -1002,7 +1069,11 @@ class XMRInterface(CoinInterface):
             params = {"destinations": destinations, "unlock_time": unlock_time}
             if self._fee_priority > 0:
                 params["priority"] = self._fee_priority
-            rv = self.rpc_wallet("transfer", params)
+            rv = (
+                self._transferFrom(params, prevouts)
+                if prevouts
+                else self.rpc_wallet("transfer", params)
+            )
             self._log.info(
                 "publishBLockTxs {} to {} lock addresses".format(
                     self._log.id(rv["tx_hash"]), len(destinations)
