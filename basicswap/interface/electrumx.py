@@ -1024,9 +1024,13 @@ class ElectrumServer:
                     or s["port"] != self._current_server_port
                 )
             )
-        for server in servers:
+        for i, server in enumerate(servers):
             if self._try_connect_server(server):
                 return True
+            if i == 0:
+                with self._lock:
+                    if self._switch_to_extra_locked():
+                        return True
         self._all_servers_failed = True
         return False
 
@@ -1250,14 +1254,27 @@ class ElectrumServer:
 
     def switch_primary(self, key: str) -> bool:
         with self._lock:
-            return self._switch_primary_locked(key, keep_old=True)
+            return self._connection is not None and self._switch_primary_locked(
+                key, keep_old=True
+            )
+
+    def _switch_to_extra_locked(self) -> bool:
+        with self._extras_lock:
+            extra_keys = list(self._extra_connections)
+        return any(
+            self._switch_primary_locked(key, keep_old=False) for key in extra_keys
+        )
 
     def _switch_primary_locked(self, key: str, keep_old: bool) -> bool:
-        if self._connection is None:
-            return False
         with self._extras_lock:
             conn = self._extra_connections.pop(key, None)
-        if conn is None or not conn.is_connected():
+        if conn is None:
+            return False
+        if not conn.is_connected():
+            try:
+                conn.disconnect()
+            except Exception:
+                pass
             return False
         server = next(s for s in self._servers if self._get_server_key(s) == key)
         old_key = self._primary_key()
@@ -1297,11 +1314,8 @@ class ElectrumServer:
                     self._get_server(self._current_server_idx), reason
                 )
             self._subscribed_height = 0
-            with self._extras_lock:
-                extra_keys = list(self._extra_connections)
-            for key in extra_keys:
-                if self._switch_primary_locked(key, keep_old=False):
-                    return True
+            if self._connection is not None and self._switch_to_extra_locked():
+                return True
             self._server_tips.pop(self._primary_key(), None)
             old = self._connection
             self._connection = None
