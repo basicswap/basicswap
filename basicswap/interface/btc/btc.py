@@ -404,7 +404,7 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
         self._disable_lock_tx_rbf = False
         self._wallet_manager = None
         self._backend = None
-        self._pending_utxos_map: dict[str, list] = {}
+        self._pending_utxos_map: dict[tuple, list] = {}
         self._pending_utxos_lock = threading.Lock()
         self._utxo_reserve_lock = threading.RLock()
         self._merkle_verified: dict[str, int] = {}
@@ -428,11 +428,8 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
     def useBackend(self) -> bool:
         return self._connection_type == "electrum" and self._backend is not None
 
-    def _getTxInputsKey(self, tx) -> str:
-        if not tx.vin:
-            return ""
-        first_in = tx.vin[0]
-        return f"{i2h(first_in.prevout.hash)}:{first_in.prevout.n}:{len(tx.vin)}"
+    def _getTxInputsKey(self, tx) -> tuple:
+        return tuple((vin.prevout.hash, vin.prevout.n) for vin in tx.vin)
 
     def _getPendingUtxos(self, tx) -> list | None:
         tx_key = self._getTxInputsKey(tx)
