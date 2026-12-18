@@ -2932,11 +2932,13 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             self.log.error(f"Background sweep error for {coin_name}: {e}")
 
     def _transferLiteWalletBalanceToRPC(self, coin_type: Coins) -> dict:
+        own_backend = None
         try:
             if self.walletHasActiveSwap(coin_type):
                 self.log.warning(
                     f"Skipping transfer: active swap uses {getCoinName(coin_type)}"
                 )
+                self._pending_sweeps[coin_type] = self.getTime()
                 return {"skipped": True, "reason": "active_swap"}
 
             if not self._wallet_manager.isInitialized(coin_type):
@@ -2948,6 +2950,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             if not ci or not hasattr(ci, "_backend") or ci._backend is None:
                 self.log.info(f"[Sweep {coin_name}] Connecting to electrum server...")
                 backend = self.createElectrumBackend(coin_type, max_servers=1)
+                own_backend = backend
             else:
                 backend = ci._backend
 
@@ -2990,7 +2993,8 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             rpcport = cc.get("rpcport")
             if not rpcport:
                 self.log.warning("No RPC port for transfer destination")
-                return None
+                self._pending_sweeps.pop(coin_type, None)
+                return {"error": "No RPC port for transfer destination"}
 
             from basicswap.rpc import make_rpc_func
 
@@ -3003,7 +3007,8 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 rpc_address = rpc_func("getnewaddress", [])
             except Exception as e:
                 self.log.error(f"Could not get RPC address: {e}")
-                return None
+                self._queueSweepRetry(coin_type, e)
+                return {"error": f"Could not get RPC address: {e}"}
 
             balance_display = confirmed_balance / 1e8
 
@@ -3033,7 +3038,8 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     utxos = backend.getUnspentOutputs(addresses, min_confirmations=0)
                 except Exception as e:
                     self.log.error(f"[Sweep {coin_name}] Error getting UTXOs: {e}")
-                    utxos = []
+                    self._queueSweepRetry(coin_type, e)
+                    return {"error": f"Error getting UTXOs: {e}"}
 
                 if not utxos:
                     self.log.info(f"[Sweep {coin_name}] No UTXOs found")
@@ -3091,7 +3097,8 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                         self.log.error(
                             f"[Sweep {coin_name}] No private key for address {addr[:20]}..."
                         )
-                        return None
+                        self._pending_sweeps[coin_type] = self.getTime()
+                        return {"error": f"No private key for address {addr}"}
 
                     privkey = PrivateKey(privkey_bytes)
                     pubkey = privkey.public_key.format()
@@ -3120,6 +3127,10 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     f"[Sweep {coin_name}] Broadcasting transaction to network..."
                 )
                 txid_hex = backend.broadcastTransaction(tx_hex)
+                if not txid_hex:
+                    self._pending_sweeps[coin_type] = self.getTime()
+                    return {"error": "Broadcast returned no txid"}
+                self._pending_sweeps.pop(coin_type, None)
                 self.log.info(
                     f"[Sweep {coin_name}] SUCCESS! Swept {balance_display} {coin_name} to RPC wallet"
                 )
@@ -3127,23 +3138,24 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     f"[Sweep {coin_name}] TXID: {txid_hex} (1 confirmation required)"
                 )
 
-                self._clearCachedAddresses(coin_type)
-
-                self.notify(
-                    NT.SWEEP_COMPLETED,
-                    {
-                        "coin_type": int(coin_type),
-                        "coin_name": coin_name,
-                        "ticker": chainparams[coin_type]["ticker"],
-                        "amount": send_amount / 1e8,
-                        "fee": fee / 1e8,
-                        "txid": txid_hex,
-                        "address": rpc_address,
-                    },
-                )
-
-                if coin_type in self._pending_sweeps:
-                    del self._pending_sweeps[coin_type]
+                try:
+                    self._clearCachedAddresses(coin_type)
+                    self.notify(
+                        NT.SWEEP_COMPLETED,
+                        {
+                            "coin_type": int(coin_type),
+                            "coin_name": coin_name,
+                            "ticker": chainparams[coin_type]["ticker"],
+                            "amount": send_amount / 1e8,
+                            "fee": fee / 1e8,
+                            "txid": txid_hex,
+                            "address": rpc_address,
+                        },
+                    )
+                except Exception as e:
+                    self.log.warning(
+                        f"[Sweep {coin_name}] Post-sweep update failed: {e}"
+                    )
 
                 return {
                     "txid": txid_hex,
@@ -3157,11 +3169,22 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 import traceback
 
                 self.log.debug(traceback.format_exc())
-                return None
+                self._queueSweepRetry(coin_type, e)
+                return {"error": f"Failed to transfer to RPC wallet: {e}"}
 
         except Exception as e:
             self.log.error(f"_transferLiteWalletBalanceToRPC error: {e}")
-            return None
+            self._queueSweepRetry(coin_type, e)
+            return {"error": str(e)}
+        finally:
+            if own_backend:
+                own_backend.getServer().shutdown()
+
+    def _queueSweepRetry(self, coin_type: Coins, ex) -> None:
+        if self.is_transient_error(ex):
+            self._pending_sweeps[coin_type] = self.getTime()
+        else:
+            self._pending_sweeps.pop(coin_type, None)
 
     def sweepLiteWalletFunds(self, coin_type: Coins) -> dict:
         try:
@@ -3332,29 +3355,29 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 coins_to_retry.append(coin_type)
 
         for coin_type in coins_to_retry:
+            if self.coin_clients[coin_type].get("connection_type") != "rpc":
+                self._pending_sweeps.pop(coin_type, None)
+                continue
             try:
                 coin_name = getCoinName(coin_type)
                 self.log.info(f"Retrying pending sweep for {coin_name}...")
 
                 result = self._transferLiteWalletBalanceToRPC(coin_type)
                 if result:
-                    if result.get("skipped"):
-                        self._pending_sweeps[coin_type] = now
+                    if result.get("skipped") or result.get("error"):
                         self.log.debug(
-                            f"Sweep still pending for {coin_name}: {result.get('reason')}"
+                            f"Sweep not done for {coin_name}: {result.get('reason') or result.get('error')}"
                         )
                     elif result.get("txid"):
                         self.log.info(
                             f"Pending sweep completed for {coin_name}. TXID: {result.get('txid')}"
                         )
                 else:
-                    if coin_type in self._pending_sweeps:
-                        del self._pending_sweeps[coin_type]
+                    self._pending_sweeps.pop(coin_type, None)
             except Exception as e:
                 self.log.error(
                     f"Error retrying sweep for {getCoinName(coin_type)}: {e}"
                 )
-                self._pending_sweeps[coin_type] = now
 
     def getLiteWalletBalanceInfo(self, coin_type: Coins) -> dict:
         try:
@@ -18324,10 +18347,13 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                                 )
                             else:
                                 error = sweep_result.get("error", "Transfer failed")
-                                self.log.error(
-                                    f"Transfer failed for {coin_name}: {error}"
+                                self.log.warning(
+                                    f"Transfer failed for {coin_name}, will retry after restart: {error}"
                                 )
-                                raise ValueError(f"Transfer failed: {error}")
+                                migration_message = (
+                                    f"Could not transfer {display_name} now ({error}). "
+                                    f"It will be retried after restart."
+                                )
                         elif reason == "has_balance":
                             balance_msg = empty_check.get("message", "")
                             self.log.warning(
@@ -18344,9 +18370,10 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                         self.log.info(
                             f"Synced wallet indices for {coin_name} to RPC (index: {last_index})"
                         )
-                        migration_message = (
-                            f"Synced {display_name} wallet indices to full node."
-                        )
+                        if migration_message is None:
+                            migration_message = (
+                                f"Synced {display_name} wallet indices to full node."
+                            )
 
         # Switched before taking mxDB, whose block has no DB connection
         coin_id = self.getCoinIdFromName(coin_name)

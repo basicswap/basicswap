@@ -400,47 +400,17 @@ class ElectrumBackend(WalletBackend):
     def getUnspentOutputs(
         self, addresses: list[str], min_confirmations: int = 0
     ) -> list[dict]:
-        result = []
-        if not addresses:
-            return result
-
-        try:
-            current_height = self.getBlockHeight()
-
-            for addr in addresses:
-                if self._isUnsupportedAddress(addr):
-                    continue
-                try:
-                    scripthash = self._addressToScripthash(addr)
-                    utxos = self._call(
-                        "blockchain.scripthash.listunspent", [scripthash]
-                    )
-                    if utxos:
-                        for utxo in utxos:
-                            height = utxo.get("height", 0)
-                            if height <= 0:
-                                confirmations = 0
-                            else:
-                                confirmations = current_height - height + 1
-
-                            if confirmations >= min_confirmations:
-                                result.append(
-                                    {
-                                        "txid": utxo.get("tx_hash"),
-                                        "vout": utxo.get("tx_pos"),
-                                        "value": utxo.get("value", 0),
-                                        "address": addr,
-                                        "confirmations": confirmations,
-                                    }
-                                )
-                except Exception as e:
-                    self._log.debug(
-                        f"ElectrumBackend.getUnspentOutputs error for {addr[:10]}...: {e}"
-                    )
-        except Exception as e:
-            self._log.warning(f"ElectrumBackend.getUnspentOutputs error: {e}")
-
-        return result
+        addr_to_sh = {
+            addr: self._addressToScripthash(addr)
+            for addr in addresses
+            if not self._isUnsupportedAddress(addr)
+        }
+        by_sh = self.getBatchUnspent(list(addr_to_sh.values()), min_confirmations)
+        return [
+            {**utxo, "address": addr}
+            for addr, sh in addr_to_sh.items()
+            for utxo in by_sh[sh]
+        ]
 
     def broadcastTransaction(self, tx_hex: str) -> str:
         import time
