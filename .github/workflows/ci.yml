@@ -59,6 +59,8 @@ jobs:
             - 'basicswap/interface/bch/**'
           doge:
             - 'basicswap/interface/doge/**'
+          north:
+            - 'basicswap/interface/north/**'
           plans:
             - 'basicswap/multibid.py'
             - 'basicswap/bidplanner.py'
@@ -90,6 +92,7 @@ jobs:
         FIRO_CHANGED: ${{ steps.filter.outputs.firo }}
         BCH_CHANGED: ${{ steps.filter.outputs.bch }}
         DOGE_CHANGED: ${{ steps.filter.outputs.doge }}
+        NORTH_CHANGED: ${{ steps.filter.outputs.north }}
         EVM_CHANGED: ${{ steps.filter.outputs.evm }}
       run: |
         entries=""
@@ -133,6 +136,9 @@ jobs:
         fi
         if [ "$DOGE_CHANGED" = "true" ]; then
           add_entry test_doge dogecoin
+        fi
+        if [ "$NORTH_CHANGED" = "true" ]; then
+          add_entry test_north truenorth
         fi
         if [ "$EVM_CHANGED" = "true" ]; then
           add_entry test_eth ethereum
@@ -217,6 +223,7 @@ jobs:
               pytest tests/basicswap/test_multibid.py
               pytest tests/basicswap/test_batch_lock.py
               pytest tests/basicswap/test_evm_xmr_messages.py
+              pytest tests/basicswap/test_north.py
           - name: test_nostr
             command: |
               pytest tests/basicswap/test_nostr.py
