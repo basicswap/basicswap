@@ -622,7 +622,7 @@ def writeTorSettings(fp, coin, coin_settings, tor_control_password):
         return
 
     fp.write(f"onion={TOR_PROXY_HOST}:{TOR_PROXY_PORT}\n")
-    onionport = coin_settings["onionport"]
+    onionport = coin_settings.get("onionport", coin_prepare_modules[coin].onion_port)
     fp.write(f"torpassword={tor_control_password}\n")
     fp.write(f"torcontrol={TOR_PROXY_HOST}:{TOR_CONTROL_PORT}\n")
 
@@ -751,25 +751,6 @@ def modify_tor_config(
 
     if not path_exists(config_path):
         exitWithError("{} does not exist".format(config_path))
-
-    if "onionport" not in coin_settings:
-        default_onionport = 0
-        if coin == "bitcoin":
-            default_onionport = btc_prepare.onion_port
-        if coin == "bitcoincash":
-            default_onionport = bch_prepare.onion_port
-        elif coin == "particl":
-            default_onionport = part_prepare.onion_port
-        elif coin == "litecoin":
-            default_onionport = ltc_prepare.onion_port
-        elif coin == "dogecoin":
-            default_onionport = doge_prepare.onion_port
-        elif coin in ("decred",):
-            pass
-        else:
-            exitWithError("Unknown default onion listening port for {}".format(coin))
-        if default_onionport > 0:
-            coin_settings["onionport"] = default_onionport
 
     # Backup
     shutil.copyfile(config_path, config_path + ".last")
