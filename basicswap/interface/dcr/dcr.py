@@ -2247,8 +2247,9 @@ class DCRInterface(FeeValidator, Secp256k1Interface):
         return self.signTxWithWallet(b_lock_tx), lock_vout
 
     def publishBLockTx(
-        self, kbv, Kbs, output_amount, feerate, unlock_time: int = 0
+        self, kbv, Kbs, output_amount, feerate, unlock_time: int = 0, fee_outputs=()
     ) -> tuple[bytes, int | None]:
+        ensure(len(fee_outputs) == 0, "Lock tx b can't carry fee outputs")
         b_lock_tx, lock_vout = self.fundBLockTx(Kbs, output_amount, feerate)
         txid = bytes.fromhex(self.publishTx(b_lock_tx))
         return txid, lock_vout
@@ -2299,7 +2300,9 @@ class DCRInterface(FeeValidator, Secp256k1Interface):
         restore_height: int,
         spend_actual_balance: bool = False,
         lock_tx_vout=None,
+        fee_outputs=(),
     ) -> bytes:
+        ensure(len(fee_outputs) == 0, "Lock tx b spend can't carry fee outputs")
         self._log.info(
             f"spendBLockTx: {self._log.id(chain_b_lock_txid)} {lock_tx_vout}\n"
         )
@@ -2461,37 +2464,34 @@ class DCRInterface(FeeValidator, Secp256k1Interface):
 
     def getTxOutInfo(
         self, txid: bytes, n: int, include_mempool: bool = False
-    ) -> dict():
-        try:
-            txout = self.rpc("gettxout", [txid.hex(), n, 0, include_mempool])
-            confirmations: int = (
-                0 if "confirmations" not in txout else txout["confirmations"]
-            )
-            if confirmations < 1:
-                return None
-            chain_tip_height: int = 0
-            if "bestblock" in txout:
-                bestheader_info = self.getBlockHeader(txout["bestblock"])
-                chain_tip_height = bestheader_info["height"]
-            else:
-                chain_tip_height = self.getChainHeight()
-
-            if confirmations == 1:
-                header_info = bestheader_info
-            else:
-                block_height: int = chain_tip_height - (confirmations - 1)
-                header_info = self.getBlockHeaderFromHeight(block_height)
-
-            block_hash: bytes = bytes.fromhex(header_info["hash"])
-            return {
-                "block_hash": block_hash,
-                "block_height": header_info["height"],
-                "block_time": header_info["time"],
-            }
-
-        except Exception as e:  # noqa: F841
-            # self._log.warning(f"gettxout {e}")
+    ) -> dict | None:
+        txout = self.rpc("gettxout", [txid.hex(), n, 0, include_mempool])
+        if txout is None:
             return None
+        confirmations: int = (
+            0 if "confirmations" not in txout else txout["confirmations"]
+        )
+        if confirmations < 1:
+            return None
+        bestheader_info = None
+        if "bestblock" in txout:
+            bestheader_info = self.getBlockHeader(txout["bestblock"])
+            chain_tip_height: int = bestheader_info["height"]
+        else:
+            chain_tip_height = self.getChainHeight()
+
+        if confirmations == 1 and bestheader_info is not None:
+            header_info = bestheader_info
+        else:
+            block_height: int = chain_tip_height - (confirmations - 1)
+            header_info = self.getBlockHeaderFromHeight(block_height)
+
+        block_hash: bytes = bytes.fromhex(header_info["hash"])
+        return {
+            "block_hash": block_hash,
+            "block_height": header_info["height"],
+            "block_time": header_info["time"],
+        }
 
     def is_transient_error(self, ex) -> bool:
         str_error: str = str(ex).lower()

@@ -218,6 +218,8 @@ def prepareDataDir(
         fp.write("fallbackfee=0.01\n")
         fp.write("acceptnonstdtxn=0\n")
         fp.write("txindex=1\n")
+        # Many rig clients call one node's RPC at once, past the default work queue
+        fp.write("rpcworkqueue=1100\n")
         fp.write("wallet=bsx_wallet\n")
 
         fp.write("findpeers=0\n")

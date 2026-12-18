@@ -8,6 +8,7 @@
 
 import json
 import os
+import string
 import time
 import decimal
 
@@ -60,10 +61,17 @@ class RevokedOffer(Exception):
 
 
 class IncompatibleProtocol(ValueError):
-    def __init__(self, kind: str, version: int, minimum: int):
-        super().__init__(
-            f"Incompatible {kind} protocol version {version}, minimum {minimum}"
-        )
+    def __init__(
+        self, kind: str, version: int, minimum: int, maximum: int | None = None
+    ):
+        message = f"Incompatible {kind} protocol version {version}, minimum {minimum}"
+        if maximum is not None:
+            message += f", maximum {maximum}"
+        super().__init__(message)
+
+
+class UnknownCoin(ValueError):
+    pass
 
 
 def ensure(v, err_string):
@@ -182,6 +190,10 @@ def make_int(
     if not have_dp:
         rv *= ep
     return rv * sign
+
+
+def is_hex(s: str) -> bool:
+    return len(s) > 0 and all(c in string.hexdigits for c in s)
 
 
 def validate_amount(amount, scale: int = 8) -> bool:

@@ -292,6 +292,8 @@ class WebsocketServer(ThreadingMixIn, TCPServer, API):
 
 
 class WebSocketHandler(StreamRequestHandler):
+    # A client that lets a ping pass unanswered is closed at the next read timeout
+    _ping_unanswered = False
 
     def __init__(self, socket, addr, server):
         self.server = server
@@ -406,7 +408,16 @@ class WebSocketHandler(StreamRequestHandler):
                 self.read_next_message()
 
     def read_bytes(self, num):
-        return self.rfile.read(num)
+        # A TLS socket in blocking mode can still report EAGAIN; the bytes come on the next read
+        data = b""
+        while len(data) < num:
+            chunk = self.rfile.read(num - len(data))
+            if chunk is None:
+                continue
+            if not chunk:
+                break
+            data += chunk
+        return data
 
     def read_next_message(self):
         try:
@@ -414,6 +425,11 @@ class WebSocketHandler(StreamRequestHandler):
         except TimeoutError:
             # A makefile() reader that timed out refuses every later read
             self.rfile = self.connection.makefile("rb", self.rbufsize)
+            if self._ping_unanswered:
+                logger.info("Client didn't answer a ping.")
+                self.keep_alive = 0
+                return
+            self._ping_unanswered = True
             self.send_text("", OPCODE_PING)
             return
         except SocketError as e:  # to be replaced with ConnectionResetError for py3
@@ -428,6 +444,7 @@ class WebSocketHandler(StreamRequestHandler):
             self.keep_alive = 0
             return
 
+        self._ping_unanswered = False
         fin    = b1 & FIN
         opcode = b1 & OPCODE
         masked = b2 & MASKED
@@ -460,9 +477,9 @@ class WebSocketHandler(StreamRequestHandler):
             return
 
         if payload_length == 126:
-            payload_length = struct.unpack(">H", self.rfile.read(2))[0]
+            payload_length = struct.unpack(">H", self.read_bytes(2))[0]
         elif payload_length == 127:
-            payload_length = struct.unpack(">Q", self.rfile.read(8))[0]
+            payload_length = struct.unpack(">Q", self.read_bytes(8))[0]
 
         if payload_length > MAX_PAYLOAD_LEN:
             logger.warning("Frame too large: %d." % payload_length)
@@ -631,6 +648,7 @@ class WebSocketHandler(StreamRequestHandler):
         if headers is None:
             self.keep_alive = False
             return
+        self.headers = headers
 
         if headers.get('upgrade', '').lower() != 'websocket':
             self.keep_alive = False

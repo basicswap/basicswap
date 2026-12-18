@@ -115,7 +115,7 @@ from basicswap.basicswap_util import (
 )
 
 from basicswap.chainparams import Coins
-from basicswap.rpc import RPCError, make_rpc_func, openrpc
+from basicswap.rpc import RPCError, callrpc_batch, make_rpc_func, openrpc
 
 SEQUENCE_LOCKTIME_GRANULARITY = 9  # 512 seconds
 SEQUENCE_LOCKTIME_TYPE_FLAG = 1 << 22
@@ -226,6 +226,10 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
     _MAX_SCANTXOUTSET_RETRIES = 3
 
     @staticmethod
+    def retargetInterval() -> int | None:
+        return 2016
+
+    @staticmethod
     def coin_type():
         return Coins.BTC
 
@@ -248,6 +252,28 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
     @staticmethod
     def witnessScaleFactor() -> int:
         return 4
+
+    @staticmethod
+    def dustRelayFee() -> int:
+        return 3000
+
+    # The module's outputDustThreshold, so both sides find the same outputs dust
+    @classmethod
+    def outputDustThreshold(cls, script: bytes) -> int:
+        if len(script) > 0 and script[0] == OP_RETURN:
+            return 0
+        n: int = len(script)
+        witness: bool = (
+            4 <= n <= 42
+            and (script[0] == OP_0 or OP_1 <= script[0] <= OP_1 + 15)
+            and script[1] + 2 == n
+        )
+        input_size: int = (
+            32 + 4 + 1 + 4 + (107 // cls.witnessScaleFactor() if witness else 107)
+        )
+        size: int = 8 + (1 if n < 253 else 3) + n + input_size
+        fee: int = cls.feeForVSize(cls.dustRelayFee(), size)
+        return 1 if fee == 0 and cls.dustRelayFee() > 0 else fee
 
     @staticmethod
     def txVersion() -> int:
@@ -842,6 +868,29 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
                     return None
                 values.append(self.make_int(txout["value"]))
         return sum(values) - sum(o.nValue for o in parent.vout)
+
+    def rpcBatch(self, method: str, params_list: list, timeout=None) -> list:
+        return callrpc_batch(
+            self._rpcport,
+            self._rpcauth,
+            method,
+            params_list,
+            host=self._rpc_host,
+            timeout=timeout,
+        )
+
+    def getBlockHashes(self, start_height: int, count: int) -> list[bytes]:
+        batch_size: int = 1000
+        hashes: list[bytes] = []
+        for offset in range(0, count, batch_size):
+            heights = range(
+                start_height + offset, start_height + min(offset + batch_size, count)
+            )
+            hashes += [
+                bytes.fromhex(h)[::-1]
+                for h in self.rpcBatch("getblockhash", [[height] for height in heights])
+            ]
+        return hashes
 
     def getBlockHeaderFromHeight(self, height):
         if self._connection_type == "electrum":
@@ -1715,6 +1764,12 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
         else:
             return CScript([OP_DUP, OP_HASH160, addr_hash, OP_EQUALVERIFY, OP_CHECKSIG])
 
+    def getScriptForSwapDest(self, dest: bytes) -> bytes | None:
+        """The script decodeSwapDest's dest pays, None for one this coin can't pay."""
+        if len(dest) == 20:
+            return bytes(self.getScriptForPubkeyHash(dest))
+        return dest if self.isValidTxoDest(dest) else None
+
     def decodeSwapDest(self, address: str) -> bytes:
         dest_script: bytes = bytes(self.getDestForAddress(address))
         if not self.isScriptP2TR(dest_script):
@@ -1729,6 +1784,38 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
             f"{self.coin_name()} cannot pay a swap to {address}",
         )
         return dest_script
+
+    def getFeeDestForAddress(self, address: str) -> bytes:
+        """A P2PKH, P2SH or witness v0 address: the types lite clients decode for
+        this coin.  Their fee outputs to other witness versions are unchecked."""
+        if self.isSegwitAddress(address):
+            hrp: str = self.chainparams_network()["hrp"]
+            version, _ = segwit_addr.decode_segwit_address(hrp, address)
+            ensure(version == 0, "not a witness v0 address")
+        else:
+            ensure(
+                self.isP2PKHOrP2SHAddress(address),
+                "not a P2PKH, P2SH or witness v0 address",
+            )
+        return self.getDestForAddress(address)
+
+    def isP2PKHOrP2SHAddress(self, address: str) -> bool:
+        """Whether address is base58 under this chain's P2PKH or P2SH prefix."""
+        try:
+            data = decodeAddress(address)
+        except ValueError:
+            return False
+        params = self.chainparams_network()
+        return (
+            data is not None
+            and len(data) == 21
+            and data[0]
+            in (
+                params["pubkey_address"],
+                params["script_address"],
+                params.get("script_address2"),
+            )
+        )
 
     def addressToScripthash(self, address: str) -> str:
         script = self.getDestForAddress(address)
@@ -1902,9 +1989,11 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
             return True
         return False
 
-    def getScriptDummyWitness(self, script: bytes) -> list[bytes]:
+    def getScriptDummyWitness(
+        self, script: bytes, verifying: bool = True
+    ) -> list[bytes]:
         if self.isScriptP2WPKH(script):
-            return self.getP2WPKHDummyWitness()
+            return self.getP2WPKHDummyWitness(verifying)
         raise ValueError("Unknown script type")
 
     def createSCLockRefundTx(
@@ -1992,9 +2081,10 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
             )
         )
 
-        tx.vout.append(
-            self.txoType()(locked_coin, self.getScriptForPubkeyHash(pkh_refund_to))
-        )
+        script_out: bytes | None = self.getScriptForSwapDest(pkh_refund_to)
+        if script_out is None:
+            raise ValueError("Unknown pkh_refund_to type")
+        tx.vout.append(self.txoType()(locked_coin, script_out))
 
         dummy_witness_stack = self.getScriptLockRefundSpendTxDummyWitness(
             script_lock_refund
@@ -3496,6 +3586,17 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
             )
         return True
 
+    def getWatchedTransaction(self, txid: bytes):
+        """A tx paying an address getLockTxHeight imported as watch-only."""
+        if self._connection_type == "electrum":
+            return self._getTransactionElectrum(txid)
+        try:
+            return bytes.fromhex(
+                self.rpc_wallet_watch("gettransaction", [txid.hex(), True])["hex"]
+            )
+        except Exception as e:  # noqa: F841
+            return None
+
     def listWalletTransactions(self, count=100, skip=0, include_watchonly=True):
         if self._connection_type == "electrum":
             return self._listWalletTransactionsElectrum(count, skip)
@@ -3711,15 +3812,16 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
         feerate: int,
         bid_id: bytes = None,
         cursor=None,
+        fee_outputs=(),
     ) -> tuple[bytes, int] | None:
         """Returned signed but unpublished, so the tx is recorded before it
         can be on chain."""
-        b_lock_tx = self.fundTx(
-            self.createBLockTx(Kbs, output_amount),
-            feerate,
-            bid_id=bid_id,
-            cursor=cursor,
-        )
+        b_lock_tx = self.createBLockTx(Kbs, output_amount)
+        if len(fee_outputs) > 0:
+            tx = self.loadTx(b_lock_tx, allow_witness=False)
+            tx.vout += fee_outputs
+            b_lock_tx = tx.serialize()
+        b_lock_tx = self.fundTx(b_lock_tx, feerate, bid_id=bid_id, cursor=cursor)
         lock_vout = findOutput(self.loadTx(b_lock_tx), self.getPkDest(Kbs))
         return self.signTxWithWallet(b_lock_tx), lock_vout
 
@@ -3730,8 +3832,11 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
         output_amount: int,
         feerate: int,
         unlock_time: int = 0,
+        fee_outputs=(),
     ) -> tuple[bytes, int | None]:
-        b_lock_tx, lock_vout = self.fundBLockTx(Kbs, output_amount, feerate)
+        b_lock_tx, lock_vout = self.fundBLockTx(
+            Kbs, output_amount, feerate, fee_outputs=fee_outputs
+        )
         txid = bytes.fromhex(self.publishTx(b_lock_tx))
         return txid, lock_vout
 
@@ -3867,6 +3972,7 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
         restore_height: int,
         spend_actual_balance: bool = False,
         lock_tx_vout=None,
+        fee_outputs=(),
     ) -> bytes:
         self._log.info(
             f"spendBLockTx: {self._log.id(chain_b_lock_txid)}:{lock_tx_vout}\n"
@@ -3905,9 +4011,12 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
             )
         )
         tx.vout.append(self.txoType()(spend_value, dest_script))
+        tx.vout.extend(fee_outputs)
 
         pay_fee = self.getBLockSpendTxFee(tx, b_fee)
-        tx.vout[0].nValue = spend_value - pay_fee
+        tx.vout[0].nValue = (
+            spend_value - pay_fee - sum(fee_out.nValue for fee_out in fee_outputs)
+        )
 
         b_lock_spend_tx = tx.serialize()
         b_lock_spend_tx = self.signTxWithKey(
@@ -4690,6 +4799,26 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
         mine = self.rpc_wallet("getbalances")["mine"]
         trusted = self.make_int(mine["trusted"])
         return trusted, trusted + self.make_int(mine["untrusted_pending"])
+
+    def walletCanFundLock(
+        self, value: int, feerate: int, lock_script: bytes | None = None, fee_outputs=()
+    ) -> bool:
+        # Lock tx a to lock_script, else lock tx b, funded but not locked: the
+        # wallet's utxos decide how big it gets
+        if lock_script is None:
+            tx = self.createBLockTx(self.getPubkey((1).to_bytes(32, "big")), value)
+        else:
+            tx = self.createSCLockTx(value, lock_script)
+        if len(fee_outputs) > 0:
+            lock_tx = self.loadTx(tx, allow_witness=False)
+            lock_tx.vout += fee_outputs
+            tx = lock_tx.serialize()
+        try:
+            self.fundTx(tx, feerate, lock_unspents=False)
+        except Exception as e:
+            self._log.debug(f"walletCanFundLock: {e}")
+            return False
+        return True
 
     def createUTXO(self, value_sats: int):
         # Create a new address and send value_sats to it
@@ -5826,41 +5955,39 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
 
         return self.getTxid(tx_obj), fee_rate
 
-    def _getTxOutInfoElectrum(self, txid: bytes, n: int, include_mempool: bool = False):
+    def _getTxOutInfoElectrum(
+        self, txid: bytes, n: int, include_mempool: bool = False
+    ) -> dict | None:
         backend = self.getBackend()
         if not backend:
+            raise TemporaryError(f"No {self.coin_name()} electrum backend")
+
+        tx_info = backend.findTransaction(txid.hex())
+        if tx_info is None or "blockhash" not in tx_info:
+            return None
+        confirmations: int = (
+            0 if "confirmations" not in tx_info else tx_info["confirmations"]
+        )
+        if confirmations < 1:
             return None
 
-        try:
-            tx_info = backend.getTransaction(txid.hex())
-            if "blockhash" not in tx_info:
-                return None
-            confirmations: int = (
-                0 if "confirmations" not in tx_info else tx_info["confirmations"]
-            )
-            if confirmations < 1:
-                return None
-
-            chain_tip_height = self.getChainHeight()
-            block_height: int = chain_tip_height - (confirmations - 1)
-            if (
-                self._verifyTxMerkleElectrum(backend, txid.hex(), block_height)
-                is not True
-            ):
-                return None
-            header = self._readHeaderElectrum(
-                self._headerChainElectrum(backend), block_height
-            )
-            if header is None:
-                return None
-            return {
-                "block_hash": bytes.fromhex(hash_header(header)),
-                "block_height": block_height,
-                "block_time": header["timestamp"],
-            }
-        except Exception as e:
-            self._log.debug(f"_findConfirmedTxnByHashElectrum failed: {e}")
-        return None
+        chain_tip_height = self.getChainHeight()
+        block_height: int = chain_tip_height - (confirmations - 1)
+        verified = self._verifyTxMerkleElectrum(backend, txid.hex(), block_height)
+        if verified is False:
+            raise ValueError(f"Merkle proof failed for {txid.hex()}")
+        if verified is not True:
+            raise TemporaryError(f"No merkle proof for {txid.hex()} yet")
+        header = self._readHeaderElectrum(
+            self._headerChainElectrum(backend), block_height
+        )
+        if header is None:
+            raise TemporaryError(f"No {self.coin_name()} header at {block_height} yet")
+        return {
+            "block_hash": bytes.fromhex(hash_header(header)),
+            "block_height": block_height,
+            "block_time": header["timestamp"],
+        }
 
     def getTxOut(self, txid: bytes, n: int):
         txout = self.rpc("gettxout", [txid.hex(), n])
@@ -5873,36 +6000,34 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
 
     def getTxOutInfo(
         self, txid: bytes, n: int, include_mempool: bool = False
-    ) -> dict():
+    ) -> dict | None:
+        # None for an output spent, unconfirmed or unknown; a failed read raises
         if self._connection_type == "electrum":
             return self._getTxOutInfoElectrum(txid, n, include_mempool)
-        try:
-            txout = self.rpc("gettxout", [txid.hex(), n, include_mempool])
-            confirmations: int = (
-                0 if "confirmations" not in txout else txout["confirmations"]
-            )
-            if confirmations < 1:
-                return None
-            chain_tip_height: int = 0
-            if "bestblock" in txout:
-                bestheader_info = self.getBlockHeader(txout["bestblock"])
-                chain_tip_height = bestheader_info["height"]
-            else:
-                chain_tip_height = self.getChainHeight()
-
-            if confirmations == 1:
-                header_info = bestheader_info
-            else:
-                block_height: int = chain_tip_height - (confirmations - 1)
-                header_info = self.getBlockHeaderFromHeight(block_height)
-
-            block_hash: bytes = bytes.fromhex(header_info["hash"])
-            return {
-                "block_hash": block_hash,
-                "block_height": header_info["height"],
-                "block_time": header_info["time"],
-            }
-
-        except Exception as e:  # noqa: F841
-            # self._log.warning(f"gettxout {e}")
+        txout = self.rpc("gettxout", [txid.hex(), n, include_mempool])
+        if txout is None:
             return None
+        confirmations: int = (
+            0 if "confirmations" not in txout else txout["confirmations"]
+        )
+        if confirmations < 1:
+            return None
+        bestheader_info = None
+        if "bestblock" in txout:
+            bestheader_info = self.getBlockHeader(txout["bestblock"])
+            chain_tip_height: int = bestheader_info["height"]
+        else:
+            chain_tip_height = self.getChainHeight()
+
+        if confirmations == 1 and bestheader_info is not None:
+            header_info = bestheader_info
+        else:
+            block_height: int = chain_tip_height - (confirmations - 1)
+            header_info = self.getBlockHeaderFromHeight(block_height)
+
+        block_hash: bytes = bytes.fromhex(header_info["hash"])
+        return {
+            "block_hash": block_hash,
+            "block_height": header_info["height"],
+            "block_time": header_info["time"],
+        }

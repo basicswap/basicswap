@@ -30,6 +30,8 @@ NPBF_BOOL = 2
 
 
 class NonProtobufClass:
+    _write_zero_ints: bool = False
+
     def __init__(self, init_all: bool = True, **kwargs):
         for key, value in kwargs.items():
             found_field: bool = False
@@ -66,12 +68,15 @@ class NonProtobufClass:
 
         for field_num, v in self._map.items():
             field_name, wire_type, field_type = v
-            if not hasattr(self, field_name):
+            if hasattr(self, field_name):
+                field_value = getattr(self, field_name)
+            elif wire_type == 0 and self._write_zero_ints:
+                field_value = 0
+            else:
                 continue
-            field_value = getattr(self, field_name)
             tag = (field_num << 3) | wire_type
             if wire_type == 0:
-                if field_value == 0:
+                if field_value == 0 and not self._write_zero_ints:
                     continue
                 rv += encode_varint(tag)
                 rv += encode_varint(field_value)
@@ -119,6 +124,11 @@ class NonProtobufClass:
 
         if init_all:
             self.init_fields()
+
+
+class NonProtobufClassZeroInts(NonProtobufClass):
+    # Encodes as the nitro module does, so a message re-encoded here has its bytes
+    _write_zero_ints = True
 
 
 class OfferMessage(NonProtobufClass):

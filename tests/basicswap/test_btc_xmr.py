@@ -653,6 +653,9 @@ class TestFunctions(BaseTest):
         swap_clients[id_leader].setBidDebugInd(
             bid_id, DebugTypes.BID_DONT_SPEND_COIN_A_LOCK_REFUND2
         )
+        swap_clients[id_leader].setBidDebugInd(
+            bid_id, DebugTypes.DONT_RELEASE_COIN_A_LOCK, False
+        )
         if invalid_mercy:
             swap_clients[id_follower].setBidDebugInd(
                 bid_id, DebugTypes.MAKE_INVALID_MERCY_TX, False

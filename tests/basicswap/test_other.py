@@ -707,6 +707,10 @@ class Test(unittest.TestCase):
                 self.assertEqual(bid.state, int(BidStates.BID_SENT))
                 self.assertEqual(sent, [bid.bid_id])
 
+    def test_confirmations_count_from_each_coins_chain_height(self):
+        self.assertEqual(BTCInterface.confirmations(102, 100), 3)
+        self.assertEqual(XMRInterface.confirmations(103, 100), 3)
+
     def test_lock_b_height_is_cleared_when_the_tx_leaves_the_chain(self):
         from basicswap.db import XmrSwap
 
@@ -1499,6 +1503,48 @@ class Test(unittest.TestCase):
                 assert ci.verifySCLockSpendTx(
                     spend_tx, tx_lock_bytes, script_lock, dest, fee
                 ), (ci.coin_name(), dest.hex())
+
+    def test_lock_refund_spend_pays_every_swap_dest_a_coin_accepts(self):
+        hash20 = bytes(range(20))
+        hash32 = bytes(range(32))
+        dests = [hash20] + [
+            bytes(script)
+            for script in (
+                CScript([OP_DUP, OP_HASH160, hash20, OP_EQUALVERIFY, OP_CHECKSIG]),
+                CScript([OP_HASH160, hash20, OP_EQUAL]),
+                CScript([CScriptOp.encode_op_n(0), hash20]),
+                CScript([CScriptOp.encode_op_n(0), hash32]),
+            )
+        ]
+        fee = 1000
+        for cls in (BTCInterface, LTCInterface, PARTInterface):
+            settings = {"rpcport": 0, "rpcauth": "none"}
+            settings.update(REQUIRED_SETTINGS)
+            ci = cls(settings, "regtest")
+            ci._log = BSXLogger("test")
+            for dest in dests:
+                if not BasicSwap.isValidSwapDest(None, ci, dest):
+                    continue
+                Kal = ci.getPubkey(ci.getNewRandomKey())
+                Kaf = ci.getPubkey(ci.getNewRandomKey())
+                script_lock = XmrSwapInterface().genScriptLockTxScript(ci, Kal, Kaf)
+                tx_lock = ci.loadTx(
+                    ci.createSCLockTx(200000, script_lock), allow_witness=False
+                )
+                tx_lock.vin.append(CTxIn(COutPoint(1, 0)))
+                refund_bytes, script_refund, _ = ci.createSCLockRefundTx(
+                    tx_lock.serialize(), script_lock, Kal, Kaf, 2, 2, fee
+                )
+                spend_tx = ci.createSCLockRefundSpendTx(
+                    refund_bytes, script_refund, dest, fee
+                )
+                pays = dest
+                if ci.isValidAddressHash(dest):
+                    pays = bytes(ci.getScriptForPubkeyHash(dest))
+                assert bytes(ci.loadTx(spend_tx).vout[0].scriptPubKey) == pays, (
+                    ci.coin_name(),
+                    dest.hex(),
+                )
 
     def test_bch_dest_for_address_follows_the_address_type(self):
         bch_coin_settings = {"rpcport": 0, "rpcauth": "none"}
@@ -2441,6 +2487,22 @@ class Test(unittest.TestCase):
             [b"msg %02d" % n for n in range(50)],
         )
         self.assertEqual(data[50 * 8 + 4 :], b"prov")
+
+    def test_ws_closes_a_client_that_misses_a_ping(self):
+        handler, peer = self.queuedWsHandler(0)
+        handler.request.settimeout(0.2)
+        handler.server._pong_received_ = lambda h, msg: None
+        handler.read_next_message()
+        self.assertTrue(handler.keep_alive)
+        self.assertEqual(self.readWs(peer, 2)[0] & 0x0F, 0x9)
+        peer.sendall(bytes([0x8A, 0x80, 1, 2, 3, 4]))
+        handler.read_next_message()
+        self.assertTrue(handler.keep_alive)
+        handler.read_next_message()
+        self.assertTrue(handler.keep_alive)
+        self.assertEqual(self.readWs(peer, 2)[0] & 0x0F, 0x9)
+        handler.read_next_message()
+        self.assertFalse(handler.keep_alive)
 
     def test_ws_handshake_bad_request(self):
         # Anything that is not a websocket handshake (port scans, a client that
@@ -4968,6 +5030,78 @@ class Test(unittest.TestCase):
         self.assertEqual(found["txid"], txid_hex)
         self.assertEqual(found["index"], 1)
         self.assertEqual(found["value"], amount)
+
+    def test_txout_info_raises_on_a_failed_read(self):
+        from basicswap.util import TemporaryError
+        from basicswap.wallet_backend import ElectrumBackend
+
+        ci = self.ci_btc()
+        txid = bytes.fromhex("cc" * 32)
+        headers = {
+            "aa" * 32: {"hash": "aa" * 32, "height": 101, "time": 1010},
+            "bb" * 32: {"hash": "bb" * 32, "height": 100, "time": 1000},
+        }
+        node = {"gettxout": None}
+
+        def rpc(method, params=None):
+            if method == "gettxout":
+                if isinstance(node["gettxout"], Exception):
+                    raise node["gettxout"]
+                return node["gettxout"]
+            if method == "getblockheader":
+                return headers[params[0]]
+            if method == "getblockhash":
+                return {100: "bb" * 32, 101: "aa" * 32}[params[0]]
+            if method == "getblockcount":
+                return 101
+            raise ValueError(f"Unexpected {method}")
+
+        ci.rpc = rpc
+        self.assertIsNone(ci.getTxOutInfo(txid, 0))
+        node["gettxout"] = {"confirmations": 0, "bestblock": "aa" * 32}
+        self.assertIsNone(ci.getTxOutInfo(txid, 0))
+        node["gettxout"] = {"confirmations": 2, "bestblock": "aa" * 32}
+        self.assertEqual(
+            ci.getTxOutInfo(txid, 0),
+            {
+                "block_hash": bytes.fromhex("bb" * 32),
+                "block_height": 100,
+                "block_time": 1000,
+            },
+        )
+        node["gettxout"] = {"confirmations": 1}
+        self.assertEqual(ci.getTxOutInfo(txid, 0)["block_height"], 101)
+        node["gettxout"] = ValueError(
+            "RPC server error: connection refused, method: gettxout"
+        )
+        with self.assertRaises(ValueError):
+            ci.getTxOutInfo(txid, 0)
+
+        ci._connection_type = "electrum"
+        with self.assertRaises(TemporaryError):
+            ci.getTxOutInfo(txid, 0)
+        server_error = []
+
+        class Server:
+            def call(self, method, params=None, timeout=10):
+                raise server_error[0]
+
+        backend = ElectrumBackend.__new__(ElectrumBackend)
+        backend._background_mode = False
+        backend._txid_fn = None
+        backend._server = Server()
+        ci.setBackend(backend)
+        server_error.append(
+            Exception(
+                "Electrum error: {'code': 2, 'message': 'daemon error: "
+                "No such mempool or blockchain transaction.'}"
+            )
+        )
+        self.assertIsNone(ci.getTxOutInfo(txid, 0))
+        server_error[0] = TemporaryError("Request timed out")
+        with self.assertRaises(TemporaryError):
+            ci.getTxOutInfo(txid, 0)
+        self.assertIsNone(backend.getTransaction(txid.hex()))
 
     def test_found_script_needs_the_agreed_amount(self):
         from basicswap.basicswap_util import TxTypes

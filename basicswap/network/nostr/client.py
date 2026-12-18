@@ -40,6 +40,7 @@ MAX_RECV_QUEUE_SIZE: int = 5000
 # Per-relay token bucket, checked before signature verification
 RELAY_EVENT_BURST: int = 2000
 RELAY_EVENTS_PER_SECOND: float = 20.0
+MAX_AUTHOR_BUDGETS: int = 4096
 MAX_PENDING_PUBLISHES: int = 256
 PUBLISH_LOOP_SECONDS: float = 1.0
 PUBLISH_RETRY_SECONDS: float = 10.0
@@ -243,6 +244,13 @@ def getEventPow(event: dict) -> int:
     return 0
 
 
+def eventPowOrZero(event) -> int:
+    try:
+        return getEventPow(event)
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return 0
+
+
 def getTagValue(event: dict, tag_name: str):
     for tag in event.get("tags", []):
         if len(tag) >= 2 and tag[0] == tag_name:
@@ -296,10 +304,12 @@ class RelayThread(threading.Thread):
         self.num_events_sent: int = 0
         self.num_oversized_messages: int = 0
         self.num_events_rate_limited: int = 0
+        self.num_events_below_pow: int = 0
         self.num_subscriptions_closed: int = 0
         self.last_error: str = ""
         self._tokens: float = float(RELAY_EVENT_BURST)
         self._tokens_updated: float = time.monotonic()
+        self._author_tokens: dict = {}
         self.subscribed = set()
         self._sub_lock = threading.Lock()
         self._resub_lock = threading.Lock()
@@ -382,8 +392,29 @@ class RelayThread(threading.Thread):
             self.client.log.debug(f"Nostr relay {self.url} resubscribe error: {e}")
             self.scheduleResubscribe()
 
-    def allowEvent(self) -> bool:
+    def allowEvent(self, author=None, event_pow: int = 0) -> bool:
         now: float = time.monotonic()
+        priority: bool = self.client.priorityAuthor(author)
+        burst: int = self.client.author_event_burst
+        if burst > 0:
+            tokens, updated = self._author_tokens.pop(author, (float(burst), now))
+            tokens = min(
+                float(burst),
+                tokens + (now - updated) * self.client.author_events_per_second,
+            )
+            if tokens < 1.0:
+                self._author_tokens[author] = (tokens, now)
+                self.num_events_rate_limited += 1
+                return False
+            self._author_tokens[author] = (tokens - 1.0, now)
+            while len(self._author_tokens) > MAX_AUTHOR_BUDGETS:
+                del self._author_tokens[next(iter(self._author_tokens))]
+            if priority:
+                return True
+        # Before the shared budget, so events without the work can't use it up
+        if not priority and event_pow < self.client.min_incoming_pow:
+            self.num_events_below_pow += 1
+            return False
         self._tokens = min(
             float(RELAY_EVENT_BURST),
             self._tokens + (now - self._tokens_updated) * RELAY_EVENTS_PER_SECOND,
@@ -432,7 +463,8 @@ class RelayThread(threading.Thread):
             msg_type = data[0]
             if msg_type == "EVENT" and len(data) >= 3:
                 self.num_events_received += 1
-                if not self.allowEvent():
+                author = data[2].get("pubkey") if isinstance(data[2], dict) else None
+                if not self.allowEvent(author, eventPowOrZero(data[2])):
                     if self.num_events_rate_limited == 1:
                         self.client.log.warning(
                             f"Nostr relay {self.url} exceeded event rate limit, dropping events"
@@ -572,8 +604,13 @@ class NostrClient:
         subscribe_since_seconds: int = 48 * 3600,
         abort_event=None,
         min_incoming_pow: int = 0,
+        author_event_burst: int = 0,
+        author_events_per_second: float = 0.0,
     ):
         self.log = logger
+        # 0: no budget per author, only the relay's
+        self.author_event_burst: int = author_event_burst
+        self.author_events_per_second: float = author_events_per_second
         self.privkey: bytes = privkey
         self.pubkey: str = PrivateKey(privkey).public_key_xonly.format().hex()
         self.broadcast_tag: str = broadcast_tag
@@ -683,7 +720,11 @@ class NostrClient:
                 if event_id in self._seen_event_ids:
                     return
             # Cheap PoW check first, a faked id is dropped by verifyEvent below
-            if self.min_incoming_pow > 0 and getEventPow(event) < self.min_incoming_pow:
+            if (
+                self.min_incoming_pow > 0
+                and not self.priorityAuthor(event.get("pubkey"))
+                and getEventPow(event) < self.min_incoming_pow
+            ):
                 self.log.debug(f"Nostr event below incoming PoW minimum: {event_id}")
                 return
             # Only verified ids are cached, a corrupted copy must not suppress the event
@@ -804,6 +845,10 @@ class NostrClient:
                     PUBLISH_RETRY_MAX_SECONDS,
                 )
 
+    def priorityAuthor(self, author) -> bool:
+        """An author whose events skip the relay's shared budget, keeping its own."""
+        return False
+
     def get_info(self) -> dict:
         return {
             "pubkey": self.pubkey,
@@ -822,6 +867,7 @@ class NostrClient:
                     "events_received": relay.num_events_received,
                     "events_sent": relay.num_events_sent,
                     "events_rate_limited": relay.num_events_rate_limited,
+                    "events_below_pow": relay.num_events_below_pow,
                     "subscriptions_closed": relay.num_subscriptions_closed,
                     "last_error": relay.last_error,
                 }
