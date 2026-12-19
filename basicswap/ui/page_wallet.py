@@ -17,6 +17,7 @@ from basicswap.util import (
     format_timestamp,
 )
 from basicswap.chainparams import (
+    electrum_coins,
     Coins,
     getCoinIdFromTicker,
     xmr_based_coins,
@@ -636,7 +637,7 @@ def page_wallet(self, url_split, post_string):
                 transactions = format_transactions(ci, raw_txs, coin_id)
             else:
                 if (
-                    coin_id in (Coins.BTC, Coins.LTC)
+                    coin_id in electrum_coins
                     and swap_client._check_electrum_legacy_funds
                 ):
                     legacy_funds_info = swap_client.getElectrumLegacyFundsInfo(coin_id)

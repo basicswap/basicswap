@@ -12,7 +12,7 @@ import time
 from coincurve import PrivateKey, PublicKey
 from Crypto.Cipher import ChaCha20_Poly1305  # pycryptodome
 
-from .chainparams import Coins
+from .chainparams import chainparams, Coins, electrum_coins
 from .contrib.test_framework import segwit_addr
 from .contrib.test_framework.script import CScript, CScriptOp
 from .db_wallet import (
@@ -38,16 +38,9 @@ _AEAD_MAC_LEN = 16
 
 class WalletManager:
 
-    SUPPORTED_COINS = {Coins.BTC, Coins.LTC}
-
     BIP84_COIN_TYPES = {
         Coins.BTC: 0,
         Coins.LTC: 2,
-    }
-
-    HRP = {
-        Coins.BTC: {"mainnet": "bc", "testnet": "tb", "regtest": "bcrt"},
-        Coins.LTC: {"mainnet": "ltc", "testnet": "tltc", "regtest": "rltc"},
     }
 
     GAP_LIMIT = 50
@@ -73,7 +66,7 @@ class WalletManager:
         self._gap_limits[coin_type] = gap_limit
 
     def initialize(self, coin_type: Coins, root_key) -> None:
-        if coin_type not in self.SUPPORTED_COINS:
+        if coin_type not in electrum_coins:
             raise ValueError(f"Coin {coin_type} not supported by WalletManager")
 
         if isinstance(root_key, ExtKeyPair):
@@ -111,7 +104,7 @@ class WalletManager:
         return coin_type in self._initialized
 
     def _getHRP(self, coin_type: Coins) -> str:
-        return self.HRP.get(coin_type, {}).get(self._swap_client.chain, "bc")
+        return chainparams[coin_type][self._swap_client.chain]["hrp"]
 
     def _deriveKey(self, coin_type: Coins, index: int, internal: bool = False) -> bytes:
         chain = (

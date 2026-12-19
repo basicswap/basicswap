@@ -35,7 +35,7 @@ from basicswap.basicswap import (
     SwapTypes,
 )
 from basicswap.base import BaseApp
-from basicswap.chainparams import coins_without_segwit, scriptless_coins
+from basicswap.chainparams import chainparams, coins_without_segwit, scriptless_coins
 from basicswap.contrib.mnemonic import Mnemonic
 from basicswap.db import Bid, create_db_, DBMethods, KnownIdentity, Offer, SwapTx
 from basicswap.util import h2b
@@ -4724,10 +4724,20 @@ class Test(unittest.TestCase):
             log_name="bsx_test_other",
         )
 
-        # use_csv is the only coin_clients entry validateOfferLockValue reads
-        sc.coin_clients[Coins.BTC] = {"use_csv": True}
-        sc.coin_clients[Coins.XMR] = {"use_csv": True}
-        sc.coin_clients[Coins.PIVX] = {"use_csv": False}
+        from types import SimpleNamespace
+
+        for coin, use_csv, blocks_confirmed in (
+            (Coins.BTC, True, 3),
+            (Coins.XMR, True, 1),
+            (Coins.PIVX, False, 1),
+        ):
+            sc.coin_clients[coin] = {
+                "use_csv": use_csv,
+                "interface": SimpleNamespace(
+                    blocks_confirmed=blocks_confirmed,
+                    chainparams=lambda c=coin: chainparams[c],
+                ),
+            }
 
         seq_time = (
             SwapTypes.XMR_SWAP,
@@ -4760,6 +4770,17 @@ class Test(unittest.TestCase):
 
         for case in time_locks + block_locks:
             sc.validateOfferLockValue(*case)
+
+        min_lock = sc.getAdaptorSigMinLock(Coins.BTC, Coins.XMR)
+        self.assertGreater(min_lock, sc.min_sequence_lock_seconds)
+        sc.validateOfferLockValue(*seq_time, min_lock)
+        self.assertRaisesRegex(
+            ValueError,
+            "too short to lock both coins",
+            sc.validateOfferLockValue,
+            *seq_time,
+            min_lock - 1,
+        )
 
         out_of_range = [
             seq_time + (sc.min_sequence_lock_seconds - 1,),

@@ -48,8 +48,8 @@ DEFAULT_BID_VALID_SECONDS: int = 10 * 60
 # An addr_from asking for a new address rather than the one last used with the maker
 NEW_ADDRESS: str = "-1"
 PLAN_ID_LENGTH: int = 16
-# Block intervals allowed for a straggler's coin A lock, to cover the tail.
-CONFIRM_INTERVAL_MULTIPLE: int = 3
+# Standard deviations of padding on the expected confirm time; one block gets 3x.
+CONFIRM_TAIL_SIGMAS: int = 2
 MAX_CONFIRM_WAIT_SECONDS: int = 60 * 60
 MIN_LEG_TIMEOUT_SECONDS: int = 5 * 60
 # Slowest coin B: one confirmation at 10 minute blocks, x3 for variance.

@@ -762,6 +762,18 @@ def page_newoffer(self, url_split, post_string, get_string=""):
         else:
             wizard_step = "trade"
 
+    if (
+        len(err_messages) == 0
+        and "coin_from" in parsed_data
+        and "coin_to" in parsed_data
+        and "swap_type" in parsed_data
+        and swap_type_from_string(parsed_data["swap_type"]) == SwapTypes.XMR_SWAP
+    ):
+        min_lock: int = swap_client.getAdaptorSigMinLock(
+            parsed_data["coin_from"], parsed_data["coin_to"]
+        )
+        page_data["min_lockhrs"] = max(page_data["min_lockhrs"], -(-min_lock // 3600))
+
     if wizard_step == "review":
         try:
             _add_review_insights(swap_client, page_data, parsed_data)
