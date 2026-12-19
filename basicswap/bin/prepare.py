@@ -30,7 +30,10 @@ import basicswap.config as cfg
 from basicswap import __version__
 from basicswap.base import getaddrinfo_tor
 from basicswap.basicswap import BasicSwap
+from basicswap.basicswap_util import disableCoinSettings, enableCoinSettings
 from basicswap.chainparams import (
+    xmr_based_coins,
+    electrum_coins,
     Coins,
     chainparams,
     evm_contract_coins,
@@ -55,6 +58,7 @@ from basicswap.interface.prepare_util import (
     exitWithError,
     PrepareContext,
 )
+from basicswap.interface.electrumx import _parse_server_string
 from basicswap.interface.btc.core import prepare_module as btc_prepare
 from basicswap.interface.ltc.core import prepare_module as ltc_prepare
 from basicswap.interface.part.core import (
@@ -93,6 +97,10 @@ coin_prepare_modules = {
     "wownero": wow_prepare,
     "pivx": pivx_prepare,
     "firo": firo_prepare,
+}
+
+electrum_supported_coins = {
+    chainparams[c]["name"]: chainparams[c]["ticker"].lower() for c in electrum_coins
 }
 
 known_coins = {
@@ -621,7 +629,7 @@ def writeTorSettings(fp, coin, coin_settings, tor_control_password):
         return
 
     fp.write(f"onion={TOR_PROXY_HOST}:{TOR_PROXY_PORT}\n")
-    onionport = coin_settings["onionport"]
+    onionport = coin_settings.get("onionport", coin_prepare_modules[coin].onion_port)
     fp.write(f"torpassword={tor_control_password}\n")
     fp.write(f"torcontrol={TOR_PROXY_HOST}:{TOR_CONTROL_PORT}\n")
 
@@ -683,7 +691,7 @@ def modify_tor_config(
     coin_settings = settings["chainclients"][coin]
     data_dir = coin_settings["datadir"]
 
-    if coin in ("monero", "wownero"):
+    if getCoinIdFromName(coin) in xmr_based_coins:
         core_conf_name: str = coin_settings.get("config_filename", coin + "d.conf")
         core_conf_path = os.path.join(data_dir, core_conf_name)
         if not os.path.exists(core_conf_path):
@@ -707,18 +715,16 @@ def modify_tor_config(
                 # Disable tor first
                 for line in fp_in:
                     skip_line: bool = False
-                    if coin in ("wownero", "monero"):
-                        for opt_line in monerod_proxy_config:
-                            setting: str = opt_line[0 : opt_line.find("=") + 1]
-                            if line.startswith(setting):
-                                skip_line = True
-                                break
+                    for opt_line in monerod_proxy_config:
+                        setting: str = opt_line[0 : opt_line.find("=") + 1]
+                        if line.startswith(setting):
+                            skip_line = True
+                            break
                     if not skip_line:
                         fp.write(line)
             if enable:
-                if coin in ("wownero", "monero"):
-                    for opt_line in monerod_proxy_config:
-                        fp.write(opt_line + "\n")
+                for opt_line in monerod_proxy_config:
+                    fp.write(opt_line + "\n")
 
         with open(wallet_conf_path, "w") as fp:
             with open(wallet_conf_path + ".last") as fp_in:
@@ -750,25 +756,6 @@ def modify_tor_config(
 
     if not path_exists(config_path):
         exitWithError("{} does not exist".format(config_path))
-
-    if "onionport" not in coin_settings:
-        default_onionport = 0
-        if coin == "bitcoin":
-            default_onionport = btc_prepare.onion_port
-        if coin == "bitcoincash":
-            default_onionport = bch_prepare.onion_port
-        elif coin == "particl":
-            default_onionport = part_prepare.onion_port
-        elif coin == "litecoin":
-            default_onionport = ltc_prepare.onion_port
-        elif coin == "dogecoin":
-            default_onionport = doge_prepare.onion_port
-        elif coin in ("decred",):
-            pass
-        else:
-            exitWithError("Unknown default onion listening port for {}".format(coin))
-        if default_onionport > 0:
-            coin_settings["onionport"] = default_onionport
 
     # Backup
     shutil.copyfile(config_path, config_path + ".last")
@@ -909,10 +896,10 @@ def printHelp():
     print(
         "--light                  Use light wallet mode (Electrum) for all supported coins."
     )
-    print("--btc-mode=MODE          Set BTC connection mode: rpc, electrum, or remote.")
-    print("--ltc-mode=MODE          Set LTC connection mode: rpc, electrum, or remote.")
-    print("--btc-electrum-server=   Custom Electrum server for BTC (host:port:ssl).")
-    print("--ltc-electrum-server=   Custom Electrum server for LTC (host:port:ssl).")
+    print("--btc-mode=MODE          Set BTC connection mode: rpc or electrum.")
+    print("--ltc-mode=MODE          Set LTC connection mode: rpc or electrum.")
+    print("--btc-electrum-server=   Custom Electrum server for BTC (host:port[:s|t]).")
+    print("--ltc-electrum-server=   Custom Electrum server for LTC (host:port[:s|t]).")
 
     active_coins = []
     for coin_name in known_coins.keys():
@@ -1624,24 +1611,23 @@ def main():
         if name.endswith("-mode") and len(s) == 2:
             coin_prefix = name[:-5]
             mode_value = s[1].strip().lower()
-            if mode_value not in ("rpc", "electrum", "remote"):
+            if coin_prefix not in electrum_supported_coins.values():
+                exitWithError("Unknown argument {}".format(v))
+            if mode_value not in ("rpc", "electrum"):
                 exitWithError(
-                    f"Invalid mode '{mode_value}' for {coin_prefix}. Use: rpc, electrum, or remote"
+                    f"Invalid mode '{mode_value}' for {coin_prefix}. Use: rpc or electrum"
                 )
             coin_modes[coin_prefix] = mode_value
             continue
         if name.endswith("-electrum-server") and len(s) == 2:
             coin_prefix = name[:-16]
-            server_str = s[1].strip()
-            parts = server_str.split(":")
-            if len(parts) >= 2:
-                if len(parts) >= 3:
-                    server = f"{parts[0]}:{parts[1]}:{parts[2]}"
-                else:
-                    server = f"{parts[0]}:{parts[1]}"
-                if coin_prefix not in electrum_servers:
-                    electrum_servers[coin_prefix] = []
-                electrum_servers[coin_prefix].append(server)
+            if coin_prefix not in electrum_supported_coins.values():
+                exitWithError("Unknown argument {}".format(v))
+            try:
+                _parse_server_string(s[1])
+            except ValueError as e:
+                exitWithError(str(e))
+            electrum_servers.setdefault(coin_prefix, []).append(s[1].strip())
             continue
         if len(s) != 2:
             exitWithError("Unknown argument {}".format(v))
@@ -1805,11 +1791,6 @@ def main():
     }
     for c in evm_contract_coins:
         chainclients[chainparams[c]["name"]] = getEvmConfigSegment(c, chain)
-
-    electrum_supported_coins = {
-        "bitcoin": "btc",
-        "litecoin": "ltc",
-    }
 
     for coin_name, coin_prefix in electrum_supported_coins.items():
         if coin_name not in chainclients:
@@ -1977,10 +1958,7 @@ def main():
             and coin_settings["manage_daemon"] is False
         ):
             exitWithError(f"{disable_coin} is already disabled")
-        coin_settings["connection_type"] = "none"
-        coin_settings["manage_daemon"] = False
-        if "manage_wallet_daemon" in coin_settings:
-            coin_settings["manage_wallet_daemon"] = False
+        disableCoinSettings(coin_settings)
 
         save_config(config_path, settings)
         logger.info("Done.")
@@ -2000,8 +1978,22 @@ def main():
                 and coin_settings["manage_daemon"] is False
             ):
                 logger.info(f"Enabling coin: {add_coin}")
-                if add_coin in evm_coins:
+                requested_mode = coin_modes.get(electrum_supported_coins.get(add_coin))
+                if "connection_type_prev" in coin_settings:
+                    enableCoinSettings(coin_settings)
+                    if requested_mode and (requested_mode == "electrum") != (
+                        coin_settings["connection_type"] == "electrum"
+                    ):
+                        exitWithError(
+                            f"{add_coin} was {coin_settings['connection_type']} when disabled. "
+                            "Re-enable it, then switch wallet modes in Settings."
+                        )
+                elif add_coin in evm_coins:
                     coin_settings["connection_type"] = "web3"
+                elif add_coin in electrum_supported_coins and (
+                    requested_mode == "electrum" or (light_mode and not requested_mode)
+                ):
+                    coin_settings["connection_type"] = "electrum"
                 else:
                     coin_settings["connection_type"] = "rpc"
                     coin_settings["manage_daemon"] = True

@@ -23,10 +23,16 @@ from basicswap.basicswap_util import (
     get_api_key_setting,
 )
 from basicswap.chainparams import (
+    xmr_based_coins,
+    electrum_coins,
+    chainparams,
     Coins,
 )
 from basicswap.interface.evm.base import nodesWithSelected
 from basicswap.util.rfc2440 import rfc2440_hash_password
+
+ELECTRUM_COIN_NAMES = {chainparams[c]["name"] for c in electrum_coins}
+XMR_COIN_NAMES = {chainparams[c]["name"] for c in xmr_based_coins}
 
 
 def _gweiToWei(value: str):
@@ -320,15 +326,11 @@ def page_settings(self, url_split, post_string):
                             f"Network {network_type} disabled, please restart BasicSwap."
                         )
 
-            electrum_supported_coins = (
-                "bitcoin",
-                "litecoin",
-            )
             for name, c in swap_client.settings["chainclients"].items():
                 if have_data_entry(form_data, "apply_" + name):
                     active_tab = "coins"
                     data = {"lookups": get_data_entry(form_data, "lookups_" + name)}
-                    if name in ("monero", "wownero"):
+                    if name in XMR_COIN_NAMES:
                         data["fee_priority"] = int(
                             get_data_entry(form_data, "fee_priority_" + name)
                         )
@@ -378,7 +380,7 @@ def page_settings(self, url_split, post_string):
                             data["anon_tx_ring_size"] = int(
                                 get_data_entry(form_data, "rct_ring_size_" + name)
                             )
-                        if name in electrum_supported_coins:
+                        if name in ELECTRUM_COIN_NAMES:
                             new_connection_type = get_data_entry_or(
                                 form_data, "connection_type_" + name, None
                             )
@@ -386,17 +388,7 @@ def page_settings(self, url_split, post_string):
                                 "connection_type"
                             ):
                                 coin_id = swap_client.getCoinIdFromName(name)
-                                has_active_swaps = False
-                                for bid_id, (bid, offer) in list(
-                                    swap_client.swaps_in_progress.items()
-                                ):
-                                    if (
-                                        offer.coin_from == coin_id
-                                        or offer.coin_to == coin_id
-                                    ):
-                                        has_active_swaps = True
-                                        break
-                                if has_active_swaps:
+                                if swap_client.walletHasActiveSwap(coin_id):
                                     display_name = getCoinName(coin_id)
                                     err_messages.append(
                                         f"Cannot change {display_name} connection mode while swaps are in progress. "
@@ -504,10 +496,6 @@ def page_settings(self, url_split, post_string):
         except Exception as e:
             err_messages.append(str(e))
     chains_formatted = []
-    electrum_supported_coins = (
-        "bitcoin",
-        "litecoin",
-    )
 
     display_names = {}
     for name in swap_client.settings["chainclients"]:
@@ -552,7 +540,7 @@ def page_settings(self, url_split, post_string):
                 "lookups": c.get("chain_lookups", "local"),
                 "manage_daemon": c.get("manage_daemon", "Unknown"),
                 "connection_type": c.get("connection_type", "Unknown"),
-                "supports_electrum": name in electrum_supported_coins,
+                "supports_electrum": name in ELECTRUM_COIN_NAMES,
                 "clearnet_servers_text": clearnet_text,
                 "onion_servers_text": onion_text,
                 "address_gap_limit": c.get("address_gap_limit", 50),
@@ -562,7 +550,7 @@ def page_settings(self, url_split, post_string):
                 ),
             }
         )
-        if name in ("monero", "wownero"):
+        if name in XMR_COIN_NAMES:
             chains_formatted[-1]["fee_priority"] = c.get("fee_priority", 0)
             chains_formatted[-1]["manage_wallet_daemon"] = c.get(
                 "manage_wallet_daemon", "Unknown"

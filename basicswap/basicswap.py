@@ -12,6 +12,7 @@ import copy
 import datetime as dt
 import json
 import logging
+import math
 import os
 import random
 import secrets
@@ -38,6 +39,8 @@ from .basicswap_util import (
     ConnectionRequestTypes,
     DebugTypes,
     describeEventEntry,
+    disableCoinSettings,
+    enableCoinSettings,
     EventLogTypes,
     get_api_key_setting,
     getLastBidState,
@@ -63,6 +66,7 @@ from .basicswap_util import (
     XmrSplitMsgTypes,
 )
 from .chainparams import (
+    electrum_coins,
     Coins,
     chainparams,
     evm_contract_coins,
@@ -201,7 +205,7 @@ from .db import (
     XmrSwap,
 )
 from .multibid import (
-    CONFIRM_INTERVAL_MULTIPLE,
+    CONFIRM_TAIL_SIGMAS,
     MAX_CONFIRM_WAIT_SECONDS,
     MIN_LEG_TIMEOUT_SECONDS,
     plan_batch_decision,
@@ -1372,34 +1376,31 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             )
         return self._electrum_cert_pins
 
-    def _initElectrumBackend(self, coin, interface) -> bool:
+    def createElectrumBackend(self, coin, max_servers: int | None = None):
         from .interface.electrumx import DEFAULT_MAX_ELECTRUM_SERVERS
         from .wallet_backend import ElectrumBackend
 
-        try:
-            proxy_host = self.tor_proxy_host if self.use_tor_proxy else None
-            proxy_port = self.tor_proxy_port if self.use_tor_proxy else None
-
-            clearnet_servers = self.coin_clients[coin].get(
-                "electrum_clearnet_servers", None
-            )
-            onion_servers = self.coin_clients[coin].get("electrum_onion_servers", None)
-            max_servers = self.coin_clients[coin].get(
+        cc = self.coin_clients[coin]
+        if max_servers is None:
+            max_servers = cc.get(
                 "max_electrum_servers",
                 self.settings.get("max_electrum_servers", DEFAULT_MAX_ELECTRUM_SERVERS),
             )
+        return ElectrumBackend(
+            coin,
+            self.log,
+            clearnet_servers=cc.get("electrum_clearnet_servers", None),
+            onion_servers=cc.get("electrum_onion_servers", None),
+            chain=self.chain,
+            proxy_host=self.tor_proxy_host if self.use_tor_proxy else None,
+            proxy_port=self.tor_proxy_port if self.use_tor_proxy else None,
+            cert_pins=self.getElectrumCertPins(),
+            max_servers=max_servers,
+        )
 
-            backend = ElectrumBackend(
-                coin,
-                self.log,
-                clearnet_servers=clearnet_servers,
-                onion_servers=onion_servers,
-                chain=self.chain,
-                proxy_host=proxy_host,
-                proxy_port=proxy_port,
-                cert_pins=self.getElectrumCertPins(),
-                max_servers=max_servers,
-            )
+    def _initElectrumBackend(self, coin, interface) -> bool:
+        try:
+            backend = self.createElectrumBackend(coin)
             interface.setBackend(backend)
             ticker = interface.ticker() if hasattr(interface, "ticker") else str(coin)
             self.log.info(
@@ -1707,7 +1708,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
 
                 self.checkWalletSeed(c)
 
-                if c in WalletManager.SUPPORTED_COINS:
+                if c in electrum_coins:
                     self._syncLiteWalletToRPCOnStartup(c)
 
             elif self.coin_clients[c]["connection_type"] == "electrum":
@@ -2339,7 +2340,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     self.checkWalletSeed(c)
 
             for c in self.activeCoins():
-                if c in WalletManager.SUPPORTED_COINS:
+                if c in electrum_coins:
                     if self.coin_clients[c].get("connection_type") == "rpc":
                         try:
                             self._syncLiteWalletToRPCOnStartup(c)
@@ -2366,7 +2367,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             self.log.warning(f"Could not check locked state: {e}")
             return
 
-        for c in WalletManager.SUPPORTED_COINS:
+        for c in electrum_coins:
             if c in self.getListOfWalletCoins():
                 cc = self.coin_clients.get(c)
                 if cc and cc.get("connection_type") == "electrum":
@@ -2460,26 +2461,37 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             self.log.debug(f"_getCachedAddressesFromDB error: {e}")
         return addresses
 
+    def walletHasActiveSwap(self, coin_type: Coins) -> bool:
+        if any(
+            coin_type in (offer.coin_from, offer.coin_to)
+            for _, offer in list(self.swaps_in_progress.values())
+        ):
+            return True
+        cursor = self.openDB()
+        try:
+            cursor.execute(
+                """SELECT 1 FROM bids b JOIN offers o ON o.offer_id = b.offer_id
+                   WHERE :coin IN (o.coin_from, o.coin_to)
+                   AND (b.in_progress = 1 OR b.state = :receiving_accept
+                        OR b.state IN (SELECT state_id FROM bidstates WHERE in_progress = 1))
+                   LIMIT 1""",
+                {
+                    "coin": int(coin_type),
+                    "receiving_accept": int(BidStates.BID_RECEIVING_ACC),
+                },
+            )
+            return cursor.fetchone() is not None
+        finally:
+            self.closeDB(cursor, commit=False)
+
     def _migrateWalletToLiteMode(self, coin_type: Coins) -> dict:
         result = {"success": False, "count": 0, "error": None}
 
-        if coin_type not in WalletManager.SUPPORTED_COINS:
+        if coin_type not in electrum_coins:
             result["error"] = "Coin not supported for lite wallet"
             return result
 
         try:
-            for bid_id, swap in list(self.swaps_in_progress.items()):
-                try:
-                    bid, offer = swap
-                    if offer.coin_from == coin_type or offer.coin_to == coin_type:
-                        result["error"] = (
-                            "Cannot switch modes while swap is in progress"
-                        )
-                        result["reason"] = "active_swap"
-                        return result
-                except Exception:
-                    pass
-
             if not self._wallet_manager.isInitialized(coin_type):
                 try:
                     root_key = self.getWalletKey(coin_type, 1)
@@ -2536,7 +2548,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
     def importWIFKey(self, coin_type: Coins, wif_key: str, label: str = "") -> dict:
         result = {"success": False, "address": None, "error": None}
 
-        if coin_type not in WalletManager.SUPPORTED_COINS:
+        if coin_type not in electrum_coins:
             result["error"] = "Coin not supported for lite wallet"
             return result
 
@@ -2575,74 +2587,9 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
 
         return result
 
-    def _checkRPCWalletEmpty(self, coin_type: Coins) -> dict:
-        try:
-            for bid_id, swap in list(self.swaps_in_progress.items()):
-                try:
-                    if hasattr(swap, "coin_from") and swap.coin_from == coin_type:
-                        return {
-                            "empty": False,
-                            "reason": "active_swap",
-                            "message": "Cannot switch: active swap in progress",
-                        }
-                    if hasattr(swap, "coin_to") and swap.coin_to == coin_type:
-                        return {
-                            "empty": False,
-                            "reason": "active_swap",
-                            "message": "Cannot switch: active swap in progress",
-                        }
-                except Exception:
-                    pass
-
-            try:
-                cc = self.coin_clients[coin_type]
-                rpchost = cc.get("rpchost", "127.0.0.1")
-                rpcport = cc.get("rpcport")
-                if rpcport:
-                    from basicswap.rpc import make_rpc_func
-
-                    rpcauth = cc.get("rpcauth")
-                    wallet_name = cc.get("wallet_name", "wallet.dat")
-                    rpc_func = make_rpc_func(rpcport, rpcauth, wallet_name, rpchost)
-
-                    balances = rpc_func("getbalances", [])
-                    pending = balances.get("mine", {}).get("untrusted_pending", 0)
-                    if pending != 0:
-                        return {
-                            "empty": False,
-                            "reason": "pending_transactions",
-                            "balance": pending,
-                            "message": "Cannot switch: pending transactions in wallet. Wait for confirmations.",
-                        }
-            except Exception:
-                pass
-
-            return {"empty": True}
-
-        except Exception as e:
-            self.log.error(f"_checkRPCWalletEmpty error: {e}")
-            return {"empty": True}
-
     def _checkElectrumWalletEmpty(self, coin_type: Coins) -> dict:
         try:
-            for bid_id, swap in list(self.swaps_in_progress.items()):
-                try:
-                    if hasattr(swap, "coin_from") and swap.coin_from == coin_type:
-                        return {
-                            "empty": False,
-                            "reason": "active_swap",
-                            "message": "Cannot switch: active swap in progress",
-                        }
-                    if hasattr(swap, "coin_to") and swap.coin_to == coin_type:
-                        return {
-                            "empty": False,
-                            "reason": "active_swap",
-                            "message": "Cannot switch: active swap in progress",
-                        }
-                except Exception:
-                    pass
-
-            if coin_type in WalletManager.SUPPORTED_COINS:
+            if coin_type in electrum_coins:
                 try:
                     cursor = self.openDB()
                     try:
@@ -2786,7 +2733,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
     def _syncWalletIndicesToRPC(self, coin_type: Coins) -> dict:
         result = {"success": False, "last_index": 0, "error": None}
 
-        if coin_type not in WalletManager.SUPPORTED_COINS:
+        if coin_type not in electrum_coins:
             result["error"] = "Coin not supported"
             return result
 
@@ -2987,22 +2934,14 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             self.log.error(f"Background sweep error for {coin_name}: {e}")
 
     def _transferLiteWalletBalanceToRPC(self, coin_type: Coins) -> dict:
+        own_backend = None
         try:
-
-            for bid_id, swap in list(self.swaps_in_progress.items()):
-                try:
-                    if hasattr(swap, "coin_from") and swap.coin_from == coin_type:
-                        self.log.warning(
-                            f"Skipping transfer: active swap {bid_id.hex()} uses {getCoinName(coin_type)}"
-                        )
-                        return {"skipped": True, "reason": "active_swap"}
-                    if hasattr(swap, "coin_to") and swap.coin_to == coin_type:
-                        self.log.warning(
-                            f"Skipping transfer: active swap {bid_id.hex()} uses {getCoinName(coin_type)}"
-                        )
-                        return {"skipped": True, "reason": "active_swap"}
-                except Exception:
-                    pass
+            if self.walletHasActiveSwap(coin_type):
+                self.log.warning(
+                    f"Skipping transfer: active swap uses {getCoinName(coin_type)}"
+                )
+                self._pending_sweeps[coin_type] = self.getTime()
+                return {"skipped": True, "reason": "active_swap"}
 
             if not self._wallet_manager.isInitialized(coin_type):
                 return None
@@ -3011,26 +2950,9 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             cc = self.coin_clients[coin_type]
             ci = cc.get("interface")
             if not ci or not hasattr(ci, "_backend") or ci._backend is None:
-                from basicswap.wallet_backend import ElectrumBackend
-
                 self.log.info(f"[Sweep {coin_name}] Connecting to electrum server...")
-
-                proxy_host = self.tor_proxy_host if self.use_tor_proxy else None
-                proxy_port = self.tor_proxy_port if self.use_tor_proxy else None
-
-                clearnet_servers = cc.get("electrum_clearnet_servers", None)
-                onion_servers = cc.get("electrum_onion_servers", None)
-
-                backend = ElectrumBackend(
-                    coin_type,
-                    self.log,
-                    clearnet_servers=clearnet_servers,
-                    onion_servers=onion_servers,
-                    chain=self.chain,
-                    proxy_host=proxy_host,
-                    proxy_port=proxy_port,
-                    cert_pins=self.getElectrumCertPins(),
-                )
+                backend = self.createElectrumBackend(coin_type, max_servers=1)
+                own_backend = backend
             else:
                 backend = ci._backend
 
@@ -3073,7 +2995,8 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             rpcport = cc.get("rpcport")
             if not rpcport:
                 self.log.warning("No RPC port for transfer destination")
-                return None
+                self._pending_sweeps.pop(coin_type, None)
+                return {"error": "No RPC port for transfer destination"}
 
             from basicswap.rpc import make_rpc_func
 
@@ -3086,7 +3009,8 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 rpc_address = rpc_func("getnewaddress", [])
             except Exception as e:
                 self.log.error(f"Could not get RPC address: {e}")
-                return None
+                self._queueSweepRetry(coin_type, e)
+                return {"error": f"Could not get RPC address: {e}"}
 
             balance_display = confirmed_balance / 1e8
 
@@ -3116,7 +3040,8 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     utxos = backend.getUnspentOutputs(addresses, min_confirmations=0)
                 except Exception as e:
                     self.log.error(f"[Sweep {coin_name}] Error getting UTXOs: {e}")
-                    utxos = []
+                    self._queueSweepRetry(coin_type, e)
+                    return {"error": f"Error getting UTXOs: {e}"}
 
                 if not utxos:
                     self.log.info(f"[Sweep {coin_name}] No UTXOs found")
@@ -3174,7 +3099,8 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                         self.log.error(
                             f"[Sweep {coin_name}] No private key for address {addr[:20]}..."
                         )
-                        return None
+                        self._pending_sweeps[coin_type] = self.getTime()
+                        return {"error": f"No private key for address {addr}"}
 
                     privkey = PrivateKey(privkey_bytes)
                     pubkey = privkey.public_key.format()
@@ -3203,6 +3129,10 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     f"[Sweep {coin_name}] Broadcasting transaction to network..."
                 )
                 txid_hex = backend.broadcastTransaction(tx_hex)
+                if not txid_hex:
+                    self._pending_sweeps[coin_type] = self.getTime()
+                    return {"error": "Broadcast returned no txid"}
+                self._pending_sweeps.pop(coin_type, None)
                 self.log.info(
                     f"[Sweep {coin_name}] SUCCESS! Swept {balance_display} {coin_name} to RPC wallet"
                 )
@@ -3210,23 +3140,24 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     f"[Sweep {coin_name}] TXID: {txid_hex} (1 confirmation required)"
                 )
 
-                self._clearCachedAddresses(coin_type)
-
-                self.notify(
-                    NT.SWEEP_COMPLETED,
-                    {
-                        "coin_type": int(coin_type),
-                        "coin_name": coin_name,
-                        "ticker": chainparams[coin_type]["ticker"],
-                        "amount": send_amount / 1e8,
-                        "fee": fee / 1e8,
-                        "txid": txid_hex,
-                        "address": rpc_address,
-                    },
-                )
-
-                if coin_type in self._pending_sweeps:
-                    del self._pending_sweeps[coin_type]
+                try:
+                    self._clearCachedAddresses(coin_type)
+                    self.notify(
+                        NT.SWEEP_COMPLETED,
+                        {
+                            "coin_type": int(coin_type),
+                            "coin_name": coin_name,
+                            "ticker": chainparams[coin_type]["ticker"],
+                            "amount": send_amount / 1e8,
+                            "fee": fee / 1e8,
+                            "txid": txid_hex,
+                            "address": rpc_address,
+                        },
+                    )
+                except Exception as e:
+                    self.log.warning(
+                        f"[Sweep {coin_name}] Post-sweep update failed: {e}"
+                    )
 
                 return {
                     "txid": txid_hex,
@@ -3240,18 +3171,29 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 import traceback
 
                 self.log.debug(traceback.format_exc())
-                return None
+                self._queueSweepRetry(coin_type, e)
+                return {"error": f"Failed to transfer to RPC wallet: {e}"}
 
         except Exception as e:
             self.log.error(f"_transferLiteWalletBalanceToRPC error: {e}")
-            return None
+            self._queueSweepRetry(coin_type, e)
+            return {"error": str(e)}
+        finally:
+            if own_backend:
+                own_backend.getServer().shutdown()
+
+    def _queueSweepRetry(self, coin_type: Coins, ex) -> None:
+        if self.is_transient_error(ex):
+            self._pending_sweeps[coin_type] = self.getTime()
+        else:
+            self._pending_sweeps.pop(coin_type, None)
 
     def sweepLiteWalletFunds(self, coin_type: Coins) -> dict:
         try:
             coin_name = getCoinName(coin_type)
             self.log.info(f"Manual sweep requested for {coin_name}")
 
-            if coin_type in WalletManager.SUPPORTED_COINS:
+            if coin_type in electrum_coins:
                 if not self._wallet_manager.isInitialized(coin_type):
                     try:
                         self.initializeWalletManager(coin_type)
@@ -3415,29 +3357,29 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 coins_to_retry.append(coin_type)
 
         for coin_type in coins_to_retry:
+            if self.coin_clients[coin_type].get("connection_type") != "rpc":
+                self._pending_sweeps.pop(coin_type, None)
+                continue
             try:
                 coin_name = getCoinName(coin_type)
                 self.log.info(f"Retrying pending sweep for {coin_name}...")
 
                 result = self._transferLiteWalletBalanceToRPC(coin_type)
                 if result:
-                    if result.get("skipped"):
-                        self._pending_sweeps[coin_type] = now
+                    if result.get("skipped") or result.get("error"):
                         self.log.debug(
-                            f"Sweep still pending for {coin_name}: {result.get('reason')}"
+                            f"Sweep not done for {coin_name}: {result.get('reason') or result.get('error')}"
                         )
                     elif result.get("txid"):
                         self.log.info(
                             f"Pending sweep completed for {coin_name}. TXID: {result.get('txid')}"
                         )
                 else:
-                    if coin_type in self._pending_sweeps:
-                        del self._pending_sweeps[coin_type]
+                    self._pending_sweeps.pop(coin_type, None)
             except Exception as e:
                 self.log.error(
                     f"Error retrying sweep for {getCoinName(coin_type)}: {e}"
                 )
-                self._pending_sweeps[coin_type] = now
 
     def getLiteWalletBalanceInfo(self, coin_type: Coins) -> dict:
         try:
@@ -3508,7 +3450,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 return {"has_legacy_funds": False}
 
             ci = self.ci(coin_type)
-            hrp = ci.chainparams_network().get("hrp", "bc")
+            hrp = ci.chainparams_network()["hrp"]
 
             # Legacy addresses only enter the wallet through a full node wallet
             # migration.  Filter before querying, a wallet with none needs no
@@ -3585,7 +3527,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         return addresses
 
     def initializeWalletManager(self, coin_type: Coins) -> bool:
-        if coin_type not in WalletManager.SUPPORTED_COINS:
+        if coin_type not in electrum_coins:
             return False
 
         if self._wallet_manager.isInitialized(coin_type):
@@ -3646,7 +3588,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             legacy_root_hash = ci.getSeedHash(root_key, 20)
             self.setStringKV(key_str, legacy_root_hash.hex(), cursor)
 
-        if coin_type in (Coins.LTC, Coins.BTC):
+        if coin_type in electrum_coins:
             from basicswap.contrib.test_framework.script import hash160
             from basicswap.util.extkey import ExtKeyPair
 
@@ -4515,6 +4457,11 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 reverse_bid: bool = self.is_reverse_ads_bid(coin_from, coin_to)
                 itx_coin_has_csv = coin_to_has_csv if reverse_bid else coin_from_has_csv
                 ensure(itx_coin_has_csv, "ITX coin needs CSV activated")
+                min_lock: int = self.getAdaptorSigMinLock(coin_from, coin_to)
+                ensure(
+                    lock_value >= min_lock,
+                    f"lock_value too short to lock both coins, minimum {min_lock}s",
+                )
             else:
                 ensure(
                     coin_from_has_csv and coin_to_has_csv,
@@ -5727,7 +5674,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         if ci.checkExpectedSeed(expect_seedid):
             ci.setWalletSeedWarning(False)
             return True
-        if c in (Coins.DCR, Coins.LTC, Coins.BTC):
+        if c == Coins.DCR or c in electrum_coins:
             alt_seedid = self.getStringKV(
                 "main_wallet_seedid_alt_" + ci.coin_name().lower()
             )
@@ -5736,7 +5683,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 return True
 
             _, is_locked = self.getLockedState()
-            if not is_locked and c in (Coins.LTC, Coins.BTC):
+            if not is_locked and c in electrum_coins:
                 try:
                     from basicswap.contrib.test_framework.script import hash160
                     from basicswap.util.extkey import ExtKeyPair
@@ -6547,21 +6494,25 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
     def getPlanConfirmTimeout(self, ci_from, ready_timeout: int) -> int:
         """How long a ready cohort waits for a seen coin A lock to confirm,
         sized from coin A's own block time."""
-        blocks_target = ci_from.chainparams().get("blocks_target")
-        if blocks_target is None:
+        if "blocks_target" not in ci_from.chainparams():
             return ready_timeout
-        expected: int = int(
-            ci_from.blocks_confirmed * blocks_target * CONFIRM_INTERVAL_MULTIPLE
-        )
+        expected: int = self.getConfirmAllowance(ci_from)
         return min(max(expected, ready_timeout), MAX_CONFIRM_WAIT_SECONDS)
 
     def getConfirmAllowance(self, ci) -> int:
         """Seconds to allow for a txn to reach blocks_confirmed."""
+        n: int = ci.blocks_confirmed
         return int(
-            ci.blocks_confirmed
-            * ci.chainparams()["blocks_target"]
-            * CONFIRM_INTERVAL_MULTIPLE
+            (n + CONFIRM_TAIL_SIGMAS * math.sqrt(n)) * ci.chainparams()["blocks_target"]
         )
+
+    def getAdaptorSigMinLock(self, coin_from, coin_to) -> int:
+        """Shortest refund timelock that leaves the coin B lock its margin once
+        the coin A lock has confirmed."""
+        reverse_bid: bool = self.is_reverse_ads_bid(coin_from, coin_to)
+        ci_a = self.ci(coin_to if reverse_bid else coin_from)
+        ci_b = self.ci(coin_from if reverse_bid else coin_to)
+        return self.getBLockMinMargin(ci_b) + self.getConfirmAllowance(ci_a)
 
     def getBLockMinMargin(self, ci_to) -> int:
         """Least time left on the coin A refund timelock to send a coin B lock
@@ -9683,9 +9634,16 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                                 raise TemporaryError(
                                     "Debug: Waiting for Coin B Lock Tx"
                                 )
-                            txid_str = ci_from.publishTx(
-                                xmr_swap.a_lock_refund_spend_tx
-                            )
+                            try:
+                                txid_str = ci_from.publishTx(
+                                    xmr_swap.a_lock_refund_spend_tx
+                                )
+                            except Exception as e:
+                                if not ci_from.isTxExistsError(str(e)):
+                                    raise
+                                txid_str = ci_from.getTxid(
+                                    xmr_swap.a_lock_refund_spend_tx
+                                ).hex()
                             self.logBidEvent(
                                 bid.bid_id,
                                 EventLogTypes.LOCK_TX_A_REFUND_SPEND_TX_PUBLISHED,
@@ -9757,7 +9715,19 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                                 raise TemporaryError(
                                     "Debug: BID_DONT_SPEND_COIN_A_LOCK_REFUND2"
                                 )
-                            txid = ci_from.publishTx(xmr_swap.a_lock_refund_swipe_tx)
+                            needs_mercy: bool = self.swipeNeedsMercyAction(
+                                ci_from, bid, offer, xmr_swap
+                            )
+                            try:
+                                txid = ci_from.publishTx(
+                                    xmr_swap.a_lock_refund_swipe_tx
+                                )
+                            except Exception as e:
+                                if not ci_from.isTxExistsError(str(e)):
+                                    raise
+                                txid = ci_from.getTxid(
+                                    xmr_swap.a_lock_refund_swipe_tx
+                                ).hex()
                             self.logBidEvent(
                                 bid.bid_id,
                                 EventLogTypes.LOCK_TX_A_REFUND_SWIPE_TX_PUBLISHED,
@@ -9773,7 +9743,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                                 txid=bytes.fromhex(txid),
                                 chain_height=ci_from.getChainHeight(),
                             )
-                            if ci_from.altruistic() and ci_from.canSendMercyTx():
+                            if needs_mercy:
                                 # Not all coins pay the swipe to a key derived for
                                 # the swap: the BCH covenant forces the output to a
                                 # wallet address the wallet can select from.  Lock
@@ -10541,14 +10511,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
 
         ka_swipe = None
         if ci_from.swipePaysKey():
-            reverse_bid: bool = self.is_reverse_ads_bid(offer.coin_from, offer.coin_to)
-            ka_swipe = self.getPathKey(
-                Coins(offer.coin_to if reverse_bid else offer.coin_from),
-                Coins(offer.coin_from if reverse_bid else offer.coin_to),
-                bid.created_at,
-                xmr_swap.contract_count,
-                KeyTypes.KA_SWIPE,
-            )
+            ka_swipe = self.getSwipeKey(bid, offer, xmr_swap)
 
         # Not getMercyPrevout, that only finds an output the wallet owns.
         swipe_n: int = ci_from.getMercyWatchVouts(swipe_tx.txid.hex())[0]
@@ -10559,6 +10522,24 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 f"Reading swipe tx {self.logIDT(swipe_tx.txid)} failed: {e}"
             )
         return swipe_tx, swipe_out, ka_swipe
+
+    def getSwipeKey(self, bid, offer, xmr_swap) -> bytes:
+        reverse_bid: bool = self.is_reverse_ads_bid(offer.coin_from, offer.coin_to)
+        return self.getPathKey(
+            Coins(offer.coin_to if reverse_bid else offer.coin_from),
+            Coins(offer.coin_from if reverse_bid else offer.coin_to),
+            bid.created_at,
+            xmr_swap.contract_count,
+            KeyTypes.KA_SWIPE,
+        )
+
+    def swipeNeedsMercyAction(self, ci_from, bid, offer, xmr_swap) -> bool:
+        if not ci_from.swipePaysKey():
+            return ci_from.altruistic() and ci_from.canSendMercyTx()
+        return ci_from.swipePaysPubkey(
+            xmr_swap.a_lock_refund_swipe_tx,
+            ci_from.getPubkey(self.getSwipeKey(bid, offer, xmr_swap)),
+        )
 
     def _spendSwipePayout(
         self,
@@ -11643,6 +11624,31 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                         # open until the watch times out.
                         bid.setState(BidStates.XMR_SWAP_FAILED_SWIPED)
                 else:
+                    if (
+                        TxTypes.MERCY not in bid.txns
+                        and TxTypes.SWIPE_SWEEP not in bid.txns
+                        and self.countQueuedActions(
+                            cursor, bid_id, ActionTypes.SEND_MERCY_TX
+                        )
+                        < 1
+                        and xmr_swap.a_lock_refund_swipe_tx is not None
+                        and ci_from.getTxid(xmr_swap.a_lock_refund_swipe_tx)
+                        == spending_txid
+                    ):
+                        try:
+                            if self.swipeNeedsMercyAction(
+                                ci_from, bid, offer, xmr_swap
+                            ):
+                                self.createActionInSession(
+                                    self.get_delay_event_seconds(),
+                                    ActionTypes.SEND_MERCY_TX,
+                                    bid_id,
+                                    cursor,
+                                )
+                        except Exception as e:
+                            self.log.warning(
+                                f"Could not check the swipe payout for bid {self.log.id(bid_id)}: {e}"
+                            )
                     if (
                         self.countQueuedActions(
                             cursor, bid_id, ActionTypes.SEND_MERCY_TX
@@ -15031,7 +15037,12 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     self.log.debug(f"After tx {lock_tx_signed.hex()}")
                     raise ValueError("Coin A lock tx txid changed after signing!")
 
-            txid_hex = ci_from.publishTx(lock_tx_signed)
+            try:
+                txid_hex = ci_from.publishTx(lock_tx_signed)
+            except Exception as e:
+                if not ci_from.isTxExistsError(str(e)):
+                    raise
+                txid_hex = ci_from.getTxid(lock_tx_signed).hex()
 
             if txid_hex != b2h(xmr_swap.a_lock_tx_id):
                 if not self.isBchXmrSwap(offer):
@@ -16262,6 +16273,24 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         elif not ci_from.canSendMercyTx():
             skip_reason = f"{ci_from.coin_name()} can't build a mercy tx"
         if skip_reason:
+            if ci_from.swipePaysKey() and ci_from.canSendMercyTx():
+                swipe_tx, swipe_out, _ = self._getSwipePayout(
+                    ci_from, bid, offer, xmr_swap
+                )
+                if (
+                    swipe_out is None
+                    and swipe_tx.chain_height is not None
+                    and ci_from.getChainHeight() - swipe_tx.chain_height
+                    < self._mercy_watch_timeout_blocks
+                ):
+                    delay = self.get_delay_event_seconds()
+                    self.log.info(
+                        f"Waiting for the swipe to confirm before sweeping it, bid {self.log.id(bid_id)}, retrying in {delay} seconds."
+                    )
+                    self.createActionInSession(
+                        delay, ActionTypes.SEND_MERCY_TX, bid_id, cursor
+                    )
+                    return
             self.log.info(
                 f"Not sending mercy tx for bid {self.log.id(bid_id)}: {skip_reason}."
             )
@@ -18324,6 +18353,10 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             if old_connection_type != new_connection_type:
                 coin_id = self.getCoinIdFromName(coin_name)
                 display_name = getCoinName(coin_id)
+                if self.walletHasActiveSwap(coin_id):
+                    raise ValueError(
+                        f"Cannot switch {display_name} modes while a swap is in progress"
+                    )
 
                 if old_connection_type == "rpc" and new_connection_type == "electrum":
                     migration_result = self._migrateWalletToLiteMode(coin_id)
@@ -18357,17 +18390,6 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                                 )
                     else:
                         error = migration_result.get("error", "unknown")
-                        reason = migration_result.get("reason", "")
-
-                        if reason in (
-                            "has_balance",
-                            "active_swap",
-                            "pending_transactions",
-                        ):
-                            self.log.error(
-                                f"Migration blocked for {coin_name}: {error}"
-                            )
-                            raise ValueError(error)
                         self.log.warning(
                             f"Wallet migration warning for {coin_name}: {error}"
                         )
@@ -18401,18 +18423,13 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                                 )
                             else:
                                 error = sweep_result.get("error", "Transfer failed")
-                                self.log.error(
-                                    f"Transfer failed for {coin_name}: {error}"
+                                self.log.warning(
+                                    f"Transfer failed for {coin_name}, will retry after restart: {error}"
                                 )
-                                raise ValueError(f"Transfer failed: {error}")
-                        elif reason == "active_swap":
-                            error = empty_check.get(
-                                "message", "Cannot switch: active swap in progress"
-                            )
-                            self.log.error(
-                                f"Migration blocked for {coin_name}: {error}"
-                            )
-                            raise ValueError(error)
+                                migration_message = (
+                                    f"Could not transfer {display_name} now ({error}). "
+                                    f"It will be retried after restart."
+                                )
                         elif reason == "has_balance":
                             balance_msg = empty_check.get("message", "")
                             self.log.warning(
@@ -18429,9 +18446,10 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                         self.log.info(
                             f"Synced wallet indices for {coin_name} to RPC (index: {last_index})"
                         )
-                        migration_message = (
-                            f"Synced {display_name} wallet indices to full node."
-                        )
+                        if migration_message is None:
+                            migration_message = (
+                                f"Synced {display_name} wallet indices to full node."
+                            )
 
         # Switched before taking mxDB, whose block has no DB connection
         coin_id = self.getCoinIdFromName(coin_name)
@@ -18710,16 +18728,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         settings_cc = self.settings["chainclients"][coin_name]
         if "connection_type_prev" not in settings_cc:
             raise ValueError("Can't find previous value.")
-        settings_cc["connection_type"] = settings_cc["connection_type_prev"]
-        del settings_cc["connection_type_prev"]
-        if "manage_daemon_prev" in settings_cc:
-            settings_cc["manage_daemon"] = settings_cc["manage_daemon_prev"]
-            del settings_cc["manage_daemon_prev"]
-        if "manage_wallet_daemon_prev" in settings_cc:
-            settings_cc["manage_wallet_daemon"] = settings_cc[
-                "manage_wallet_daemon_prev"
-            ]
-            del settings_cc["manage_wallet_daemon_prev"]
+        enableCoinSettings(settings_cc)
 
         settings_path = os.path.join(self.data_dir, cfg.CONFIG_FILENAME)
         shutil.copyfile(settings_path, settings_path + ".last")
@@ -18739,16 +18748,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         if settings_cc["connection_type"] not in ("rpc", "electrum"):
             raise ValueError("Already disabled.")
 
-        settings_cc["manage_daemon_prev"] = settings_cc["manage_daemon"]
-        settings_cc["manage_daemon"] = False
-        settings_cc["connection_type_prev"] = settings_cc["connection_type"]
-        settings_cc["connection_type"] = "none"
-
-        if "manage_wallet_daemon" in settings_cc:
-            settings_cc["manage_wallet_daemon_prev"] = settings_cc[
-                "manage_wallet_daemon"
-            ]
-            settings_cc["manage_wallet_daemon"] = False
+        disableCoinSettings(settings_cc)
 
         settings_path = os.path.join(self.data_dir, cfg.CONFIG_FILENAME)
         shutil.copyfile(settings_path, settings_path + ".last")
@@ -19001,7 +19001,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 self.addWalletInfoRecord(coin, 1, wi)
                 updated = True
 
-            if not is_electrum and coin in WalletManager.SUPPORTED_COINS:
+            if not is_electrum and coin in electrum_coins:
                 self._syncAddressesFromFullNode(coin)
         except Exception as e:
             self.log.error(f"updateWalletInfo {e}.")
@@ -19050,7 +19050,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         return imported
 
     def rescanWalletAddresses(self, coin_type: Coins) -> dict:
-        if coin_type not in WalletManager.SUPPORTED_COINS:
+        if coin_type not in electrum_coins:
             return {"success": False, "error": "Coin not supported for rescan"}
 
         try:
@@ -19997,14 +19997,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             # Derived per swap rather than taken from the address pool: the mercy
             # tx spends this output, and a pooled address is one the coin wallet
             # could spend first.
-            ka_swipe = self.getPathKey(
-                coin_from,
-                coin_to,
-                bid.created_at,
-                xmr_swap.contract_count,
-                KeyTypes.KA_SWIPE,
-            )
-            pubkey_dest = ci.getPubkey(ka_swipe)
+            pubkey_dest = ci.getPubkey(self.getSwipeKey(bid, offer, xmr_swap))
             pkh_dest = ci.pkh(pubkey_dest)
         else:
             pkh_dest = ci.decodeAddress(self.getReceiveAddressForCoin(ci.coin_type()))
@@ -20314,7 +20307,9 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                         float(volume_24h) if volume_24h is not None else None
                     ),
                     "price_change_24h": (
-                        float(price_change_24h) if price_change_24h is not None else 0.0
+                        float(price_change_24h)
+                        if price_change_24h is not None
+                        else None
                     ),
                     "timestamp": now,
                 }
@@ -20359,7 +20354,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                         "price_change_24h": (
                             str(price_change_24h)
                             if price_change_24h is not None
-                            else "0.0"
+                            else "None"
                         ),
                         "rate_source": rate_source,
                         "last_updated": now,
@@ -20529,7 +20524,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 if coin_id in return_data:
                     continue
                 volume_24h = None
-                price_change_24h = 0.0
+                price_change_24h = None
                 try:
                     if row[1] is not None and row[1] != "None":
                         volume_24h = float(row[1])

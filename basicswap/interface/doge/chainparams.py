@@ -22,6 +22,7 @@ params = {
     "message_magic": "Dogecoin Signed Message:\n",
     "blocks_target": 60 * 1,
     "decimal_places": 8,
+    "has_segwit": False,
     "mainnet": {
         "rpcport": 22555,
         "pubkey_address": 30,

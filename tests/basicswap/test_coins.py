@@ -50,6 +50,7 @@ from basicswap.chainparams import (
 
 from basicswap.util import format_amount
 from tests.basicswap.util.common import (
+    getTickerFromCoinId,
     prepare_balance,
     wait_for_balance,
     post_json_api,
@@ -57,7 +58,6 @@ from tests.basicswap.util.common import (
 )
 from tests.basicswap.test_electrum import (
     TestFunctions,
-    getTickerFromCoinId,
     is_reverse_bid,
     wait_for_bid_state,
     wait_for_bid_states,
@@ -93,7 +93,7 @@ def getBalance(js_wallets, coin) -> float:
             + float(coin_wallet.get("staked", 0.0))
         )
     else:
-        coin_ticker: str = coin.name
+        coin_ticker: str = getTickerFromCoinId(coin)
         balance_type: str = "balance"
         unconfirmed_name: str = "unconfirmed"
 
@@ -314,7 +314,7 @@ class Test(TestFunctions):
                     node_to = cls.port_node_1
                     node_from = cls.port_node_0
                 if should_wait:
-                    coin_ticker: str = coin_id.name
+                    coin_ticker: str = getTickerFromCoinId(coin_id)
                     if coin_id == Coins.PART_BLIND:
                         balance_type: str = "blind_balance"
                     elif coin_id == Coins.PART_ANON:

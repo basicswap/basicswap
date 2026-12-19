@@ -114,7 +114,7 @@ from basicswap.basicswap_util import (
     TxLockTypes,
 )
 
-from basicswap.chainparams import Coins
+from basicswap.chainparams import Coins, electrum_coins
 from basicswap.rpc import RPCError, callrpc_batch, make_rpc_func, openrpc
 
 SEQUENCE_LOCKTIME_GRANULARITY = 9  # 512 seconds
@@ -404,7 +404,7 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
         self._disable_lock_tx_rbf = False
         self._wallet_manager = None
         self._backend = None
-        self._pending_utxos_map: dict[str, list] = {}
+        self._pending_utxos_map: dict[tuple, list] = {}
         self._pending_utxos_lock = threading.Lock()
         self._utxo_reserve_lock = threading.RLock()
         self._merkle_verified: dict[str, int] = {}
@@ -428,11 +428,8 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
     def useBackend(self) -> bool:
         return self._connection_type == "electrum" and self._backend is not None
 
-    def _getTxInputsKey(self, tx) -> str:
-        if not tx.vin:
-            return ""
-        first_in = tx.vin[0]
-        return f"{i2h(first_in.prevout.hash)}:{first_in.prevout.n}:{len(tx.vin)}"
+    def _getTxInputsKey(self, tx) -> tuple:
+        return tuple((vin.prevout.hash, vin.prevout.n) for vin in tx.vin)
 
     def _getPendingUtxos(self, tx) -> list | None:
         tx_key = self._getTxInputsKey(tx)
@@ -1403,7 +1400,7 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
                 if do_full_scan and self._sc._check_electrum_legacy_funds:
                     try:
                         coin_type = self.coin_type()
-                        if coin_type in (Coins.BTC, Coins.LTC):
+                        if coin_type in electrum_coins:
                             result = self._sc._computeElectrumLegacyFundsInfo(coin_type)
                             self._sc._cached_electrum_legacy_funds[int(coin_type)] = (
                                 result
@@ -5515,7 +5512,7 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
         if self.useBackend():
             return
 
-        if self.coin_type() in (Coins.BTC, Coins.LTC):
+        if self.coin_type() in electrum_coins:
             # Recreate wallet if none found
             # Required when encrypting an existing btc/ltc wallet, or switching from electrum to rpc mode. Workaround is to delete the btc/ltc wallet and recreate.
             wallets = self.rpc("listwallets")
@@ -5768,6 +5765,13 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
     def canSendMercyTx(self) -> bool:
         return True
 
+    def swipePaysPubkey(self, swipe_tx: bytes, pubkey: bytes) -> bool:
+        script = self.getScriptForPubkeyHash(self.pkh(pubkey))
+        return any(
+            getattr(out, "scriptPubKey", None) == script
+            for out in self.loadTx(swipe_tx).vout
+        )
+
     def createMercyTx(
         self,
         refund_swipe_tx_bytes: bytes,
@@ -5931,8 +5935,10 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
                 raise ValueError(f"Duplicate txin {txi_txid_hex} {txi_vout}")
 
             if electrum_backend:
-                tx_info = electrum_backend.getTransaction(txi_txid_hex)
-                prev_tx = self.loadTx(bytes.fromhex(tx_info["hex"]))
+                prev_hex = electrum_backend.findTransaction(txi_txid_hex, verbose=False)
+                if prev_hex is None:
+                    raise ValueError(f"Missing prevout tx {txi_txid_hex}")
+                prev_tx = self.loadTx(bytes.fromhex(prev_hex))
                 if len(prev_tx.vout) <= txi_vout:
                     raise ValueError(f"Missing txout {txi_vout} in {txi_txid_hex} ")
 
@@ -5962,17 +5968,21 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
         if not backend:
             raise TemporaryError(f"No {self.coin_name()} electrum backend")
 
-        tx_info = backend.findTransaction(txid.hex())
-        if tx_info is None or "blockhash" not in tx_info:
+        tx_hex = backend.findTransaction(txid.hex(), verbose=False)
+        if tx_hex is None:
             return None
-        confirmations: int = (
-            0 if "confirmations" not in tx_info else tx_info["confirmations"]
+        script = self.loadTx(bytes.fromhex(tx_hex)).vout[n].scriptPubKey
+        block_height: int = next(
+            (
+                entry["height"]
+                for entry in backend.getScriptHistory(script)
+                if entry["txid"] == txid.hex()
+            ),
+            0,
         )
-        if confirmations < 1:
+        if block_height < 1:
             return None
 
-        chain_tip_height = self.getChainHeight()
-        block_height: int = chain_tip_height - (confirmations - 1)
         verified = self._verifyTxMerkleElectrum(backend, txid.hex(), block_height)
         if verified is False:
             raise ValueError(f"Merkle proof failed for {txid.hex()}")
