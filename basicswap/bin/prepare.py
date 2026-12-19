@@ -32,6 +32,7 @@ from basicswap.base import getaddrinfo_tor
 from basicswap.basicswap import BasicSwap
 from basicswap.basicswap_util import disableCoinSettings, enableCoinSettings
 from basicswap.chainparams import (
+    electrum_coins,
     Coins,
     chainparams,
     evm_contract_coins,
@@ -98,8 +99,7 @@ coin_prepare_modules = {
 }
 
 electrum_supported_coins = {
-    "bitcoin": "btc",
-    "litecoin": "ltc",
+    chainparams[c]["name"]: chainparams[c]["ticker"].lower() for c in electrum_coins
 }
 
 known_coins = {

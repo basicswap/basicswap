@@ -66,6 +66,7 @@ from .basicswap_util import (
     XmrSplitMsgTypes,
 )
 from .chainparams import (
+    electrum_coins,
     Coins,
     chainparams,
     evm_contract_coins,
@@ -1707,7 +1708,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
 
                 self.checkWalletSeed(c)
 
-                if c in WalletManager.SUPPORTED_COINS:
+                if c in electrum_coins:
                     self._syncLiteWalletToRPCOnStartup(c)
 
             elif self.coin_clients[c]["connection_type"] == "electrum":
@@ -2339,7 +2340,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     self.checkWalletSeed(c)
 
             for c in self.activeCoins():
-                if c in WalletManager.SUPPORTED_COINS:
+                if c in electrum_coins:
                     if self.coin_clients[c].get("connection_type") == "rpc":
                         try:
                             self._syncLiteWalletToRPCOnStartup(c)
@@ -2366,7 +2367,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             self.log.warning(f"Could not check locked state: {e}")
             return
 
-        for c in WalletManager.SUPPORTED_COINS:
+        for c in electrum_coins:
             if c in self.getListOfWalletCoins():
                 cc = self.coin_clients.get(c)
                 if cc and cc.get("connection_type") == "electrum":
@@ -2486,7 +2487,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
     def _migrateWalletToLiteMode(self, coin_type: Coins) -> dict:
         result = {"success": False, "count": 0, "error": None}
 
-        if coin_type not in WalletManager.SUPPORTED_COINS:
+        if coin_type not in electrum_coins:
             result["error"] = "Coin not supported for lite wallet"
             return result
 
@@ -2547,7 +2548,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
     def importWIFKey(self, coin_type: Coins, wif_key: str, label: str = "") -> dict:
         result = {"success": False, "address": None, "error": None}
 
-        if coin_type not in WalletManager.SUPPORTED_COINS:
+        if coin_type not in electrum_coins:
             result["error"] = "Coin not supported for lite wallet"
             return result
 
@@ -2588,7 +2589,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
 
     def _checkElectrumWalletEmpty(self, coin_type: Coins) -> dict:
         try:
-            if coin_type in WalletManager.SUPPORTED_COINS:
+            if coin_type in electrum_coins:
                 try:
                     cursor = self.openDB()
                     try:
@@ -2732,7 +2733,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
     def _syncWalletIndicesToRPC(self, coin_type: Coins) -> dict:
         result = {"success": False, "last_index": 0, "error": None}
 
-        if coin_type not in WalletManager.SUPPORTED_COINS:
+        if coin_type not in electrum_coins:
             result["error"] = "Coin not supported"
             return result
 
@@ -3192,7 +3193,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             coin_name = getCoinName(coin_type)
             self.log.info(f"Manual sweep requested for {coin_name}")
 
-            if coin_type in WalletManager.SUPPORTED_COINS:
+            if coin_type in electrum_coins:
                 if not self._wallet_manager.isInitialized(coin_type):
                     try:
                         self.initializeWalletManager(coin_type)
@@ -3449,7 +3450,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 return {"has_legacy_funds": False}
 
             ci = self.ci(coin_type)
-            hrp = ci.chainparams_network().get("hrp", "bc")
+            hrp = ci.chainparams_network()["hrp"]
 
             # Legacy addresses only enter the wallet through a full node wallet
             # migration.  Filter before querying, a wallet with none needs no
@@ -3526,7 +3527,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         return addresses
 
     def initializeWalletManager(self, coin_type: Coins) -> bool:
-        if coin_type not in WalletManager.SUPPORTED_COINS:
+        if coin_type not in electrum_coins:
             return False
 
         if self._wallet_manager.isInitialized(coin_type):
@@ -3587,7 +3588,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             legacy_root_hash = ci.getSeedHash(root_key, 20)
             self.setStringKV(key_str, legacy_root_hash.hex(), cursor)
 
-        if coin_type in (Coins.LTC, Coins.BTC):
+        if coin_type in electrum_coins:
             from basicswap.contrib.test_framework.script import hash160
             from basicswap.util.extkey import ExtKeyPair
 
@@ -5673,7 +5674,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         if ci.checkExpectedSeed(expect_seedid):
             ci.setWalletSeedWarning(False)
             return True
-        if c in (Coins.DCR, Coins.LTC, Coins.BTC):
+        if c == Coins.DCR or c in electrum_coins:
             alt_seedid = self.getStringKV(
                 "main_wallet_seedid_alt_" + ci.coin_name().lower()
             )
@@ -5682,7 +5683,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 return True
 
             _, is_locked = self.getLockedState()
-            if not is_locked and c in (Coins.LTC, Coins.BTC):
+            if not is_locked and c in electrum_coins:
                 try:
                     from basicswap.contrib.test_framework.script import hash160
                     from basicswap.util.extkey import ExtKeyPair
@@ -19000,7 +19001,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 self.addWalletInfoRecord(coin, 1, wi)
                 updated = True
 
-            if not is_electrum and coin in WalletManager.SUPPORTED_COINS:
+            if not is_electrum and coin in electrum_coins:
                 self._syncAddressesFromFullNode(coin)
         except Exception as e:
             self.log.error(f"updateWalletInfo {e}.")
@@ -19049,7 +19050,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         return imported
 
     def rescanWalletAddresses(self, coin_type: Coins) -> dict:
-        if coin_type not in WalletManager.SUPPORTED_COINS:
+        if coin_type not in electrum_coins:
             return {"success": False, "error": "Coin not supported for rescan"}
 
         try:

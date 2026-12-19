@@ -23,10 +23,14 @@ from basicswap.basicswap_util import (
     get_api_key_setting,
 )
 from basicswap.chainparams import (
+    electrum_coins,
+    chainparams,
     Coins,
 )
 from basicswap.interface.evm.base import nodesWithSelected
 from basicswap.util.rfc2440 import rfc2440_hash_password
+
+ELECTRUM_COIN_NAMES = {chainparams[c]["name"] for c in electrum_coins}
 
 
 def _gweiToWei(value: str):
@@ -320,10 +324,6 @@ def page_settings(self, url_split, post_string):
                             f"Network {network_type} disabled, please restart BasicSwap."
                         )
 
-            electrum_supported_coins = (
-                "bitcoin",
-                "litecoin",
-            )
             for name, c in swap_client.settings["chainclients"].items():
                 if have_data_entry(form_data, "apply_" + name):
                     active_tab = "coins"
@@ -378,7 +378,7 @@ def page_settings(self, url_split, post_string):
                             data["anon_tx_ring_size"] = int(
                                 get_data_entry(form_data, "rct_ring_size_" + name)
                             )
-                        if name in electrum_supported_coins:
+                        if name in ELECTRUM_COIN_NAMES:
                             new_connection_type = get_data_entry_or(
                                 form_data, "connection_type_" + name, None
                             )
@@ -494,10 +494,6 @@ def page_settings(self, url_split, post_string):
         except Exception as e:
             err_messages.append(str(e))
     chains_formatted = []
-    electrum_supported_coins = (
-        "bitcoin",
-        "litecoin",
-    )
 
     display_names = {}
     for name in swap_client.settings["chainclients"]:
@@ -542,7 +538,7 @@ def page_settings(self, url_split, post_string):
                 "lookups": c.get("chain_lookups", "local"),
                 "manage_daemon": c.get("manage_daemon", "Unknown"),
                 "connection_type": c.get("connection_type", "Unknown"),
-                "supports_electrum": name in electrum_supported_coins,
+                "supports_electrum": name in ELECTRUM_COIN_NAMES,
                 "clearnet_servers_text": clearnet_text,
                 "onion_servers_text": onion_text,
                 "address_gap_limit": c.get("address_gap_limit", 50),

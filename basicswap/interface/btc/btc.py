@@ -114,7 +114,7 @@ from basicswap.basicswap_util import (
     TxLockTypes,
 )
 
-from basicswap.chainparams import Coins
+from basicswap.chainparams import Coins, electrum_coins
 from basicswap.rpc import RPCError, callrpc_batch, make_rpc_func, openrpc
 
 SEQUENCE_LOCKTIME_GRANULARITY = 9  # 512 seconds
@@ -1400,7 +1400,7 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
                 if do_full_scan and self._sc._check_electrum_legacy_funds:
                     try:
                         coin_type = self.coin_type()
-                        if coin_type in (Coins.BTC, Coins.LTC):
+                        if coin_type in electrum_coins:
                             result = self._sc._computeElectrumLegacyFundsInfo(coin_type)
                             self._sc._cached_electrum_legacy_funds[int(coin_type)] = (
                                 result
@@ -5512,7 +5512,7 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
         if self.useBackend():
             return
 
-        if self.coin_type() in (Coins.BTC, Coins.LTC):
+        if self.coin_type() in electrum_coins:
             # Recreate wallet if none found
             # Required when encrypting an existing btc/ltc wallet, or switching from electrum to rpc mode. Workaround is to delete the btc/ltc wallet and recreate.
             wallets = self.rpc("listwallets")

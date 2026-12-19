@@ -63,6 +63,7 @@ scriptless_coins = (
     Coins.DOGE,
 )
 xmr_based_coins = (Coins.XMR, Coins.WOW)
+electrum_coins = (Coins.BTC, Coins.LTC)
 
 evm_contract_coins = (Coins.ETH, Coins.STABLE, Coins.ARC)
 

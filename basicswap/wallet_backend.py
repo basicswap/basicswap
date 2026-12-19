@@ -163,20 +163,15 @@ class ElectrumBackend(WalletBackend):
         max_servers: int = 1,
     ):
         from basicswap.interface.electrumx import ElectrumServer
-        from basicswap.chainparams import Coins, chainparams
+        from basicswap.chainparams import chainparams
 
         self._coin_type = coin_type
         self._log = log
         self._statuses: dict[str, str | None] = {}
 
-        coin_params = chainparams.get(coin_type, chainparams.get(Coins.BTC))
-        self._network_params = coin_params.get(chain, coin_params.get("mainnet", {}))
-
-        coin_name_map = {
-            Coins.BTC: "bitcoin",
-            Coins.LTC: "litecoin",
-        }
-        coin_name = coin_name_map.get(coin_type, "bitcoin")
+        coin_params = chainparams[coin_type]
+        self._network_params = coin_params[chain]
+        coin_name = coin_params["name"]
 
         self._host = "localhost"
         self._port = 50002

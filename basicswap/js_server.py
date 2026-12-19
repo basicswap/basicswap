@@ -30,6 +30,7 @@ from .basicswap_util import (
     NotificationTypes as NT,
 )
 from .chainparams import (
+    electrum_coins,
     Coins,
     chainparams,
     Fiat,
@@ -2365,9 +2366,8 @@ def js_electrum_discover(self, url_split, post_string, is_json) -> bytes:
         except ValueError:
             coin_type = getCoinType(coin_str)
 
-    electrum_supported = ["bitcoin", "litecoin"]
     coin_name = chainparams.get(coin_type, {}).get("name", "").lower()
-    if coin_name not in electrum_supported:
+    if coin_type not in electrum_coins:
         return bytes(
             json.dumps(
                 {"error": f"Electrum not supported for {coin_name}", "servers": []}
