@@ -4066,6 +4066,180 @@ class Test(unittest.TestCase):
         assert smsgSendWorkAboveLimit(127, 0x1E81007E, 0x1EFFFFFF) is False
         assert smsgSendWorkAboveLimit(0, 0x1E800001, 0x1EFFFFFF) is False
 
+    def test_the_networks_an_offer_is_sent_on_are_recorded(self):
+        import sqlite3
+        import time
+        from types import SimpleNamespace
+        from unittest import mock
+        from basicswap.basicswap_util import MessageNetworks
+        from basicswap.db import Concepts
+        from basicswap.network.bsx_network import BSXNetwork
+        from basicswap.util.smsg import smsgEncrypt, smsgGetID
+
+        k_from, k_to = PrivateKey(), PrivateKey()
+        # Regtest's floor as a send compact, and 60 times the work: over the switch, under the limit
+        low, high = 0x1F0F0000, 0x1F004000
+
+        class Node(DBMethods, BSXNetwork):
+            logEvent = BasicSwap.logEvent
+            revokeOffer = BasicSwap.revokeOffer
+
+            def __init__(self, sqlite_file):
+                self.sqlite_file = sqlite_file
+                self.mxDB = threading.RLock()
+                self.log = BSXLogger("test")
+                self.chain = "regtest"
+                self.debug = False
+                self.delay_event = threading.Event()
+                self._smsg_send_event = threading.Event()
+                self._smsg_max_send_work = 127
+                self._smsg_pow_without_smsg = False
+                self._have_smsg_rpc = True
+                self.active_networks = [{"type": "smsg"}, {"type": "nostr"}]
+                self.known_portals = {}
+                self.num_smsg_messages_sent = 0
+                self.SMSG_SECONDS_IN_HOUR = 60 * 60
+                self.network_addr = "network_addr"
+                self.ws_server = None
+                self.now = int(time.time())
+                self.difficulty = low
+                self.imported = []
+
+            def getTime(self):
+                return self.now
+
+            def logD(self, category, msg):
+                pass
+
+            def logIDM(self, msg_id):
+                return msg_id.hex()
+
+            def getMessageRoute(self, *args, **kwargs):
+                return None
+
+            def headerSignedForAll(self, swap_type):
+                return False
+
+            def ci(self, coin_type):
+                return SimpleNamespace(
+                    signMessage=lambda addr, msg: base64.b64encode(b"sig").decode()
+                )
+
+            def getPrivkeyForAddress(self, cursor, addr):
+                return bytes.fromhex("03" * 32)
+
+            def getPubkeyForAddress(self, cursor, addr):
+                return PrivateKey(bytes.fromhex("04" * 32)).public_key.format()
+
+            def callrpc(self, method, params=[], wallet=None, timeout=10):
+                if method == "getblockchaininfo":
+                    return {"time": self.now}
+                if method == "smsggetdifficulty":
+                    return self.difficulty
+                if method == "smsgimport":
+                    self.imported.append(bytes.fromhex(params[0]))
+                    return {}
+                raise AssertionError(method)
+
+        nostr_sent = []
+
+        def fake_send_nostr(
+            self, network, addr_from, addr_to, payload, *args, **kwargs
+        ):
+            msg = smsgEncrypt(k_from.secret, k_to.public_key.format(), payload)
+            nostr_sent.append(smsgGetID(msg))
+            return smsgGetID(msg), msg
+
+        def fake_forward_nostr(self, network, smsg_msg, expire_at=None):
+            nostr_sent.append(smsgGetID(smsg_msg))
+            return smsgGetID(smsg_msg)
+
+        def post_offer() -> bytes:
+            cursor = node.openDB()
+            try:
+                offer_id = node.sendMessage(
+                    "addr_from",
+                    "network_addr",
+                    "00" * 20,
+                    3600,
+                    cursor,
+                    linked_type=Concepts.OFFER,
+                )
+                add_offer(offer_id, cursor)
+                return offer_id
+            finally:
+                node.closeDB(cursor)
+
+        def add_offer(offer_id: bytes, cursor) -> None:
+            node.add(
+                Offer(
+                    offer_id=offer_id,
+                    active_ind=1,
+                    addr_from="addr_from",
+                    time_valid=3600,
+                    expire_at=node.now + 3600,
+                    swap_type=1,
+                ),
+                cursor,
+            )
+
+        def query(sql: str) -> list:
+            cursor = node.openDB()
+            try:
+                return cursor.execute(sql).fetchall()
+            finally:
+                node.closeDB(cursor, commit=False)
+
+        def sent_on(offer_id: bytes) -> list:
+            cursor = node.openDB()
+            try:
+                return node.getSentOnNetworks(Concepts.OFFER, offer_id, cursor)
+            finally:
+                node.closeDB(cursor, commit=False)
+
+        def queued_nets() -> list:
+            return [r[0] for r in query("SELECT message_nets FROM smsg_send_queue")]
+
+        with (
+            tempfile.TemporaryDirectory() as tmp_dir,
+            mock.patch("basicswap.network.bsx_network.sendNostrMsg", fake_send_nostr),
+            mock.patch(
+                "basicswap.network.bsx_network.forwardNostrMsg", fake_forward_nostr
+            ),
+        ):
+            sqlite_file = os.path.join(tmp_dir, "sent_on.sqlite")
+            con = sqlite3.connect(sqlite_file)
+            create_db_(con, logging.getLogger())
+            con.close()
+            node = Node(sqlite_file)
+            assert node.smsgWorkAboveSwitch(high) and not node.smsgWorkAboveLimit(high)
+            assert not node.smsgWorkAboveSwitch(low)
+
+            # Posted while SMSG costs too much: it goes out on nostr alone
+            node.difficulty = high
+            offer_a = post_offer()
+            assert nostr_sent == [offer_a] and queued_nets() == []
+            assert sent_on(offer_a) == [MessageNetworks.NOSTR]
+
+            # Posted on both: nothing is recorded until the queue has sent it
+            node.difficulty = low
+            nostr_sent.clear()
+            offer_b = post_offer()
+            assert sent_on(offer_b) == [] and nostr_sent == []
+            node.processSmsgSendQueue()
+            assert [smsgGetID(m) for m in node.imported] == [offer_b]
+            assert nostr_sent == [offer_b] and queued_nets() == []
+            assert sent_on(offer_b) == [MessageNetworks.SMSG, MessageNetworks.NOSTR]
+
+            # A revoke is linked to its offer but isn't the offer: it records nothing, sent directly or from the queue
+            node.difficulty = high
+            node.revokeOffer(offer_a)
+            assert len(nostr_sent) == 2 and queued_nets() == ["smsg"]
+            node.processSmsgSendQueue()
+            assert len(node.imported) == 2 and queued_nets() == []
+            assert sent_on(offer_a) == [MessageNetworks.NOSTR]
+            assert len(query("SELECT 1 FROM message_network_links")) == 3
+
     def test_smsg_send_queue(self):
         import sqlite3
         import time
