@@ -376,12 +376,20 @@ jobs:
         key: cores-${{ runner.os }}-${{ hashFiles('**/core_versions.txt') }}
         fail-on-cache-miss: true
     - name: Run ${{ matrix.name }}
+      id: run_test
       run: |
         export PYTHONPATH=$(pwd)
         export PARTICL_BINDIR="$BIN_DIR/particl"
         export BITCOIN_BINDIR="$BIN_DIR/bitcoin"
         export XMR_BINDIR="$BIN_DIR/monero"
         pytest tests/basicswap/test_btc_xmr.py::${{ matrix.klass || 'TestBTC' }} -k "${{ matrix.tests }}"
+    - name: Print Particl logs on failure
+      if: ${{ failure() && steps.run_test.conclusion == 'failure' }}
+      run: |
+        for i in 0 1 2; do
+          echo "=== part_${i} debug.log ==="
+          tail -n 300 /tmp/basicswap/part_${i}/regtest/debug.log || true
+        done
 
   test_evm:
     needs: [changes, prepare-cores]
