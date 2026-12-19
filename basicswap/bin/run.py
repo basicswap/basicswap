@@ -20,7 +20,12 @@ import traceback
 import basicswap.config as cfg
 from basicswap import __version__
 from basicswap.basicswap import BasicSwap
-from basicswap.chainparams import chainparams, Coins, isKnownCoinName
+from basicswap.chainparams import (
+    chainparams,
+    Coins,
+    isKnownCoinName,
+    xmr_based_coins,
+)
 from basicswap.network.simplex.client import startSimplexNetworkClient
 from basicswap.rpc import close_rpc_connections
 from basicswap.ui.util import getCoinName
@@ -460,7 +465,7 @@ def runClient(
             except Exception as e:  # noqa: F841
                 logger.warning(f"Not starting unknown coin: {c}")
                 continue
-            if c in ("monero", "wownero"):
+            if coin_id in xmr_based_coins:
                 if v["manage_daemon"] is True:
                     swap_client.log.info(f"Starting {display_name} daemon")
                     filename: str = getCoreBinName(coin_id, v, c + "d")

@@ -32,6 +32,7 @@ from basicswap.base import getaddrinfo_tor
 from basicswap.basicswap import BasicSwap
 from basicswap.basicswap_util import disableCoinSettings, enableCoinSettings
 from basicswap.chainparams import (
+    xmr_based_coins,
     electrum_coins,
     Coins,
     chainparams,
@@ -690,7 +691,7 @@ def modify_tor_config(
     coin_settings = settings["chainclients"][coin]
     data_dir = coin_settings["datadir"]
 
-    if coin in ("monero", "wownero"):
+    if getCoinIdFromName(coin) in xmr_based_coins:
         core_conf_name: str = coin_settings.get("config_filename", coin + "d.conf")
         core_conf_path = os.path.join(data_dir, core_conf_name)
         if not os.path.exists(core_conf_path):
@@ -714,18 +715,16 @@ def modify_tor_config(
                 # Disable tor first
                 for line in fp_in:
                     skip_line: bool = False
-                    if coin in ("wownero", "monero"):
-                        for opt_line in monerod_proxy_config:
-                            setting: str = opt_line[0 : opt_line.find("=") + 1]
-                            if line.startswith(setting):
-                                skip_line = True
-                                break
+                    for opt_line in monerod_proxy_config:
+                        setting: str = opt_line[0 : opt_line.find("=") + 1]
+                        if line.startswith(setting):
+                            skip_line = True
+                            break
                     if not skip_line:
                         fp.write(line)
             if enable:
-                if coin in ("wownero", "monero"):
-                    for opt_line in monerod_proxy_config:
-                        fp.write(opt_line + "\n")
+                for opt_line in monerod_proxy_config:
+                    fp.write(opt_line + "\n")
 
         with open(wallet_conf_path, "w") as fp:
             with open(wallet_conf_path + ".last") as fp_in:

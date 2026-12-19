@@ -23,6 +23,7 @@ from basicswap.basicswap_util import (
     get_api_key_setting,
 )
 from basicswap.chainparams import (
+    xmr_based_coins,
     electrum_coins,
     chainparams,
     Coins,
@@ -31,6 +32,7 @@ from basicswap.interface.evm.base import nodesWithSelected
 from basicswap.util.rfc2440 import rfc2440_hash_password
 
 ELECTRUM_COIN_NAMES = {chainparams[c]["name"] for c in electrum_coins}
+XMR_COIN_NAMES = {chainparams[c]["name"] for c in xmr_based_coins}
 
 
 def _gweiToWei(value: str):
@@ -328,7 +330,7 @@ def page_settings(self, url_split, post_string):
                 if have_data_entry(form_data, "apply_" + name):
                     active_tab = "coins"
                     data = {"lookups": get_data_entry(form_data, "lookups_" + name)}
-                    if name in ("monero", "wownero"):
+                    if name in XMR_COIN_NAMES:
                         data["fee_priority"] = int(
                             get_data_entry(form_data, "fee_priority_" + name)
                         )
@@ -548,7 +550,7 @@ def page_settings(self, url_split, post_string):
                 ),
             }
         )
-        if name in ("monero", "wownero"):
+        if name in XMR_COIN_NAMES:
             chains_formatted[-1]["fee_priority"] = c.get("fee_priority", 0)
             chains_formatted[-1]["manage_wallet_daemon"] = c.get(
                 "manage_wallet_daemon", "Unknown"
