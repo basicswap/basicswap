@@ -266,7 +266,7 @@ const ApiManager = (function() {
                         const coinKey = coinSymbol.toLowerCase();
                         volumeData[coinKey] = {
                             total_volume: (data.volume_24h !== undefined && data.volume_24h !== null) ? data.volume_24h : null,
-                            price_change_percentage_24h: data.price_change_24h || 0
+                            price_change_percentage_24h: data.price_change_24h ?? null
                         };
                     });
 

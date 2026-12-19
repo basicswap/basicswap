@@ -20306,7 +20306,9 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                         float(volume_24h) if volume_24h is not None else None
                     ),
                     "price_change_24h": (
-                        float(price_change_24h) if price_change_24h is not None else 0.0
+                        float(price_change_24h)
+                        if price_change_24h is not None
+                        else None
                     ),
                     "timestamp": now,
                 }
@@ -20351,7 +20353,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                         "price_change_24h": (
                             str(price_change_24h)
                             if price_change_24h is not None
-                            else "0.0"
+                            else "None"
                         ),
                         "rate_source": rate_source,
                         "last_updated": now,
@@ -20521,7 +20523,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 if coin_id in return_data:
                     continue
                 volume_24h = None
-                price_change_24h = 0.0
+                price_change_24h = None
                 try:
                     if row[1] is not None and row[1] != "None":
                         volume_24h = float(row[1])
