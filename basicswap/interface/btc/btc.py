@@ -5765,6 +5765,13 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
     def canSendMercyTx(self) -> bool:
         return True
 
+    def swipePaysPubkey(self, swipe_tx: bytes, pubkey: bytes) -> bool:
+        script = self.getScriptForPubkeyHash(self.pkh(pubkey))
+        return any(
+            getattr(out, "scriptPubKey", None) == script
+            for out in self.loadTx(swipe_tx).vout
+        )
+
     def createMercyTx(
         self,
         refund_swipe_tx_bytes: bytes,

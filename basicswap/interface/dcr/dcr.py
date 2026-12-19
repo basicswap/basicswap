@@ -1896,6 +1896,10 @@ class DCRInterface(FeeValidator, Secp256k1Interface):
     def canSendMercyTx(self) -> bool:
         return True
 
+    def swipePaysPubkey(self, swipe_tx: bytes, pubkey: bytes) -> bool:
+        dest = self.getPubkeyHashDest(self.pkh(pubkey))
+        return any(out.script_pubkey == dest for out in self.loadTx(swipe_tx).vout)
+
     def getSpendableOutputs(self):
         # lockOutput locks in the regular tree only.
         return [

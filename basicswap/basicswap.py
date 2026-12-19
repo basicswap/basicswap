@@ -9714,6 +9714,9 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                                 raise TemporaryError(
                                     "Debug: BID_DONT_SPEND_COIN_A_LOCK_REFUND2"
                                 )
+                            needs_mercy: bool = self.swipeNeedsMercyAction(
+                                ci_from, bid, offer, xmr_swap
+                            )
                             try:
                                 txid = ci_from.publishTx(
                                     xmr_swap.a_lock_refund_swipe_tx
@@ -9739,7 +9742,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                                 txid=bytes.fromhex(txid),
                                 chain_height=ci_from.getChainHeight(),
                             )
-                            if ci_from.altruistic() and ci_from.canSendMercyTx():
+                            if needs_mercy:
                                 # Not all coins pay the swipe to a key derived for
                                 # the swap: the BCH covenant forces the output to a
                                 # wallet address the wallet can select from.  Lock
@@ -10507,14 +10510,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
 
         ka_swipe = None
         if ci_from.swipePaysKey():
-            reverse_bid: bool = self.is_reverse_ads_bid(offer.coin_from, offer.coin_to)
-            ka_swipe = self.getPathKey(
-                Coins(offer.coin_to if reverse_bid else offer.coin_from),
-                Coins(offer.coin_from if reverse_bid else offer.coin_to),
-                bid.created_at,
-                xmr_swap.contract_count,
-                KeyTypes.KA_SWIPE,
-            )
+            ka_swipe = self.getSwipeKey(bid, offer, xmr_swap)
 
         # Not getMercyPrevout, that only finds an output the wallet owns.
         swipe_n: int = ci_from.getMercyWatchVouts(swipe_tx.txid.hex())[0]
@@ -10525,6 +10521,24 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 f"Reading swipe tx {self.logIDT(swipe_tx.txid)} failed: {e}"
             )
         return swipe_tx, swipe_out, ka_swipe
+
+    def getSwipeKey(self, bid, offer, xmr_swap) -> bytes:
+        reverse_bid: bool = self.is_reverse_ads_bid(offer.coin_from, offer.coin_to)
+        return self.getPathKey(
+            Coins(offer.coin_to if reverse_bid else offer.coin_from),
+            Coins(offer.coin_from if reverse_bid else offer.coin_to),
+            bid.created_at,
+            xmr_swap.contract_count,
+            KeyTypes.KA_SWIPE,
+        )
+
+    def swipeNeedsMercyAction(self, ci_from, bid, offer, xmr_swap) -> bool:
+        if not ci_from.swipePaysKey():
+            return ci_from.altruistic() and ci_from.canSendMercyTx()
+        return ci_from.swipePaysPubkey(
+            xmr_swap.a_lock_refund_swipe_tx,
+            ci_from.getPubkey(self.getSwipeKey(bid, offer, xmr_swap)),
+        )
 
     def _spendSwipePayout(
         self,
@@ -11609,6 +11623,31 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                         # open until the watch times out.
                         bid.setState(BidStates.XMR_SWAP_FAILED_SWIPED)
                 else:
+                    if (
+                        TxTypes.MERCY not in bid.txns
+                        and TxTypes.SWIPE_SWEEP not in bid.txns
+                        and self.countQueuedActions(
+                            cursor, bid_id, ActionTypes.SEND_MERCY_TX
+                        )
+                        < 1
+                        and xmr_swap.a_lock_refund_swipe_tx is not None
+                        and ci_from.getTxid(xmr_swap.a_lock_refund_swipe_tx)
+                        == spending_txid
+                    ):
+                        try:
+                            if self.swipeNeedsMercyAction(
+                                ci_from, bid, offer, xmr_swap
+                            ):
+                                self.createActionInSession(
+                                    self.get_delay_event_seconds(),
+                                    ActionTypes.SEND_MERCY_TX,
+                                    bid_id,
+                                    cursor,
+                                )
+                        except Exception as e:
+                            self.log.warning(
+                                f"Could not check the swipe payout for bid {self.log.id(bid_id)}: {e}"
+                            )
                     if (
                         self.countQueuedActions(
                             cursor, bid_id, ActionTypes.SEND_MERCY_TX
@@ -16233,6 +16272,24 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         elif not ci_from.canSendMercyTx():
             skip_reason = f"{ci_from.coin_name()} can't build a mercy tx"
         if skip_reason:
+            if ci_from.swipePaysKey() and ci_from.canSendMercyTx():
+                swipe_tx, swipe_out, _ = self._getSwipePayout(
+                    ci_from, bid, offer, xmr_swap
+                )
+                if (
+                    swipe_out is None
+                    and swipe_tx.chain_height is not None
+                    and ci_from.getChainHeight() - swipe_tx.chain_height
+                    < self._mercy_watch_timeout_blocks
+                ):
+                    delay = self.get_delay_event_seconds()
+                    self.log.info(
+                        f"Waiting for the swipe to confirm before sweeping it, bid {self.log.id(bid_id)}, retrying in {delay} seconds."
+                    )
+                    self.createActionInSession(
+                        delay, ActionTypes.SEND_MERCY_TX, bid_id, cursor
+                    )
+                    return
             self.log.info(
                 f"Not sending mercy tx for bid {self.log.id(bid_id)}: {skip_reason}."
             )
@@ -19939,14 +19996,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             # Derived per swap rather than taken from the address pool: the mercy
             # tx spends this output, and a pooled address is one the coin wallet
             # could spend first.
-            ka_swipe = self.getPathKey(
-                coin_from,
-                coin_to,
-                bid.created_at,
-                xmr_swap.contract_count,
-                KeyTypes.KA_SWIPE,
-            )
-            pubkey_dest = ci.getPubkey(ka_swipe)
+            pubkey_dest = ci.getPubkey(self.getSwipeKey(bid, offer, xmr_swap))
             pkh_dest = ci.pkh(pubkey_dest)
         else:
             pkh_dest = ci.decodeAddress(self.getReceiveAddressForCoin(ci.coin_type()))
