@@ -158,7 +158,7 @@ Continue from the [Run Using Docker](#run-using-docker) section.
 
 ### Ubuntu Setup
 
-    apt-get install --no-install-recommends git python3-venv libpython3-dev gnupg pkg-config gcc libc-dev curl jq
+    apt-get install --no-install-recommends git python3-venv libpython3-dev gnupg pkg-config gcc g++ libc-dev curl jq
 
 
 ### OSX Setup
@@ -193,9 +193,10 @@ From https://pypi.org/project/certifi/
     sudo python3 bin/install_certifi.py
 
 
-Continue installing dependencies and Basicswap.
+Continue installing dependencies and Basicswap.  The build tools are installed first, from
+hashed pins, and the packages built from source use them rather than fetching their own.
 
-    pip3 install -r requirements.txt --require-hashes && pip3 install .
+    pip3 install -r requirements-build.txt --require-hashes && pip3 install -r requirements.txt --require-hashes --no-build-isolation && pip3 install --no-build-isolation .
 
 
 Prepare the datadir:
