@@ -14997,7 +14997,12 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     self.log.debug(f"After tx {lock_tx_signed.hex()}")
                     raise ValueError("Coin A lock tx txid changed after signing!")
 
-            txid_hex = ci_from.publishTx(lock_tx_signed)
+            try:
+                txid_hex = ci_from.publishTx(lock_tx_signed)
+            except Exception as e:
+                if not ci_from.isTxExistsError(str(e)):
+                    raise
+                txid_hex = ci_from.getTxid(lock_tx_signed).hex()
 
             if txid_hex != b2h(xmr_swap.a_lock_tx_id):
                 if not self.isBchXmrSwap(offer):
