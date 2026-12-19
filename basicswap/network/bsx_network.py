@@ -494,6 +494,36 @@ class BSXNetwork:
             },
         )
 
+    def getSentOnNetworks(self, linked_type, linked_id: bytes, cursor) -> list:
+        query = """SELECT DISTINCT network_id FROM message_network_links
+                   WHERE linked_type = :linked_type AND linked_id = :linked_id AND link_type = :link_type
+                   ORDER BY network_id"""
+        rows = cursor.execute(
+            query,
+            {
+                "linked_type": linked_type,
+                "linked_id": linked_id,
+                "link_type": MessageNetworkLinkTypes.SENT_ON,
+            },
+        )
+        return [row[0] for row in rows]
+
+    def recordSentOn(self, linked_type, linked_id: bytes, network_ids, cursor) -> None:
+        use_cursor = self.openDB(cursor)
+        try:
+            known = self.getSentOnNetworks(linked_type, linked_id, use_cursor)
+            for network_id in sorted(set(network_ids) - set(known)):
+                self.addMessageNetworkLink(
+                    linked_type,
+                    linked_id,
+                    MessageNetworkLinkTypes.SENT_ON,
+                    network_id,
+                    use_cursor,
+                )
+        finally:
+            if cursor is None:
+                self.closeDB(use_cursor)
+
     def getActiveNetwork(self, network_id: int):
         for network in self.active_networks:
             if networkTypeToID(network["type"]) == network_id:
@@ -1008,6 +1038,20 @@ class BSXNetwork:
                     self.usePortal(use_portal, smsg_msg, addr_from, forward_to, cursor)
                     networks_sent_to.add(network_type_to)
 
+        # An offer's id is its own message's id, so only the offer itself is sent without one.
+        # SMSG is only queued for a portal here, and recorded once the portal has it.
+        if (
+            linked_type == Concepts.OFFER
+            and linked_id is None
+            and message_id is not None
+        ):
+            self.recordSentOn(
+                Concepts.OFFER,
+                message_id,
+                networks_sent_to - {MessageNetworks.SMSG},
+                cursor,
+            )
+
         return message_id
 
     def sendSmsg(
@@ -1257,6 +1301,7 @@ class BSXNetwork:
         active_networks_list, bridged_networks_list = self.expandMessageNets(
             row.message_nets
         )
+        networks_sent_to = {MessageNetworks.SMSG}
         cursor = self.openDB()
         try:
             offer = (
@@ -1278,13 +1323,16 @@ class BSXNetwork:
                     None,
                     None,
                     smsg_msg=smsg,
-                    networks_sent_to={MessageNetworks.SMSG},
+                    networks_sent_to=networks_sent_to,
                     expire_at=None if offer is None else offer.expire_at,
                 )
             except Exception as e:
                 self.logQueuedSmsgEvent(
                     row, message_id, f"sent on SMSG, not forwarded: {e}", cursor
                 )
+            # An offer's id is its own message's id, a revoke of it has another
+            if row.linked_type == Concepts.OFFER and row.linked_id == message_id:
+                self.recordSentOn(Concepts.OFFER, message_id, networks_sent_to, cursor)
             cursor.execute(
                 "DELETE FROM smsg_send_queue WHERE record_id = :record_id",
                 {"record_id": row.record_id},
@@ -1313,6 +1361,10 @@ class BSXNetwork:
         cursor = self.openDB()
         try:
             self.usePortal(portal, smsg, row.addr_from, None, cursor)
+            if row.linked_type == Concepts.OFFER and row.linked_id == message_id:
+                self.recordSentOn(
+                    Concepts.OFFER, message_id, {MessageNetworks.SMSG}, cursor
+                )
             cursor.execute(
                 "DELETE FROM smsg_send_queue WHERE record_id = :record_id",
                 {"record_id": row.record_id},
