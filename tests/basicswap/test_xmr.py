@@ -24,6 +24,7 @@ from unittest.mock import patch
 from coincurve.keys import PrivateKey
 
 import basicswap.config as cfg
+import basicswap.funds_proof as funds_proof
 from basicswap.db import Concepts
 from basicswap.basicswap import (
     Coins,
@@ -55,6 +56,7 @@ from tests.basicswap.util.common import (
     make_boolean,
     post_json_req,
     read_json_api,
+    requireFundsProofs,
     callrpc_cli,
     prepareDataDir,
     prepare_balance,
@@ -82,6 +84,7 @@ from tests.basicswap.util.common import (
     PREFIX_SECRET_KEY_REGTEST,
     BTC_USE_DESCRIPTORS,
     BTC_USE_LEGACY_KEY_PATHS,
+    TEST_FUNDS_PROOF,
 )
 from basicswap.db_util import (
     remove_expired_data,
@@ -736,6 +739,8 @@ class BaseTest(unittest.TestCase):
                     log_name=f"BasicSwap{i}",
                 )
                 cls.swap_clients.append(sc)
+                if TEST_FUNDS_PROOF:
+                    requireFundsProofs(sc, test_delay_event)
                 sc.setDaemon(Coins.BTC, cls.btc_daemons[i])
                 sc.setDaemon(Coins.PART, cls.part_daemons[i])
 
@@ -3162,6 +3167,48 @@ class Test(BaseTest):
             ci0.txFeeOutputsError(txid, [(fee_std, view_key), (fee_std, view_key)])
             == f"Missing fee output 1, value {fee_std.nValue}"
         )
+
+    def test_20_funds_proof(self):
+        logging.info("---------- Test bids prove their funds when the offer asks")
+        swap_clients = self.swap_clients
+        forward_id = swap_clients[0].postOffer(
+            Coins.PART,
+            Coins.XMR,
+            10 * COIN,
+            0.11 * XMR_COIN,
+            10 * COIN,
+            SwapTypes.XMR_SWAP,
+            extra_options={"funds_proof": True},
+        )
+        reverse_id = swap_clients[1].postOffer(
+            Coins.XMR,
+            Coins.PART,
+            1 * XMR_COIN,
+            10 * COIN,
+            1 * XMR_COIN,
+            SwapTypes.XMR_SWAP,
+            extra_options={"funds_proof": True},
+        )
+        for offer_id, offerer, bidder in ((forward_id, 0, 1), (reverse_id, 1, 0)):
+            wait_for_offer(test_delay_event, swap_clients[bidder], offer_id)
+            offer = swap_clients[bidder].getOffer(offer_id)
+            assert offer.funds_proof
+            with patch.object(funds_proof, "makeFundsProof", return_value=b""):
+                unproven_id = swap_clients[bidder].postXmrBid(
+                    offer_id, offer.amount_from
+                )
+            bid_id = swap_clients[bidder].postXmrBid(offer_id, offer.amount_from)
+            wait_for_bid(
+                test_delay_event,
+                swap_clients[offerer],
+                bid_id,
+                BidStates.BID_RECEIVED,
+                wait_for=(self.extra_wait_time + 40),
+            )
+            assert swap_clients[bidder].getBid(bid_id).funds_proof
+            test_delay_event.wait(10)
+            assert swap_clients[offerer].getBid(unproven_id) is None
+            swap_clients[offerer].revokeOffer(offer_id)
 
     def test_97_withdraw_all(self):
         logging.info("---------- Test XMR withdrawal all")

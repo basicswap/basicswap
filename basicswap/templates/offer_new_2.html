@@ -38,6 +38,15 @@
             </div>
             <p class="text-xs text-gray-500 dark:text-gray-300 mt-2">How long your offer stays visible to other traders. After this time it expires automatically and no new bids can be made.</p>
           </div>
+          {% if data.funds_proof_allowed %}
+          <div class="flex items-start">
+            <input class="mt-0.5 w-4 h-4 text-blue-600 bg-gray-50 border-gray-300 rounded focus:ring-blue-500 dark:bg-gray-500 dark:border-gray-400" type="checkbox" id="funds_proof" name="funds_proof" value="true"{% if data.funds_proof %} checked{% endif %}>
+            <div class="ml-2 text-sm">
+              <label class="font-medium text-gray-800 dark:text-white" for="funds_proof">Require proof of funds</label>
+              <p class="text-xs text-gray-500 dark:text-gray-300">Each bid must prove its sender holds the coin it will send.</p>
+            </div>
+          </div>
+          {% endif %}
           {% if data.debug_ui == true %}
           <div>
             <label class="block mb-1.5 text-sm font-medium text-coolGray-800 dark:text-white">Contract locked (minutes)</label>

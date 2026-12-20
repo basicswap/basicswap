@@ -12,7 +12,7 @@ import time
 from contextlib import contextmanager
 from enum import IntEnum, auto
 
-CURRENT_DB_VERSION = 47
+CURRENT_DB_VERSION = 48
 CURRENT_DB_DATA_VERSION = 11
 
 
@@ -215,6 +215,7 @@ class Offer(Table, StateRows):
     rate_negotiable = Column("bool")
     auto_accept_type = Column("integer")
     message_nets = Column("string")
+    funds_proof = Column("bool")
 
     # Local fields
     auto_accept_bids = Column("bool")
@@ -267,6 +268,7 @@ class Bid(Table, StateRows):
     was_received = Column("bool")
     contract_count = Column("integer")
     debug_ind = Column("integer")
+    funds_proof = Column("blob")
     security_token = Column("blob")
 
     chain_a_height_start = Column("integer")  # Height of script chain before the swap

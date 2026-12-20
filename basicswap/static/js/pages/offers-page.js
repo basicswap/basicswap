@@ -871,6 +871,7 @@ function formatInitialData(data) {
         is_revoked: Boolean(offer.is_revoked),
         is_public: offer.is_public !== undefined ? Boolean(offer.is_public) : false,
         auto_accept_type: offer.auto_accept_type !== undefined ? Number(offer.auto_accept_type) : 0,
+        funds_proof: Boolean(offer.funds_proof),
         unique_id: `${offer.offer_id}_${offer.created_at}_${offer.coin_from}_${offer.coin_to}`
     }));
 }
@@ -1505,6 +1506,8 @@ function createDetailsColumn(offer, identity = null) {
         <td class="py-8 px-4 text-xs text-left hidden xl:block">
             <div class="flex flex-col gap-2 relative">
                 ${showPublicPrivateTags ? `<span class="inline-flex pl-6 pr-6 py-1 justify-center text-[10px] w-1/4 font-medium text-gray-100 rounded-md ${tagClass}">${tagText}</span>
+                ` : ''}
+                ${offer.funds_proof ? `<span class="inline-flex pl-6 pr-6 py-1 justify-center text-[10px] w-1/4 font-medium text-gray-100 rounded-md bg-blue-600" title="Bids must prove their funds">Proof of Funds</span>
                 ` : ''}
 
                 <a data-tooltip-target="tooltip-recipient-${escapeHtml(offer.offer_id)}" href="/identity/${escapeHtml(addrFrom)}" class="flex items-center">

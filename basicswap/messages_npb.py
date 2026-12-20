@@ -155,6 +155,11 @@ class OfferMessage(NonProtobufClass):
         20: ("auto_accept_type", NPBW_INT, 0),
         21: ("message_nets", NPBW_BYTES, NPBF_STR),
         22: ("contract_address", NPBW_BYTES, NPBF_STR),  # EVM_XMR_SWAP only
+        24: (
+            "funds_proof",
+            NPBW_INT,
+            0,
+        ),  # Bids prove the coin they send, XMR_SWAP only
     }
 
 
@@ -211,6 +216,7 @@ class XmrBidMessage(NonProtobufClass):
         8: ("kbsf_dleag", NPBW_BYTES, 0),
         9: ("dest_af", NPBW_BYTES, 0),
         10: ("message_nets", NPBW_BYTES, NPBF_STR),
+        11: ("funds_proof", NPBW_BYTES, 0),
     }
 
 
@@ -275,6 +281,7 @@ class ADSBidIntentMessage(NonProtobufClass):
         4: ("amount_from", NPBW_INT, 0),
         5: ("amount_to", NPBW_INT, 0),
         6: ("message_nets", NPBW_BYTES, NPBF_STR),
+        7: ("funds_proof", NPBW_BYTES, 0),
     }
 
 

@@ -28,6 +28,7 @@ from basicswap.db import (
 from basicswap.util import (
     ensure,
     format_amount,
+    toBool,
 )
 from basicswap.basicswap_util import (
     SwapTypes,
@@ -262,6 +263,11 @@ def parseOfferFormData(swap_client, form_data, page_data, options={}):
         page_data["swap_style"] = "xmr"
     else:
         page_data["swap_style"] = "atomic"
+    page_data["funds_proof_allowed"] = (
+        swap_type == SwapTypes.XMR_SWAP
+        and "coin_to" in parsed_data
+        and swap_client.ci(parsed_data["coin_to"]).canProveFunds()
+    )
 
     if "swap_type" in parsed_data:
         try:
@@ -306,6 +312,11 @@ def parseOfferFormData(swap_client, form_data, page_data, options={}):
     elif have_data_entry(form_data, "lockseconds"):
         parsed_data["lock_seconds"] = int(get_data_entry(form_data, "lockseconds"))
 
+    if have_data_entry(form_data, "funds_proof") and toBool(
+        get_data_entry(form_data, "funds_proof")
+    ):
+        page_data["funds_proof"] = True
+        parsed_data["funds_proof"] = True
     if have_data_entry(form_data, "validhrs"):
         page_data["validhrs"] = int(get_data_entry(form_data, "validhrs"))
         parsed_data["valid_for_seconds"] = page_data["validhrs"] * 60 * 60
@@ -425,6 +436,8 @@ def postNewOfferFromParsed(swap_client, parsed_data):
         extra_options["to_fee_override"] = parsed_data["to_fee_override"]
     if "valid_for_seconds" in parsed_data:
         extra_options["valid_for_seconds"] = parsed_data["valid_for_seconds"]
+    if parsed_data.get("funds_proof", False):
+        extra_options["funds_proof"] = True
 
     if "addr_to" in parsed_data:
         extra_options["addr_send_to"] = parsed_data["addr_to"]
@@ -997,6 +1010,7 @@ def page_offer(self, url_split: list[str], post_string: str) -> bytes:
         "show_edit_form": show_edit_form,
         "amount_negotiable": offer.amount_negotiable,
         "rate_negotiable": offer.rate_negotiable,
+        "funds_proof": bool(offer.funds_proof),
         "bid_amount": bid_amount,
         "bid_rate": bid_rate,
         "debug_ui": swap_client.debug_ui,
