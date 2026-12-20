@@ -224,6 +224,7 @@ jobs:
               pytest tests/basicswap/test_bidplanner.py
               pytest tests/basicswap/test_multibid.py
               pytest tests/basicswap/test_batch_lock.py
+              pytest tests/basicswap/test_funds_proof.py
               pytest tests/basicswap/test_evm_xmr_messages.py
           - name: test_nostr
             command: |

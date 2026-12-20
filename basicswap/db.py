@@ -12,7 +12,7 @@ import time
 from contextlib import contextmanager
 from enum import IntEnum, auto
 
-CURRENT_DB_VERSION = 48
+CURRENT_DB_VERSION = 50
 CURRENT_DB_DATA_VERSION = 11
 
 
@@ -215,6 +215,7 @@ class Offer(Table, StateRows):
     rate_negotiable = Column("bool")
     auto_accept_type = Column("integer")
     message_nets = Column("string")
+    funds_proof = Column("bool")
 
     # Local fields
     auto_accept_bids = Column("bool")
@@ -267,6 +268,10 @@ class Bid(Table, StateRows):
     was_received = Column("bool")
     contract_count = Column("integer")
     debug_ind = Column("integer")
+    funds_proof = Column("blob")  # The bidder's
+    offerer_funds_proof = Column("blob")  # Reverse bids only, from the accept
+    # What the follower's proof is signed over, for the leader to check it again
+    funds_proof_commitment = Column("blob")
     security_token = Column("blob")
 
     chain_a_height_start = Column("integer")  # Height of script chain before the swap

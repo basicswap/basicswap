@@ -59,6 +59,11 @@ class DOGEInterface(BTCInterface):
 
         return CScript([OP_HASH160, script_hash, OP_EQUAL])
 
+    def verifyOwnershipProof(
+        self, proof: bytes, outpoints: list, utxos: dict, commitment: bytes
+    ) -> bool:
+        return self.verifyScriptSigOwnershipProof(proof, outpoints, utxos, commitment)
+
     def getScriptForPubkeyHash(self, pkh: bytes) -> bytearray:
         # Return P2PKH
         return CScript([OP_DUP, OP_HASH160, pkh, OP_EQUALVERIFY, OP_CHECKSIG])

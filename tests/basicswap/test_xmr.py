@@ -24,6 +24,7 @@ from unittest.mock import patch
 from coincurve.keys import PrivateKey
 
 import basicswap.config as cfg
+import basicswap.funds_proof as funds_proof
 from basicswap.db import Concepts
 from basicswap.basicswap import (
     Coins,
@@ -52,9 +53,11 @@ from basicswap.interface.xmr.xmr import (
     XMRTxOut,
 )
 from tests.basicswap.util.common import (
+    ensureXmrProofOutputs,
     make_boolean,
     post_json_req,
     read_json_api,
+    requireFundsProofs,
     callrpc_cli,
     prepareDataDir,
     prepare_balance,
@@ -82,6 +85,7 @@ from tests.basicswap.util.common import (
     PREFIX_SECRET_KEY_REGTEST,
     BTC_USE_DESCRIPTORS,
     BTC_USE_LEGACY_KEY_PATHS,
+    TEST_FUNDS_PROOF,
 )
 from basicswap.db_util import (
     remove_expired_data,
@@ -736,6 +740,8 @@ class BaseTest(unittest.TestCase):
                     log_name=f"BasicSwap{i}",
                 )
                 cls.swap_clients.append(sc)
+                if TEST_FUNDS_PROOF:
+                    requireFundsProofs(sc, test_delay_event)
                 sc.setDaemon(Coins.BTC, cls.btc_daemons[i])
                 sc.setDaemon(Coins.PART, cls.part_daemons[i])
 
@@ -3162,6 +3168,349 @@ class Test(BaseTest):
             ci0.txFeeOutputsError(txid, [(fee_std, view_key), (fee_std, view_key)])
             == f"Missing fee output 1, value {fee_std.nValue}"
         )
+
+    def test_20_funds_proof(self):
+        logging.info("---------- Test bids prove their funds when the offer asks")
+        swap_clients = self.swap_clients
+        forward_id = swap_clients[0].postOffer(
+            Coins.PART,
+            Coins.XMR,
+            10 * COIN,
+            0.11 * XMR_COIN,
+            10 * COIN,
+            SwapTypes.XMR_SWAP,
+            extra_options={"funds_proof": True},
+        )
+        reverse_id = swap_clients[1].postOffer(
+            Coins.XMR,
+            Coins.PART,
+            1 * XMR_COIN,
+            10 * COIN,
+            1 * XMR_COIN,
+            SwapTypes.XMR_SWAP,
+            extra_options={"funds_proof": True},
+        )
+        for offer_id, offerer, bidder in ((forward_id, 0, 1), (reverse_id, 1, 0)):
+            wait_for_offer(test_delay_event, swap_clients[bidder], offer_id)
+            offer = swap_clients[bidder].getOffer(offer_id)
+            assert offer.funds_proof
+            with patch.object(funds_proof, "makeFundsProof", return_value=b""):
+                unproven_id = swap_clients[bidder].postXmrBid(
+                    offer_id, offer.amount_from
+                )
+            bid_id = swap_clients[bidder].postXmrBid(offer_id, offer.amount_from)
+            wait_for_bid(
+                test_delay_event,
+                swap_clients[offerer],
+                bid_id,
+                BidStates.BID_RECEIVED,
+                wait_for=(self.extra_wait_time + 40),
+            )
+            assert swap_clients[bidder].getBid(bid_id).funds_proof
+            test_delay_event.wait(10)
+            assert swap_clients[offerer].getBid(unproven_id) is None
+            swap_clients[offerer].revokeOffer(offer_id)
+
+    def test_21_funds_proof_of_the_follower(self):
+        logging.info("---------- Test the leader holds the follower to its funds proof")
+        leader, follower = self.swap_clients[0], self.swap_clients[1]
+        amount_part, amount_xmr = 10 * COIN, 1 * XMR_COIN
+
+        def onceSynced(call, *args, **kwargs):
+            # A wallet a block behind its node counts as syncing
+            for _ in range(30):
+                try:
+                    return call(*args, **kwargs)
+                except TemporaryError:
+                    test_delay_event.wait(1)
+            return call(*args, **kwargs)
+
+        def receivedBid(offerer, bidder, pair) -> bytes:
+            offer_id = onceSynced(
+                offerer.postOffer,
+                *pair,
+                SwapTypes.XMR_SWAP,
+                extra_options={"funds_proof": True},
+            )
+            wait_for_offer(test_delay_event, bidder, offer_id)
+            bid_id = onceSynced(
+                bidder.postXmrBid, offer_id, bidder.getOffer(offer_id).amount_from
+            )
+            wait_for_bid(
+                test_delay_event, offerer, bid_id, BidStates.BID_RECEIVED, wait_for=60
+            )
+            return bid_id
+
+        part_to_xmr = (Coins.PART, Coins.XMR, amount_part, XMR_COIN // 10, amount_part)
+        xmr_to_part = (Coins.XMR, Coins.PART, amount_xmr, amount_part, amount_xmr)
+
+        bid_id = receivedBid(follower, leader, xmr_to_part)
+        get_accept = follower.getADSBidIntentAcceptMessage
+
+        def unprovenAccept(bid, xmr_swap):
+            msg = get_accept(bid, xmr_swap)
+            msg.funds_proof = b""
+            return msg
+
+        with patch.object(follower, "getADSBidIntentAcceptMessage", unprovenAccept):
+            onceSynced(follower.acceptBid, bid_id)
+        test_delay_event.wait(15)
+        assert leader.getBid(bid_id).state == BidStates.BID_REQUEST_SENT
+        follower.abandonBid(bid_id)
+        leader.abandonBid(bid_id)
+
+        bid_id = receivedBid(follower, leader, xmr_to_part)
+        onceSynced(follower.acceptBid, bid_id)
+        for swap_client, sent in ((leader, True), (follower, False)):
+            wait_for_bid(
+                test_delay_event,
+                swap_client,
+                bid_id,
+                BidStates.SWAP_COMPLETED,
+                sent=sent,
+                wait_for=180,
+            )
+        assert leader.getBid(bid_id).offerer_funds_proof
+
+        bid_ids = (
+            receivedBid(leader, follower, part_to_xmr),
+            receivedBid(follower, leader, xmr_to_part),
+        )
+        send_lock = leader.sendXmrBidCoinALockTx
+        ready, spent = set(), threading.Event()
+
+        def sendLockOnceSpent(bid_id, cursor):
+            ready.add(bid_id)
+            if not spent.is_set():
+                raise TemporaryError("Waiting for the proven outputs to be spent")
+            return send_lock(bid_id, cursor)
+
+        with patch.object(leader, "sendXmrBidCoinALockTx", sendLockOnceSpent):
+            onceSynced(leader.acceptBid, bid_ids[0])
+            onceSynced(follower.acceptBid, bid_ids[1])
+            for _ in range(120):
+                if ready == set(bid_ids):
+                    break
+                test_delay_event.wait(1)
+            assert ready == set(bid_ids)
+            ci_xmr = follower.ci(Coins.XMR)
+            address: str = ci_xmr.getMainWalletAddress()
+            proofs = (
+                follower.getBid(bid_ids[0]).funds_proof,
+                follower.getBid(bid_ids[1]).offerer_funds_proof,
+            )
+            for proof in proofs:
+                _, signature = proof.decode().split(":")
+                for key_image in ci_xmr.reserveProofKeyImages(signature):
+                    params = {"key_image": key_image.hex()}
+                    with ci_xmr._mx_wallet:
+                        ci_xmr.openWallet(ci_xmr._wallet_filename)
+                        ci_xmr.rpc_wallet("thaw", params)
+                        ci_xmr.rpc_wallet(
+                            "sweep_single", {"address": address, **params}
+                        )
+            # The leader's node hears of the spends from the follower's
+            for bid_id, proof in zip(bid_ids, proofs):
+                commitment = leader.getBid(bid_id).funds_proof_commitment
+                for _ in range(60):
+                    if funds_proof.fundsProofError(
+                        leader.ci(Coins.XMR), proof, commitment, 1
+                    ):
+                        break
+                    test_delay_event.wait(1)
+            spent.set()
+            for bid_id in bid_ids:
+                wait_for_event(
+                    test_delay_event,
+                    leader,
+                    Concepts.BID,
+                    bid_id,
+                    event_type=EventLogTypes.SYSTEM_WARNING,
+                    wait_for=60,
+                )
+        for bid_id in bid_ids:
+            bid, xmr_swap = leader.getXmrBid(bid_id)
+            assert bid.state == BidStates.BID_ABANDONED
+            assert bid.xmr_a_lock_tx is None or not bid.xmr_a_lock_tx.state
+            assert not leader.ci(Coins.PART).isWalletTransaction(xmr_swap.a_lock_tx)
+
+    def test_22_funds_proof_outputs_spent_before_the_lock(self):
+        logging.info("---------- Test lock B is sent once its proven outputs are spent")
+        leader, follower = self.swap_clients[0], self.swap_clients[1]
+
+        # A start thaws what a cut off call left frozen, not what the user froze
+        ci_xmr = follower.ci(Coins.XMR)
+
+        def frozenOutputs(call=None) -> set:
+            with ci_xmr._mx_wallet:
+                ci_xmr.openWallet(ci_xmr._wallet_filename)
+                if call:
+                    call()
+                transfers = ci_xmr.rpc_wallet(
+                    "incoming_transfers", {"transfer_type": "available"}
+                )["transfers"]
+            return {t["key_image"] for t in transfers if t["frozen"]}
+
+        def freezeTwo() -> None:
+            ci_xmr._freezeForCall({left_frozen})
+            ci_xmr.rpc_wallet("freeze", {"key_image": users})
+
+        assert frozenOutputs() == set()
+        with ci_xmr._mx_wallet:
+            ci_xmr.openWallet(ci_xmr._wallet_filename)
+            users, left_frozen = list(ci_xmr._spendableAmounts())[:2]
+        assert frozenOutputs(freezeTwo) == {users, left_frozen}
+        cursor = follower.openDB()
+        try:
+            follower.relockHeldOutputs(cursor)
+        finally:
+            follower.closeDB(cursor)
+        assert frozenOutputs() == {users}
+        frozenOutputs(lambda: ci_xmr.rpc_wallet("thaw", {"key_image": users}))
+
+        def spendProven(bid_id, coin, cursor) -> list:
+            ci = follower.ci(coin)
+            if coin == Coins.XMR:
+                bid = follower.getBid(bid_id, cursor, with_txns=False)
+                proven = list(ci.provenKeyImages(bid.funds_proof))
+                address: str = ci.getMainWalletAddress()
+                with ci._mx_wallet:
+                    ci.openWallet(ci._wallet_filename)
+                    for key_image in proven:
+                        ci.rpc_wallet(
+                            "sweep_single", {"address": address, "key_image": key_image}
+                        )
+            else:
+                proven = json.loads(
+                    follower.getStringKV(f"bid_prevouts:{bid_id.hex()}", cursor)
+                )
+                for prevout in proven:
+                    ci.unlockPrevout(prevout, cursor=cursor)
+                inputs = [{"txid": p["txid"], "vout": p["vout"]} for p in proven]
+                txos = [
+                    ci.getTxOut(bytes.fromhex(p["txid"]), p["vout"]) for p in proven
+                ]
+                value: int = sum(txo.nValue for txo in txos) - 10000
+                address: str = ci.rpc_wallet("getnewaddress")
+                outputs = {address: ci.format_amount(value)}
+                tx = ci.rpc("createrawtransaction", [inputs, outputs])
+                ci.publishTx(ci.signTxWithWallet(bytes.fromhex(tx)))
+            return proven
+
+        send_lock = follower.sendXmrBidCoinBLockTx
+        for coin_to, rate in ((Coins.BTC, COIN // 100), (Coins.XMR, XMR_COIN // 10)):
+            if coin_to == Coins.XMR:
+                ensureXmrProofOutputs(follower, test_delay_event, XMR_COIN)
+            offer_id = leader.postOffer(
+                Coins.PART,
+                coin_to,
+                10 * COIN,
+                rate,
+                10 * COIN,
+                SwapTypes.XMR_SWAP,
+                extra_options={"funds_proof": True},
+            )
+            wait_for_offer(test_delay_event, follower, offer_id)
+            bid_id = follower.postXmrBid(offer_id, 10 * COIN)
+            wait_for_bid(
+                test_delay_event, leader, bid_id, BidStates.BID_RECEIVED, wait_for=60
+            )
+            spent = []
+
+            def sendLockOnceSpent(lock_bid_id, cursor):
+                if not spent:
+                    spent.extend(spendProven(lock_bid_id, coin_to, cursor))
+                return send_lock(lock_bid_id, cursor)
+
+            with patch.object(follower, "sendXmrBidCoinBLockTx", sendLockOnceSpent):
+                leader.acceptBid(bid_id)
+                for swap_client, sent in ((leader, False), (follower, True)):
+                    wait_for_bid(
+                        test_delay_event,
+                        swap_client,
+                        bid_id,
+                        BidStates.SWAP_COMPLETED,
+                        sent=sent,
+                        wait_for=180,
+                    )
+            assert spent
+            assert follower.getStringKV(f"bid_prevouts:{bid_id.hex()}") is None
+
+    def test_23_two_bids_proven_with_one_output(self):
+        logging.info("---------- Test one XMR output backs two bids, both complete")
+        leader, follower = self.swap_clients[0], self.swap_clients[1]
+        ci = follower.ci(Coins.XMR)
+        ensureXmrProofOutputs(follower, test_delay_event, 2 * XMR_COIN)
+        frozen = set()
+
+        def leaveOneOutput(kept: str | None) -> str:
+            # As if the user had frozen the others; the node's mining adds more
+            with ci._mx_wallet:
+                ci.openWallet(ci._wallet_filename)
+                amounts = ci._spendableAmounts()
+                kept = kept or max(amounts, key=amounts.get)
+                for key_image in amounts.keys() - {kept}:
+                    ci.rpc_wallet("freeze", {"key_image": key_image})
+                    frozen.add(key_image)
+            return kept
+
+        bid_ids, kept = [], None
+        try:
+            for _ in range(2):
+                offer_id = leader.postOffer(
+                    Coins.PART,
+                    Coins.XMR,
+                    10 * COIN,
+                    XMR_COIN // 10,
+                    10 * COIN,
+                    SwapTypes.XMR_SWAP,
+                    extra_options={"funds_proof": True},
+                )
+                wait_for_offer(test_delay_event, follower, offer_id)
+                kept = leaveOneOutput(kept)
+                bid_ids.append(follower.postXmrBid(offer_id, 10 * COIN))
+            proven = [
+                ci.provenKeyImages(follower.getBid(bid_id).funds_proof)
+                for bid_id in bid_ids
+            ]
+            assert proven == [{kept}, {kept}]
+            for bid_id in bid_ids:
+                wait_for_bid(
+                    test_delay_event,
+                    leader,
+                    bid_id,
+                    BidStates.BID_RECEIVED,
+                    wait_for=60,
+                )
+
+            send_lock = follower.sendXmrBidCoinBLockTx
+
+            def sendLockOnceBothAreOwed(bid_id, cursor):
+                for owed_id in bid_ids:
+                    bid = leader.getBid(owed_id)
+                    if bid.xmr_a_lock_tx is None or not bid.xmr_a_lock_tx.state:
+                        raise TemporaryError("Waiting for both coin A locks")
+                return send_lock(bid_id, cursor)
+
+            with patch.object(
+                follower, "sendXmrBidCoinBLockTx", sendLockOnceBothAreOwed
+            ):
+                for bid_id in bid_ids:
+                    leader.acceptBid(bid_id)
+                for bid_id in bid_ids:
+                    wait_for_bid(
+                        test_delay_event,
+                        follower,
+                        bid_id,
+                        BidStates.SWAP_COMPLETED,
+                        sent=True,
+                        wait_for=300,
+                    )
+        finally:
+            with ci._mx_wallet:
+                ci.openWallet(ci._wallet_filename)
+                for key_image in frozen:
+                    ci.rpc_wallet("thaw", {"key_image": key_image})
 
     def test_97_withdraw_all(self):
         logging.info("---------- Test XMR withdrawal all")

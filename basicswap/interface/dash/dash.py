@@ -27,6 +27,11 @@ class DASHInterface(BTCInterface):
     def coin_type():
         return Coins.DASH
 
+    @staticmethod
+    def est_tx_input_vsize() -> int:
+        # P2PKH
+        return 148
+
     def __init__(self, coin_settings, network, swap_client=None, **kwargs):
         super().__init__(
             coin_settings=coin_settings,
@@ -108,6 +113,11 @@ class DASHInterface(BTCInterface):
         wi = self.rpc_wallet("getwalletinfo")
         balance = self.make_int(wi["balance"])
         return balance, balance + self.make_int(wi["unconfirmed_balance"])
+
+    def verifyOwnershipProof(
+        self, proof: bytes, outpoints: list, utxos: dict, commitment: bytes
+    ) -> bool:
+        return self.verifyScriptSigOwnershipProof(proof, outpoints, utxos, commitment)
 
     def getScriptForPubkeyHash(self, pkh: bytes) -> bytearray:
         # Return P2PKH

@@ -77,6 +77,10 @@ class BCHInterface(BTCInterface):
         return Coins.BCH
 
     @staticmethod
+    def canProveFunds() -> bool:
+        return False
+
+    @staticmethod
     def est_tx_input_vsize() -> int:
         # P2PKH
         return 148

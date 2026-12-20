@@ -427,6 +427,7 @@ def make_activation_client():
         }
     }
     sc.ci = lambda coin_type: ci
+    sc.activeCoins = lambda: [Coins.BTC]
     sc.is_reverse_ads_bid = lambda coin_from, coin_to: False
     sc.isSystemUnlocked = lambda: True
     sc.openDB = lambda cursor=None: FakeCursor([])
