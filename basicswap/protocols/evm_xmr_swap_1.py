@@ -59,7 +59,6 @@ from basicswap.interface.evm import keys as evmkeys
 from basicswap.interface.evm.swapfactory import SwapFactory
 from basicswap.interface.evm.rpc import EthRpcError, ReceiptTimeout
 from basicswap import multibid
-from basicswap.network.bsx_network import networkTypeToID
 from basicswap.network.util import getMsgPubkey
 from . import ProtocolInterface
 
@@ -661,9 +660,7 @@ def processEvmXmrBid(self, msg) -> None:
         bid_addr=msg["from"],
         pk_bid_addr=getMsgPubkey(self, msg),
         was_received=True,
-        message_nets=self.selectMessageNetString(
-            [networkTypeToID(msg.get("msg_net", "smsg"))], bid_data.message_nets
-        ),
+        message_nets=self.replyMessageNets(msg, bid_data.message_nets),
     )
     evm_swap = EvmXmrSwap(
         bid_id=bid_id,

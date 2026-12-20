@@ -533,6 +533,11 @@ class BSXNetwork:
             cursor,
         )
 
+    def replyMessageNets(self, msg, remote_message_nets: str) -> str:
+        return self.selectMessageNetString(
+            [networkTypeToID(msg.get("msg_net", "smsg"))], remote_message_nets
+        )
+
     def getActiveNetwork(self, network_id: int):
         for network in self.active_networks:
             if networkTypeToID(network["type"]) == network_id:
