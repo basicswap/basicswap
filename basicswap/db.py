@@ -12,7 +12,7 @@ import time
 from contextlib import contextmanager
 from enum import IntEnum, auto
 
-CURRENT_DB_VERSION = 47
+CURRENT_DB_VERSION = 48
 CURRENT_DB_DATA_VERSION = 11
 
 
@@ -652,6 +652,12 @@ class KnownIdentity(Table):
     num_recv_bids_rejected = Column("integer")
     num_sent_bids_failed = Column("integer")
     num_recv_bids_failed = Column("integer")
+    reputation_usd_under_10 = Column("integer")
+    reputation_usd_under_100 = Column("integer")
+    reputation_usd_under_1k = Column("integer")
+    reputation_usd_under_10k = Column("integer")
+    reputation_usd_under_100k = Column("integer")
+    reputation_usd_over_100k = Column("integer")
     automation_override = Column("integer")  # AutomationOverrideOptions
     visibility_override = Column("integer")  # VisibilityOverrideOptions
     data = Column("blob")
