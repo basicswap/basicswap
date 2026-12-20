@@ -673,6 +673,7 @@ class BSXNetwork:
                 network_id: int = networkTypeToID(network_string)
             except Exception as e:  # noqa: F841
                 self.log.debug(f"Unknown message_net {network_string}")
+                continue
             if network_id in active_networks or network_id in bridged_networks:
                 raise ValueError("Malformed networks data.")
             add_to_list.append(network_id)
