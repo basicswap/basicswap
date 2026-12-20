@@ -791,6 +791,14 @@ def getOfferProofOfFundsHash(offer_msg, offer_addr):
     return h.digest()
 
 
+def firstStateTimes(packed_states: bytes | None) -> dict[int, int]:
+    """When each state was first entered."""
+    times: dict[int, int] = {}
+    for state, state_time in struct.iter_unpack("<iq", packed_states or b""):
+        times.setdefault(state, state_time)
+    return times
+
+
 def getLastBidState(packed_states):
     num_states = len(packed_states) // 12
     if num_states < 2:
@@ -862,6 +870,15 @@ inactive_states = [
     BidStates.XMR_SWAP_FAILED_SWIPED_MERCY_UNUSED,
     BidStates.XMR_SWAP_FAILED_NOTHING_TO_RECOVER,
 ]
+
+# Counted as a failed swap in a known identity's record
+failed_swap_states = (
+    BidStates.BID_ERROR,
+    BidStates.XMR_SWAP_FAILED_REFUNDED,
+    BidStates.XMR_SWAP_FAILED_SWIPED,
+    BidStates.XMR_SWAP_FAILED,
+    BidStates.XMR_SWAP_FAILED_NOTHING_TO_RECOVER,
+)
 
 
 def canAcceptBidState(state):
