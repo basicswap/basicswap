@@ -2,7 +2,7 @@ hatchling>=1.27.0
 setuptools>=77
 cffi
 cython>=3.0.0 ; implementation_name != "pypy"
-scikit-build-core>=0.10
+scikit-build-core>=1.2.0
 cmake
 ninja
 pkgconf ; sys_platform == "win32"
