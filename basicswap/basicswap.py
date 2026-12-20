@@ -42,6 +42,7 @@ from .basicswap_util import (
     disableCoinSettings,
     enableCoinSettings,
     EventLogTypes,
+    failed_swap_states,
     get_api_key_setting,
     getLastBidState,
     getVoutByAddress,
@@ -237,6 +238,7 @@ from .network.onion import Onion
 from .network.util import getMsgPubkey
 import basicswap.config as cfg
 import basicswap.protocols.atomic_swap_1 as atomic_swap_1
+import basicswap.reputation as reputation
 import basicswap.protocols.xmr_swap_1 as xmr_swap_1
 import basicswap.protocols.evm_xmr_swap_1 as evm_xmr_swap_1
 
@@ -3660,6 +3662,10 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
     def updateIdentityBidState(self, cursor, bid) -> None:
         offer = self.getOffer(bid.offer_id, cursor)
         addresses_to_update = [offer.addr_from, bid.bid_addr]
+        scored: dict = reputation.scoredSides(self, offer, bid, cursor)
+        usd_value = (
+            reputation.swapUsdValue(self, offer, bid, cursor) if scored else None
+        )
         for addr in addresses_to_update:
             identity_stats = self.queryOne(KnownIdentity, cursor, {"address": addr})
             if not identity_stats:
@@ -3674,13 +3680,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 else:
                     old_value = zeroIfNone(identity_stats.num_sent_bids_successful)
                     identity_stats.num_sent_bids_successful = old_value + 1
-            elif bid.state in (
-                BidStates.BID_ERROR,
-                BidStates.XMR_SWAP_FAILED_REFUNDED,
-                BidStates.XMR_SWAP_FAILED_SWIPED,
-                BidStates.XMR_SWAP_FAILED,
-                BidStates.XMR_SWAP_FAILED_NOTHING_TO_RECOVER,
-            ):
+            elif bid.state in failed_swap_states:
                 if is_offer_creator:
                     old_value = zeroIfNone(identity_stats.num_recv_bids_failed)
                     identity_stats.num_recv_bids_failed = old_value + 1
@@ -3694,6 +3694,8 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 else:
                     old_value = zeroIfNone(identity_stats.num_sent_bids_rejected)
                     identity_stats.num_sent_bids_rejected = old_value + 1
+            if addr in scored and usd_value is not None:
+                reputation.updateReputation(identity_stats, usd_value, scored[addr])
             self.add(identity_stats, cursor, upsert=True)
 
     def getPreFundedTx(
@@ -4052,6 +4054,14 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         if coin_from in self.evm_contract_coins or coin_to in self.evm_contract_coins:
             return False
         return coin_from in self.scriptless_coins + self.coins_without_segwit
+
+    def bidAmountCoin(self, swap_type: int, coin_from: int, coin_to: int) -> int:
+        """The coin a bid's amount is in: reverse adaptor-sig bids store their amounts swapped."""
+        if swap_type == SwapTypes.XMR_SWAP and self.is_reverse_ads_bid(
+            Coins(coin_from), Coins(coin_to)
+        ):
+            return coin_to
+        return coin_from
 
     def is_coin_from_b_lock(self, coin_from, coin_to) -> bool:
         # The XMR side of an EVM swap, like a reverse bid's, is a coin B lock
