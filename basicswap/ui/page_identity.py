@@ -10,6 +10,7 @@ from basicswap.basicswap_util import (
     strAutomationOverrideOption,
     strVisibilityOverrideOption,
 )
+from basicswap.reputation import REPUTATION_COLUMNS, REPUTATION_LABELS
 from basicswap.util import (
     ensure,
     zeroIfNone,
@@ -72,6 +73,10 @@ def page_identity(self, url_split, post_string):
                 "num_recv_bids_rejected": zeroIfNone(identity.num_recv_bids_rejected),
                 "num_sent_bids_failed": zeroIfNone(identity.num_sent_bids_failed),
                 "num_recv_bids_failed": zeroIfNone(identity.num_recv_bids_failed),
+                "reputation": [
+                    (label, zeroIfNone(getattr(identity, column)))
+                    for label, column in zip(REPUTATION_LABELS, REPUTATION_COLUMNS)
+                ],
                 "automation_override": automation_override,
                 "str_automation_override": strAutomationOverrideOption(
                     automation_override

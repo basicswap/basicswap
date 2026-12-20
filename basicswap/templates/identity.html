@@ -116,6 +116,10 @@
              <td class="py-3 px-6 bold">Failed Received Bids</td>
              <td class="py-3 px-6">{{ data.num_recv_bids_failed }}</td>
             </tr>
+            <tr class="opacity-100 text-gray-500 dark:text-gray-100">
+             <td class="py-3 px-6 bold">Bidder Reputation By Swap Value</td>
+             <td class="py-3 px-6">{% for label, value in data.reputation %}{{ label }}: {{ value }}{% if not loop.last %}, {% endif %}{% endfor %}</td>
+            </tr>
            </table>
           </div>
          </div>

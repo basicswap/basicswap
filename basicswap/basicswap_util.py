@@ -863,6 +863,15 @@ inactive_states = [
     BidStates.XMR_SWAP_FAILED_NOTHING_TO_RECOVER,
 ]
 
+# Counted as a failed swap in a known identity's record
+failed_swap_states = (
+    BidStates.BID_ERROR,
+    BidStates.XMR_SWAP_FAILED_REFUNDED,
+    BidStates.XMR_SWAP_FAILED_SWIPED,
+    BidStates.XMR_SWAP_FAILED,
+    BidStates.XMR_SWAP_FAILED_NOTHING_TO_RECOVER,
+)
+
 
 def canAcceptBidState(state):
     return state in (
