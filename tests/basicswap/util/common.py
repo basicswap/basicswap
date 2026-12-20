@@ -284,14 +284,14 @@ def prepare_balance(
         coin_ticker: str = getTickerFromCoinId(coin)
         balance_type: str = "balance"
         address_type: str = "deposit_address"
-    js_w = read_json_api(port_target_node, "wallets")
-    current_balance: float = float(js_w[coin_ticker][balance_type])
+    wallet = read_json_api(port_target_node, f"wallets/{coin_ticker.lower()}")
+    current_balance: float = float(wallet[balance_type])
 
     if test_balance and current_balance >= amount:
         return
     post_json = {
         "value": amount,
-        "address": js_w[coin_ticker][address_type],
+        "address": wallet[address_type],
         "subfee": False,
     }
     if coin in xmr_based_coins:
