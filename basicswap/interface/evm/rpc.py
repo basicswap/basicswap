@@ -258,8 +258,9 @@ class FailoverProvider:
 
     def make_request(self, method, params):
         error = None
+        start = self.current
         for n in range(len(self.providers)):
-            i = (self.current + n) % len(self.providers)
+            i = (start + n) % len(self.providers)
             try:
                 self._checkChain(i)
                 response = self.providers[i].make_request(method, params)
@@ -271,7 +272,7 @@ class FailoverProvider:
                     raise
                 error = e
                 continue
-            if i != self.current:
+            if n and i != self.current:
                 self.current = i
                 if self._on_switch:
                     self._on_switch(self.providers[i].endpoint_uri, error)
