@@ -1,3 +1,111 @@
+0.19.7
+==============
+
+**Upgrading**
+- Every downloaded package is now checked against pinned hashes.
+  Before only the final dependencies were pinned by hash in `requirements.txt`.
+  Now all the build tools for those packages are also pinned.
+  The build dependencies get installed first, and the later installs
+  run with `--no-build-isolation` so that they build with the known versions.
+  To upgrade from source:
+
+      pip3 install -r requirements-build.txt --require-hashes && pip3 install -r requirements.txt --require-hashes --no-build-isolation && pip3 install --no-build-isolation .
+
+- Pinning the build tools makes builds reproducible, and ensures all code that runs
+  during the install comes from a known hash-checked version.
+
+**Networks**
+- Mainnet nodes whose settings have no `networks` list yet enable Nostr alongside SMSG.
+- When SMSG proof of work is above 16x, bids and multinet sends use Nostr or SimpleX, where
+  both nodes have one active.
+- Swap messages are sent ahead of queued offers.
+- Nostr offer events expire with their offer.  Before, a short offer stayed on the relays
+  for up to an hour and was replayed to every node that connected.
+- The network an offer or bid arrived on is recorded correctly; before, all were recorded
+  as SMSG.  So a bid on an offer that arrived only on Nostr goes over Nostr, and a reverse
+  bid is answered on one network, like a forward bid.
+- The networks an offer is sent on are recorded.
+- An offer or bid whose `message_nets` lists a network this node doesn't know is no longer
+  refused; the unknown name is skipped.
+- Unreachable host and network errors are treated as temporary.
+
+**Adaptor-sig swaps**
+- The confirmation allowance is n + 2*sqrt(n) blocks for n confirmations, instead of 3x
+  every block.  It keeps about a 5% chance of running over at any confirmation count.
+- Offers whose refund lock is too short for the follower to see coin A's lock confirm and
+  still send coin B are refused, on posting and when received.  The new offer page's
+  minimum lock hours follow it.
+- A coin A lock, a refund spend or a swipe that is already mined when it is republished is
+  treated as sent, instead of erroring the bid.
+- The mercy tx, or with altruistic mode off a sweep to the wallet, is queued from where
+  the swipe actually pays, so turning altruistic mode off mid-swap no longer leaves a
+  payout unrecovered.
+- On bids against rate-checked AMM offers, a coin B lock (forward bids) or a release
+  (reverse bids) that arrives later than a grace after our own lock confirmed (at least 10
+  minutes) is no longer acted on unconditionally: the release or redeem holds while the
+  market has moved against us by more than the offer's drift, and gives up at the existing
+  margin.
+- A reverse bid's taker can finish after the offer expires.
+- Bitcoin: unconfirmed redeem and refund-spend txs are fee bumped by CPFP, with the child's
+  fee capped and the parent's fee read locally.
+- Bid activation: a bid's queued actions wait until it activates, a failed activation
+  leaves the bid as it was, script watches start at the bid's chain B start height, and the
+  scan start is marked by height, so activation works while a node is still syncing.
+- An action deleted while queued, as abandoning a swap deletes its actions, is skipped.
+
+**EVM swaps**
+- The XMR side has 1 hour to send its lock by default (`evm_xmr_lock_wait`, was 2 hours),
+  and the early refund can be bumped from a margin before its deadline.
+- The same late-completion checks as adaptor-sig swaps apply to rate-checked EVM-XMR
+  offers.  The XMR side tracks its own lock as the EVM side does.
+- A slow RPC request no longer undoes a failover to another endpoint.
+
+**Electrum**
+- A connected spare server is used when the primary won't redial, instead of dialling
+  every other server while calls fail.
+- The tip is polled when a server stops pushing headers, and a server replying with an
+  invalid height is dropped.
+- Verbose tx replies are no longer needed for refund, swipe and participate heights or for
+  prefunded bids.
+- Inputs are signed from the raw previous tx only.
+- Pending utxos are keyed by every input.
+- Peers are discovered through the configured backend, Tor included.
+
+**Offers, AMM and auto-accept**
+- The AMM's default contract lock is 4 hours, was 24.
+- Auto-accept checks a bid's rate against the market and holds bids the offer's drift
+  would refuse; delayed bids are checked again once prices arrive.  The AMM stores the
+  rate check with its auto-accept offers.
+- The auto-accept settings show without `debug_ui`.
+- API and AMM bids reuse the address last used with the same maker.
+- The AMM reads `min_bid_amount` for balance bidding, and an `amount_step` under 0.001 is
+  accepted.
+- Smart Buy bids on known-only offers from makers that know this node, and shows progress
+  while loading plans.
+- Offers for unknown coins are ignored without a traceback.
+- The identities page is split into makers and takers, ranked, with their live offers.
+  The maker icon is coloured by this node's swap record with them, and a timed-out swap no
+  longer counts as failed.
+
+**Wallets and UI**
+- Litecoin MWEB: unconfirmed MWEB change shows as pending in the plain wallet, only
+  confirmed change is offered for conversion, and the MWEB entry is disabled for Electrum
+  LTC.
+- Monero and EVM wallet balances are no longer shown as zero while the wallets are locked.
+- Failed lite wallet sweeps are retried, and switching a wallet's mode or sweeping is
+  refused during a swap.
+- `basicswap-prepare` keeps a coin's wallet mode across `--disablecoin` and `--addcoin`,
+  refuses `--<coin>-mode` values that do nothing, and `--enabletor`/`--disabletor` work
+  again for coins without an onion port set.
+- Prices from sources without a 24h change show n/a instead of 0.00%.
+- The UI uses a secure websocket when served over https.
+- Tooltips no longer leak memory on long-open pages.
+
+**Daemon updates**
+- Dash Core 24.0.7, and
+- Monero 0.18.5.5.
+
+
 0.19.6
 ==============
 
