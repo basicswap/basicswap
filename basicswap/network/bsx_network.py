@@ -524,6 +524,15 @@ class BSXNetwork:
             if cursor is None:
                 self.closeDB(use_cursor)
 
+    def addReceivedOnLink(self, linked_type, linked_id: bytes, msg, cursor) -> None:
+        self.addMessageNetworkLink(
+            linked_type,
+            linked_id,
+            MessageNetworkLinkTypes.RECEIVED_ON,
+            networkTypeToID(msg.get("msg_net", "smsg")),
+            cursor,
+        )
+
     def getActiveNetwork(self, network_id: int):
         for network in self.active_networks:
             if networkTypeToID(network["type"]) == network_id:

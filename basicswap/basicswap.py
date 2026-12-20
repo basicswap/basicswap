@@ -51,7 +51,6 @@ from .basicswap_util import (
     KeyTypes,
     knownIdentityRefusal,
     MessageNetworks,
-    MessageNetworkLinkTypes,
     MessageTypes,
     NotificationTypes as NT,
     OfferStates,
@@ -13076,14 +13075,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     existing_offer.setState(OfferStates.OFFER_RECEIVED)
                     existing_offer.pk_from = pk_from
                     self.add(existing_offer, cursor, upsert=True)
-            received_on_net: str = networkTypeToID(msg.get("type", "smsg"))
-            self.addMessageNetworkLink(
-                Concepts.OFFER,
-                offer_id,
-                MessageNetworkLinkTypes.RECEIVED_ON,
-                received_on_net,
-                cursor,
-            )
+            self.addReceivedOnLink(Concepts.OFFER, offer_id, msg, cursor)
         finally:
             self.closeDB(cursor)
 
@@ -14020,14 +14012,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             cursor = self.openDB()
             self.addRecvBidNetworkLink(msg, bid_id, cursor)
             self.saveBidInSession(bid_id, bid, cursor)
-            received_on_net: str = networkTypeToID(msg.get("type", "smsg"))
-            self.addMessageNetworkLink(
-                Concepts.BID,
-                bid_id,
-                MessageNetworkLinkTypes.RECEIVED_ON,
-                received_on_net,
-                cursor,
-            )
+            self.addReceivedOnLink(Concepts.BID, bid_id, msg, cursor)
         finally:
             self.closeDB(cursor)
 
@@ -14495,14 +14480,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             cursor = self.openDB()
             self.addRecvBidNetworkLink(msg, bid_id, cursor)
             self.saveBidInSession(bid_id, bid, cursor, xmr_swap)
-            received_on_net: str = networkTypeToID(msg.get("type", "smsg"))
-            self.addMessageNetworkLink(
-                Concepts.BID,
-                bid_id,
-                MessageNetworkLinkTypes.RECEIVED_ON,
-                received_on_net,
-                cursor,
-            )
+            self.addReceivedOnLink(Concepts.BID, bid_id, msg, cursor)
             if ci_to.curve_type() != Curves.ed25519:
                 self.receiveXmrBid(bid, cursor)
         finally:
