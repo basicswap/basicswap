@@ -20,6 +20,8 @@ from basicswap.basicswap_util import (
     BidStates,
     MessageTypes,
     SwapTypes,
+    TxStates,
+    TxTypes,
 )
 from basicswap.chainparams import Coins
 from basicswap.interface.part.part import PARTInterface
@@ -166,13 +168,53 @@ class TestAdsRecoveryCoinALockGate(unittest.TestCase):
             offer_id=b"offer",
             state=BidStates.XMR_SWAP_MSG_SCRIPT_LOCK_TX_SIGS,
         )
-        xmr_swap = SimpleNamespace()
+        xmr_swap = SimpleNamespace(earnest_burn=None)
         sc.getXmrBidFromSession = lambda cursor, bid_id: (bid, xmr_swap)
 
         sentinel = RuntimeError("reached offer lookup")
 
         def offer_lookup(cursor, offer_id):
             raise sentinel
+
+        sc.getXmrOfferFromSession = offer_lookup
+
+        with self.assertRaises(RuntimeError):
+            sc.sendXmrBidCoinALockTx(BID_ID, object())
+
+    def test_unconfirmed_earnest_burn_does_not_publish_coin_a(self):
+        sc = base_swap_client()
+        in_chain = SimpleNamespace(state=TxStates.TX_IN_CHAIN)
+        for txns in ({}, {TxTypes.EARNEST_BURN: in_chain}):
+            bid = SimpleNamespace(
+                bid_id=BID_ID,
+                offer_id=b"offer",
+                state=BidStates.XMR_SWAP_MSG_SCRIPT_LOCK_TX_SIGS,
+                txns=txns,
+            )
+            xmr_swap = SimpleNamespace(earnest_burn=True)
+            sc.getXmrBidFromSession = lambda cursor, bid_id: (bid, xmr_swap)
+
+            def fail_offer_lookup(cursor, offer_id):
+                raise AssertionError("Should have returned before the offer lookup")
+
+            sc.getXmrOfferFromSession = fail_offer_lookup
+
+            sc.sendXmrBidCoinALockTx(BID_ID, object())
+
+    def test_confirmed_earnest_burn_proceeds(self):
+        sc = base_swap_client()
+        confirmed = SimpleNamespace(state=TxStates.TX_CONFIRMED)
+        bid = SimpleNamespace(
+            bid_id=BID_ID,
+            offer_id=b"offer",
+            state=BidStates.XMR_SWAP_MSG_SCRIPT_LOCK_TX_SIGS,
+            txns={TxTypes.EARNEST_BURN: confirmed},
+        )
+        xmr_swap = SimpleNamespace(earnest_burn=True)
+        sc.getXmrBidFromSession = lambda cursor, bid_id: (bid, xmr_swap)
+
+        def offer_lookup(cursor, offer_id):
+            raise RuntimeError("reached offer lookup")
 
         sc.getXmrOfferFromSession = offer_lookup
 

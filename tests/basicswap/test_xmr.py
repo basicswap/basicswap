@@ -24,6 +24,7 @@ from unittest.mock import patch
 from coincurve.keys import PrivateKey
 
 import basicswap.config as cfg
+import basicswap.earnest_burn as earnest_burn
 from basicswap.db import Concepts
 from basicswap.basicswap import (
     Coins,
@@ -34,6 +35,8 @@ from basicswap.basicswap import (
 )
 from basicswap.basicswap_util import (
     TxLockTypes,
+    TxStates,
+    TxTypes,
     EventLogTypes,
     MessageTypes,
     XmrSplitMsgTypes,
@@ -3162,6 +3165,149 @@ class Test(BaseTest):
             ci0.txFeeOutputsError(txid, [(fee_std, view_key), (fee_std, view_key)])
             == f"Missing fee output 1, value {fee_std.nValue}"
         )
+
+    def postEarnestBurnOffer(self):
+        swap_clients = self.swap_clients
+        ci_part = swap_clients[1].ci(Coins.PART)
+        fee_rate: float = ci_part.get_fee_rate(ci_part._conf_target)[0]
+        burn_amount: int = earnest_burn.lockFees(ci_part, ci_part.make_int(fee_rate))
+        offer_id = swap_clients[0].postOffer(
+            Coins.PART,
+            Coins.XMR,
+            10 * COIN,
+            0.11 * XMR_COIN,
+            10 * COIN,
+            SwapTypes.XMR_SWAP,
+            extra_options={
+                "earnest_burn_amount": burn_amount,
+                "from_fee_override": fee_rate,
+            },
+        )
+        wait_for_offer(test_delay_event, swap_clients[1], offer_id)
+        offer = swap_clients[1].getOffer(offer_id)
+        assert offer.earnest_burn_amount == burn_amount
+        return offer_id, burn_amount
+
+    def bidOnEarnestBurnOffer(
+        self, offer_id, forget_bidder: bool, debug_ind=None, addr_send_from=None
+    ):
+        swap_clients = self.swap_clients
+        bid_id = swap_clients[1].postXmrBid(
+            offer_id, 10 * COIN, addr_send_from=addr_send_from
+        )
+        if debug_ind is not None:
+            swap_clients[1].setBidDebugInd(bid_id, debug_ind)
+        wait_for_bid(
+            test_delay_event,
+            swap_clients[0],
+            bid_id,
+            BidStates.BID_RECEIVED,
+            wait_for=(self.extra_wait_time + 40),
+        )
+        if forget_bidder:
+            bid = swap_clients[0].getBid(bid_id)
+            cursor = swap_clients[0].openDB()
+            try:
+                cursor.execute(
+                    "DELETE FROM knownidentities WHERE address = :address",
+                    {"address": bid.bid_addr},
+                )
+            finally:
+                swap_clients[0].closeDB(cursor)
+        swap_clients[0].acceptXmrBid(bid_id)
+        return bid_id
+
+    def test_19_earnest_burn(self):
+        logging.info("---------- Test earnest burn")
+        swap_clients = self.swap_clients
+        ci_part = swap_clients[0].ci(Coins.PART)
+
+        offer_id, burn_amount = self.postEarnestBurnOffer()
+        bid_id = self.bidOnEarnestBurnOffer(offer_id, forget_bidder=True)
+        wait_for_bid(
+            test_delay_event,
+            swap_clients[0],
+            bid_id,
+            BidStates.SWAP_COMPLETED,
+            wait_for=240,
+        )
+        wait_for_bid(
+            test_delay_event,
+            swap_clients[1],
+            bid_id,
+            BidStates.SWAP_COMPLETED,
+            sent=True,
+        )
+
+        bid, xmr_swap = swap_clients[0].getXmrBid(bid_id)
+        bidder_bid, _ = swap_clients[1].getXmrBid(bid_id)
+        assert xmr_swap.earnest_burn
+        burn_tx = bid.txns[TxTypes.EARNEST_BURN]
+        bidder_burn_tx = bidder_bid.txns[TxTypes.EARNEST_BURN]
+        assert burn_tx.txid == bidder_burn_tx.txid
+        assert burn_tx.state == TxStates.TX_CONFIRMED
+        assert bidder_burn_tx.state == TxStates.TX_SENT
+
+        block_hash = ci_part.rpc("getblockhash", [burn_tx.block_height])
+        assert burn_tx.block_hash == bytes.fromhex(block_hash)
+        on_chain = bytes.fromhex(
+            ci_part.rpc("getrawtransaction", [burn_tx.txid.hex(), False, block_hash])
+        )
+        assert (
+            ci_part.earnestBurnValue(
+                on_chain, earnest_burn.burnHash(bid_id, xmr_swap.vkbvf)
+            )
+            == burn_amount
+        )
+        assert (
+            bid.xmr_a_lock_tx.block_height
+            >= burn_tx.block_height + ci_part.blocks_confirmed
+        )
+
+        labels = [s[1] for s in read_json_api(1800, f"bids/{bid_id.hex()}/states")]
+        assert labels.index("Bid Waiting for earnest burn") < labels.index(
+            "Bid Exchanged script lock tx sigs msg"
+        )
+
+        logging.info("A bidder with a completed swap burns nothing")
+        # As the bid form does, bid from the address last used with this maker
+        offer = swap_clients[1].getOffer(offer_id)
+        addr_send_from = swap_clients[1].getBidAddressForMaker(offer.addr_from)
+        assert addr_send_from == swap_clients[1].getBid(bid_id).bid_addr
+        bid_id = self.bidOnEarnestBurnOffer(
+            offer_id, forget_bidder=False, addr_send_from=addr_send_from
+        )
+        wait_for_bid(
+            test_delay_event,
+            swap_clients[0],
+            bid_id,
+            BidStates.SWAP_COMPLETED,
+            wait_for=240,
+        )
+        bid, xmr_swap = swap_clients[0].getXmrBid(bid_id)
+        bidder_bid, _ = swap_clients[1].getXmrBid(bid_id)
+        assert not xmr_swap.earnest_burn
+        assert TxTypes.EARNEST_BURN not in bid.txns
+        assert TxTypes.EARNEST_BURN not in bidder_bid.txns
+        labels = [s[1] for s in read_json_api(1800, f"bids/{bid_id.hex()}/states")]
+        assert "Bid Waiting for earnest burn" not in labels
+
+    def test_19b_earnest_burn_not_sent(self):
+        logging.info("---------- Test a bidder that never sends its earnest burn")
+        swap_clients = self.swap_clients
+
+        offer_id, _ = self.postEarnestBurnOffer()
+        bid_id = self.bidOnEarnestBurnOffer(
+            offer_id, forget_bidder=True, debug_ind=DebugTypes.DONT_SEND_EARNEST_BURN
+        )
+        wait_for_bid(
+            test_delay_event, swap_clients[0], bid_id, BidStates.BID_ERROR, wait_for=120
+        )
+        bid, _ = swap_clients[0].getXmrBid(bid_id)
+        assert bid.xmr_a_lock_tx is None or bid.xmr_a_lock_tx.txid is None
+        assert bid.txns[TxTypes.EARNEST_BURN].txid is None
+        identity = swap_clients[0].getIdentity(bid.bid_addr)
+        assert identity.num_sent_bids_failed == 1
 
     def test_97_withdraw_all(self):
         logging.info("---------- Test XMR withdrawal all")

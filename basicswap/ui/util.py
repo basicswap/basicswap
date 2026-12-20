@@ -266,6 +266,8 @@ def addEvmXmrSwapData(
             }
         )
     for tx_type, tx in bid.txns.items():
+        if tx.txid is None:
+            continue
         txns.append(
             {
                 "type": strTxType(tx_type),
@@ -417,6 +419,8 @@ def describeBid(
                 state_description = "Pausing briefly before next automated action"
         elif bid.state == BidStates.XMR_SWAP_MSG_SCRIPT_LOCK_TX_SIGS:
             state_description = f"Exchanged lock tx signatures, waiting for {ci_leader.ticker()} lock tx"
+        elif bid.state == BidStates.XMR_SWAP_EARNEST_BURN_WAIT:
+            state_description = "Waiting for the bidder's earnest burn to confirm"
         elif bid.state == BidStates.XMR_SWAP_MSG_SCRIPT_LOCK_SPEND_TX:
             state_description = f"Exchanged lock spend tx, waiting for {ci_leader.ticker()} lock tx to confirm"
         elif bid.state == BidStates.XMR_SWAP_HAVE_SCRIPT_COIN_SPEND_TX:
@@ -453,6 +457,8 @@ def describeBid(
             state_description = "Swap failed"
         elif bid.state == BidStates.XMR_SWAP_FAILED_NOTHING_TO_RECOVER:
             state_description = "Swap failed, nothing was locked to recover"
+        elif bid.state == BidStates.XMR_SWAP_FAILED_EARNEST_BURN_UNPAID:
+            state_description = "Swap failed, the bidder didn't pay the earnest burn"
 
     if state_description == "":
         if bid.state == BidStates.SWAP_TIMEDOUT:
@@ -624,7 +630,7 @@ def describeBid(
                     }
                 )
             for tx_type, tx in bid.txns.items():
-                if tx_type in (
+                if tx.txid is None or tx_type in (
                     TxTypes.XMR_SWAP_A_LOCK_REFUND,
                     TxTypes.XMR_SWAP_A_LOCK_REFUND_SPEND,
                     TxTypes.XMR_SWAP_B_LOCK_SPEND,
@@ -799,6 +805,7 @@ def describeBid(
 ADS_PROGRESS_STEP = {
     BidStates.BID_ACCEPTED: 1,
     BidStates.XMR_SWAP_MSG_SCRIPT_LOCK_TX_SIGS: 1,
+    BidStates.XMR_SWAP_EARNEST_BURN_WAIT: 1,
     BidStates.XMR_SWAP_MSG_SCRIPT_LOCK_SPEND_TX: 1,
     BidStates.XMR_SWAP_HAVE_SCRIPT_COIN_SPEND_TX: 1,
     BidStates.XMR_SWAP_SCRIPT_COIN_LOCKED: 2,
