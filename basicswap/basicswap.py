@@ -51,7 +51,6 @@ from .basicswap_util import (
     KeyTypes,
     knownIdentityRefusal,
     MessageNetworks,
-    MessageNetworkLinkTypes,
     MessageTypes,
     NotificationTypes as NT,
     OfferStates,
@@ -13077,14 +13076,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     existing_offer.setState(OfferStates.OFFER_RECEIVED)
                     existing_offer.pk_from = pk_from
                     self.add(existing_offer, cursor, upsert=True)
-            received_on_net: str = networkTypeToID(msg.get("type", "smsg"))
-            self.addMessageNetworkLink(
-                Concepts.OFFER,
-                offer_id,
-                MessageNetworkLinkTypes.RECEIVED_ON,
-                received_on_net,
-                cursor,
-            )
+            self.addReceivedOnLink(Concepts.OFFER, offer_id, msg, cursor)
         finally:
             self.closeDB(cursor)
 
@@ -13937,14 +13929,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
 
         self.validateMessageNets(bid_data.message_nets)
 
-        network_type: str = msg.get("msg_net", "smsg")
-        network_type_received_on_id: int = networkTypeToID(network_type)
-        bid_message_nets: str = self.selectMessageNetString(
-            [
-                network_type_received_on_id,
-            ],
-            bid_data.message_nets,
-        )
+        bid_message_nets: str = self.replyMessageNets(msg, bid_data.message_nets)
         self.logD(
             LC.NET,
             f"processBid offer.message_nets {offer.message_nets}, bid.message_nets {bid_message_nets}, bid_data.message_nets {bid_data.message_nets}",
@@ -14021,14 +14006,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             cursor = self.openDB()
             self.addRecvBidNetworkLink(msg, bid_id, cursor)
             self.saveBidInSession(bid_id, bid, cursor)
-            received_on_net: str = networkTypeToID(msg.get("type", "smsg"))
-            self.addMessageNetworkLink(
-                Concepts.BID,
-                bid_id,
-                MessageNetworkLinkTypes.RECEIVED_ON,
-                received_on_net,
-                cursor,
-            )
+            self.addReceivedOnLink(Concepts.BID, bid_id, msg, cursor)
         finally:
             self.closeDB(cursor)
 
@@ -14428,14 +14406,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
 
         bid_id = bytes.fromhex(msg["msgid"])
 
-        network_type: str = msg.get("msg_net", "smsg")
-        network_type_received_on_id: int = networkTypeToID(network_type)
-        bid_message_nets: str = self.selectMessageNetString(
-            [
-                network_type_received_on_id,
-            ],
-            bid_data.message_nets,
-        )
+        bid_message_nets: str = self.replyMessageNets(msg, bid_data.message_nets)
         self.logD(
             LC.NET,
             f"processXmrBid offer.message_nets {offer.message_nets}, bid.message_nets {bid_message_nets}, bid_data.message_nets {bid_data.message_nets}",
@@ -14496,14 +14467,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             cursor = self.openDB()
             self.addRecvBidNetworkLink(msg, bid_id, cursor)
             self.saveBidInSession(bid_id, bid, cursor, xmr_swap)
-            received_on_net: str = networkTypeToID(msg.get("type", "smsg"))
-            self.addMessageNetworkLink(
-                Concepts.BID,
-                bid_id,
-                MessageNetworkLinkTypes.RECEIVED_ON,
-                received_on_net,
-                cursor,
-            )
+            self.addReceivedOnLink(Concepts.BID, bid_id, msg, cursor)
             if ci_to.curve_type() != Curves.ed25519:
                 self.receiveXmrBid(bid, cursor)
         finally:
@@ -17034,7 +16998,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         )
         self.validateBidAmount(offer, bid_data.amount_from, bid_rate)
 
-        _, _ = self.expandMessageNets(bid_data.message_nets)
+        bid_message_nets: str = self.replyMessageNets(msg, bid_data.message_nets)
 
         bid_id = bytes.fromhex(msg["msgid"])
 
@@ -17057,7 +17021,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 was_received=True,
                 chain_a_height_start=ci_from.getChainHeight(),
                 chain_b_height_start=self.getChainBHeightStart(ci_to),
-                message_nets=bid_data.message_nets,
+                message_nets=bid_message_nets,
             )
 
             xmr_swap = XmrSwap(
@@ -17084,6 +17048,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
 
         try:
             cursor = self.openDB()
+            self.addReceivedOnLink(Concepts.BID, bid_id, msg, cursor)
             self.notify(
                 NT.BID_RECEIVED,
                 {

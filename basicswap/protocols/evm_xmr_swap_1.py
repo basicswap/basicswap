@@ -37,7 +37,6 @@ from basicswap.basicswap_util import (
     EventLogTypes,
     getLastBidState,
     KeyTypes,
-    MessageNetworkLinkTypes,
     MessageTypes,
     NotificationTypes as NT,
     SwapTypes,
@@ -60,7 +59,6 @@ from basicswap.interface.evm import keys as evmkeys
 from basicswap.interface.evm.swapfactory import SwapFactory
 from basicswap.interface.evm.rpc import EthRpcError, ReceiptTimeout
 from basicswap import multibid
-from basicswap.network.bsx_network import networkTypeToID
 from basicswap.network.util import getMsgPubkey
 from . import ProtocolInterface
 
@@ -662,9 +660,7 @@ def processEvmXmrBid(self, msg) -> None:
         bid_addr=msg["from"],
         pk_bid_addr=getMsgPubkey(self, msg),
         was_received=True,
-        message_nets=self.selectMessageNetString(
-            [networkTypeToID(msg.get("msg_net", "smsg"))], bid_data.message_nets
-        ),
+        message_nets=self.replyMessageNets(msg, bid_data.message_nets),
     )
     evm_swap = EvmXmrSwap(
         bid_id=bid_id,
@@ -684,13 +680,7 @@ def processEvmXmrBid(self, msg) -> None:
         cursor = self.openDB()
         self.addRecvBidNetworkLink(msg, bid_id, cursor)
         self.saveBidInSession(bid.bid_id, bid, cursor, evm_swap)
-        self.addMessageNetworkLink(
-            Concepts.BID,
-            bid_id,
-            MessageNetworkLinkTypes.RECEIVED_ON,
-            networkTypeToID(msg.get("type", "smsg")),
-            cursor,
-        )
+        self.addReceivedOnLink(Concepts.BID, bid_id, msg, cursor)
         if _xmrInterface(self, offer).curve_type() != Curves.ed25519:
             receiveEvmXmrBid(self, bid, cursor)
     finally:
