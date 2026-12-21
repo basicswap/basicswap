@@ -1461,6 +1461,10 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             from .interface.nmc.nmc import NMCInterface
 
             return NMCInterface(self.coin_clients[coin], self.chain, self)
+        elif coin == Coins.XCL:
+            from .interface.xcl.xcl import XCLInterface
+
+            return XCLInterface(self.coin_clients[coin], self.chain, self)
         elif coin == Coins.XMR:
             from .interface.xmr.xmr import XMRInterface
 
@@ -1517,6 +1521,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 "litecoin",
                 "dogecoin",
                 "namecoin",
+                "projectxcl",
                 "dash",
                 "firo",
                 "bitcoincash",
