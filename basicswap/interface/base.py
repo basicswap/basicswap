@@ -18,6 +18,7 @@ from basicswap.chainparams import (
     chainparams,
 )
 from basicswap.config import DEFAULT_ALTRUISTIC
+from basicswap.script import OpCodes
 from basicswap.util import (
     ensure,
     i2b,
@@ -45,7 +46,57 @@ class Curves(IntEnum):
     ed25519 = 2
 
 
-class CoinInterface:
+class HTLCInterface:
+    """What a secret hash swap needs from a coin. The defaults are for coins with
+    Bitcoin's script, 20 byte key hashes and ECDSA signatures."""
+
+    _htlc_op_hash: int = OpCodes.OP_SHA256
+
+    def buildHTLCScript(
+        self,
+        lock_value: int,
+        secret_hash: bytes,
+        pkh_redeem: bytes,
+        pkh_refund: bytes,
+        op_lock: int = OpCodes.OP_CHECKSEQUENCEVERIFY,
+    ) -> bytearray:
+        from basicswap.protocols.atomic_swap_1 import buildContractScript
+
+        return buildContractScript(
+            lock_value,
+            secret_hash,
+            pkh_redeem,
+            pkh_refund,
+            op_lock,
+            op_hash=self._htlc_op_hash,
+        )
+
+    def verifyHTLCScript(self, script: bytes, lock_type: int) -> tuple:
+        """Returns valid, secret_hash, pkh_redeem, lock_value, pkh_refund."""
+        from basicswap.protocols.atomic_swap_1 import verifyContractScript
+
+        op_lock = (
+            OpCodes.OP_CHECKSEQUENCEVERIFY
+            if lock_type < TxLockTypes.ABS_LOCK_BLOCKS
+            else OpCodes.OP_CHECKLOCKTIMEVERIFY
+        )
+        return verifyContractScript(script, op_lock=op_lock, op_hash=self._htlc_op_hash)
+
+    def extractHTLCSecretHash(self, script: bytes) -> bytes:
+        from basicswap.protocols.atomic_swap_1 import extractScriptSecretHash
+
+        return extractScriptSecretHash(script)
+
+    def extractHTLCLockValue(self, script: bytes) -> int:
+        from basicswap.protocols.atomic_swap_1 import extractScriptLockValue
+
+        return extractScriptLockValue(script)
+
+    def maxHTLCScriptLength(self) -> int:
+        return 99
+
+
+class CoinInterface(HTLCInterface):
     _max_mtp_cache_entries: int = 1000
 
     @staticmethod

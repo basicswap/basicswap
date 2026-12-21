@@ -24,6 +24,7 @@ from basicswap.contrib.test_framework.script import (
 )
 from basicswap.interface.base import Secp256k1Interface
 from basicswap.interface.utils import FeeValidator
+from basicswap.script import OpCodes
 from basicswap.interface.btc.btc import (
     extractScriptLockScriptValues,
     extractScriptLockRefundScriptValues,
@@ -190,6 +191,7 @@ def extract_sig_and_pk(sig_script: bytes) -> (bytes, bytes):
 
 
 class DCRInterface(FeeValidator, Secp256k1Interface):
+    _htlc_op_hash: int = OpCodes.OP_SHA256_DECRED
 
     @staticmethod
     def coin_type():
