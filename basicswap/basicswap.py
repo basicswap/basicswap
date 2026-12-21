@@ -150,7 +150,7 @@ from .util.smsg import (
     SMSG_VERSION_LEGACY,
     smsgGetID,
 )
-from .interface.base import Curves
+from .interface.base import Curves, HTLCInterface
 from .interface.evm.base import (
     EvmTxStates,
     nodesWithSelected,
@@ -1352,6 +1352,16 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             raise InactiveCoin(int(coin))
 
         return self.coin_clients[use_coinid][interface_ind]
+
+    def htlcInterface(self, coin) -> HTLCInterface:
+        """To read a contract of a coin that may be disabled. The defaults stand in
+        for it, except for a secret hash only coin, which may replace them."""
+        try:
+            return self.ci(coin)
+        except InactiveCoin:
+            if coin in self.secret_hash_only_coins:
+                raise
+            return HTLCInterface()
 
     def isBchXmrSwap(self, offer: Offer) -> bool:
         if offer.swap_type != SwapTypes.XMR_SWAP:
@@ -11014,8 +11024,9 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             )
 
     def extractSecret(self, coin_type, bid, offer, spend_in):
-        ci_from = self.ci(offer.coin_from)
-        secret_hash = ci_from.extractHTLCSecretHash(bid.initiate_tx.script)
+        secret_hash = self.htlcInterface(offer.coin_from).extractHTLCSecretHash(
+            bid.initiate_tx.script
+        )
         try:
             if coin_type not in (Coins.DCR,) and (
                 coin_type in (Coins.PART,) or self.coin_clients[coin_type]["use_segwit"]
@@ -14057,12 +14068,12 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     "script lock time too low",
                 )
 
-        ci_to = self.ci(offer.coin_to)
+        key_hash_length: int = self.htlcInterface(offer.coin_to).keyHashLength()
         pkhash_seller: bytes = script_pkhash2
-        if len(bid_accept_data.pkhash_seller) == ci_to.keyHashLength():
+        if len(bid_accept_data.pkhash_seller) == key_hash_length:
             pkhash_seller = bid_accept_data.pkhash_seller
         # script_pkhash2 can only stand in for a key hash of the same length
-        ensure(len(pkhash_seller) == ci_to.keyHashLength(), "Bad pkhash_seller length")
+        ensure(len(pkhash_seller) == key_hash_length, "Bad pkhash_seller length")
 
         ensure(
             self.countMessageLinks(Concepts.BID, bid_id, MessageTypes.BID_ACCEPT) == 0,
