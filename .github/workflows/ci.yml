@@ -219,6 +219,7 @@ jobs:
               pytest tests/basicswap/test_multibid.py
               pytest tests/basicswap/test_batch_lock.py
               pytest tests/basicswap/test_evm_xmr_messages.py
+              pytest tests/basicswap/test_htlc_hooks.py
           - name: test_nostr
             command: |
               pytest tests/basicswap/test_nostr.py
