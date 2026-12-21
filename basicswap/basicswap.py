@@ -73,6 +73,7 @@ from .chainparams import (
     ticker_map,
     coins_without_segwit,
     scriptless_coins,
+    secret_hash_only_coins,
     xmr_based_coins,
 )
 from .contrib.websocket_server import WebsocketServer
@@ -793,6 +794,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             Coins.BCH,
         )
         self.coins_without_segwit = coins_without_segwit
+        self.secret_hash_only_coins = secret_hash_only_coins
         self.xmr_based_coins = xmr_based_coins
         self.evm_contract_coins = evm_contract_coins
 
@@ -4073,6 +4075,13 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             or coin_to in self.evm_contract_coins
         )
 
+    def ensureAdaptorSigCoins(self, coin_from, coin_to) -> None:
+        for coin in (coin_from, coin_to):
+            if coin in self.secret_hash_only_coins:
+                raise ValueError(
+                    f"Invalid swap type for: {Coins(coin_from).name} -> {Coins(coin_to).name}"
+                )
+
     def validateSwapType(self, coin_from, coin_to, swap_type):
 
         for coin in (coin_from, coin_to):
@@ -4094,6 +4103,9 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     f"Invalid swap type for: {coin_from.name} -> {coin_to.name}"
                 )
             return
+
+        if swap_type != SwapTypes.SELLER_FIRST:
+            self.ensureAdaptorSigCoins(coin_from, coin_to)
 
         if swap_type == SwapTypes.XMR_SWAP:
             reverse_bid: bool = self.is_reverse_ads_bid(coin_from, coin_to)
@@ -4118,9 +4130,14 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             strict_swap_type: bool = self.settings.get(
                 "strict_swap_type", False if self.chain == "regtest" else True
             )
-            if strict_swap_type and (
-                coin_from not in self.coins_without_segwit
-                or coin_to not in self.coins_without_segwit
+            if (
+                strict_swap_type
+                and coin_from not in self.secret_hash_only_coins
+                and coin_to not in self.secret_hash_only_coins
+                and (
+                    coin_from not in self.coins_without_segwit
+                    or coin_to not in self.coins_without_segwit
+                )
             ):
                 raise ValueError(
                     f"Coin pair should use adaptor sig swap type: {coin_from.name} -> {coin_to.name}"
@@ -7243,6 +7260,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
 
             coin_from = Coins(offer.coin_from)
             coin_to = Coins(offer.coin_to)
+            self.ensureAdaptorSigCoins(coin_from, coin_to)
             ci_from = self.ci(coin_from)
             ci_to = self.ci(coin_to)
             reverse_bid: bool = self.is_reverse_ads_bid(coin_from, coin_to)
@@ -14297,6 +14315,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         offer, xmr_offer = self.getXmrOffer(offer_id)
         ensure(offer and offer.was_sent, f"Offer not found: {self.log.id(offer_id)}")
         ensure(offer.swap_type == SwapTypes.XMR_SWAP, "Bid/offer swap type mismatch")
+        self.ensureAdaptorSigCoins(offer.coin_from, offer.coin_to)
         self.ensureHeaderSigned(msg, offer, bid_data.protocol_version)
         ensure(xmr_offer, f"Adaptor-sig offer not found: {self.log.id(offer_id)}")
         if offer.protocol_version < MINPROTO_VERSION_ADAPTOR_SIG:
@@ -16885,6 +16904,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         offer, xmr_offer = self.getXmrOffer(offer_id)
         ensure(offer and offer.was_sent, f"Offer not found: {self.log.id(offer_id)}")
         ensure(offer.swap_type == SwapTypes.XMR_SWAP, "Bid/offer swap type mismatch")
+        self.ensureAdaptorSigCoins(offer.coin_from, offer.coin_to)
         self.ensureHeaderSigned(msg, offer, bid_data.protocol_version)
         ensure(xmr_offer, f"Adaptor-sig offer not found: {self.log.id(offer_id)}")
         if offer.protocol_version < MINPROTO_VERSION_ADAPTOR_SIG:
