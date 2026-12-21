@@ -28,6 +28,7 @@ from unittest import mock
 from basicswap import chainparams
 from basicswap.basicswap import (
     BasicSwap,
+    InactiveCoin,
     MINPROTO_VERSION_SECRET_HASH,
     PROTOCOL_VERSION_ADAPTOR_SIG,
 )
@@ -52,6 +53,7 @@ from basicswap.db import Bid, SwapTx
 from basicswap.interface.btc.btc import BTCInterface
 from basicswap.interface.dash.dash import DASHInterface
 from basicswap.interface.dcr.dcr import DCRInterface
+from basicswap.interface.dcr.messages import CTransaction as DCRTransaction
 from basicswap.interface.ltc.ltc import LTCInterface
 from basicswap.interface.part.part import PARTInterface
 from basicswap.interface.pivx.pivx import PIVXInterface
@@ -407,6 +409,14 @@ class HookTest(unittest.TestCase):
             add_coin(sc, WIDE, WideInterface, blocks_confirmed=30)
         return sc
 
+    def disable_coin(self, sc, disabled):
+        def ci(coin):
+            if Coins(coin) == disabled:
+                raise InactiveCoin(int(coin))
+            return sc.interfaces[Coins(coin)]
+
+        sc.ci = ci
+
     # -- a bid received by the party that made the offer --
     def receive_bid(self, sc, offer, amount, amount_to, pkhash_buyer, pkhash_buyer_to):
         data = BidMessage(init_all=False)
@@ -744,6 +754,25 @@ class LockValueTest(HookTest):
             BasicSwap.getPTxRefundRemaining(sc, bid, offer),
         )
 
+    def test_accept_with_the_other_coin_disabled(self):
+        script = default_script(NOW + LOCK)
+        for sent, expect in ((KH20_B, KH20_B), (b"", KH20_B), (KH32_A, KH20_B)):
+            sc = self.core_with(Coins.BTC, Coins.LTC)
+            self.disable_coin(sc, Coins.LTC)
+            offer = make_offer(Coins.BTC, Coins.LTC)
+            bid = self.sent_bid(offer, KH20_A)
+            self.receive_accept(sc, offer, bid, script, sent)
+            self.assertEqual(bid.pkhash_seller, expect)
+
+        # The default key hash length doesn't fit a coin with its own
+        sc = self.core_with(Coins.BTC, wide=True)
+        self.disable_coin(sc, WIDE)
+        offer = make_offer(Coins.BTC, WIDE)
+        bid = self.sent_bid(offer, KH20_A, KH32_A)
+        with self.assertRaises(InactiveCoin):
+            self.receive_accept(sc, offer, bid, script, KH32_B)
+        self.assertEqual(bid.state, BidStates.BID_SENT)
+
     def test_lock_value_and_second_script(self):
         t_itx, t_ptx = NOW + LOCK, NOW + LOCK // 2
         wide_from, wide_to = make_offer(WIDE, Coins.BTC), make_offer(Coins.BTC, WIDE)
@@ -921,6 +950,16 @@ class ParticipateSpendTest(HookTest):
             self.assertEqual(sc.actions, [ActionTypes.REDEEM_ITX])
         # No refund is published once the secret is known
         self.assertEqual(len(ci.published), 3)
+
+    def test_redeem_seen_with_the_other_coin_disabled(self):
+        sc, ci, bid, offer, _, redeem = self.start(Coins.LTC, False)
+        self.disable_coin(sc, Coins.BTC)
+        spend = decoded(redeem, [b"redeem", b"", SECRET, b"\x01"])
+        sc.participateTxnSpent(BID_ID, spend["txid"], 0, spend)
+        self.assertEqual(bid.recovered_secret, SECRET)
+        self.assertEqual(bid.getPTxState(), TxStates.TX_REDEEMED)
+        self.assertEqual(sc.actions, [ActionTypes.REDEEM_ITX])
+        self.assertEqual(self.watched(sc, Coins.LTC), [])
 
     def test_failed_lookup_does_not_stop_the_refund(self):
         sc, ci, bid, offer, refund, _ = self.start(WIDE, True)
@@ -1123,6 +1162,92 @@ class DefaultHooksTest(HookTest):
         self.assertTrue(dcr.verifyHTLCScript(script, lock_type)[0])
         self.assertFalse(btc.verifyHTLCScript(script, lock_type)[0])
         self.assertFalse(dcr.verifyHTLCScript(btc.buildHTLCScript(*args), lock_type)[0])
+
+    def test_decred_spends_reproduce_bytes(self):
+        # SHA256 of the spends built before the interface methods existed
+        expect = {
+            (
+                "blocks",
+                "refund",
+            ): "283d73696aed4512b257055249ce8fdc11433f4256974e9f82dd163788b56309",
+            (
+                "blocks",
+                "redeem",
+            ): "7cb34b82a136ae1f8211a04051c683afa977d8136c0cca6c8b3187ebc50a92f3",
+            (
+                "time",
+                "refund",
+            ): "5c13aee285cbf531bf71ceff848f218b818780231d52f2caf5c24804a59cdc35",
+            (
+                "time",
+                "redeem",
+            ): "4a114607a0d1ccc98edde299e1d4f06fc6143f402f9234e48f424e47f1f154cc",
+        }
+        forms = {
+            "blocks": (
+                TxLockTypes.SEQUENCE_LOCK_BLOCKS,
+                20,
+                OpCodes.OP_CHECKSEQUENCEVERIFY,
+            ),
+            "time": (TxLockTypes.ABS_LOCK_TIME, NOW, OpCodes.OP_CHECKLOCKTIMEVERIFY),
+        }
+        sc = make_core("regtest")
+        add_coin(sc, Coins.PART, PARTInterface)
+        ci = add_coin(sc, Coins.DCR, DCRInterface)
+        key_hash = ci.pkh(ci.getPubkey(KEY))
+        address = ci.pkh_to_address(key_hash)
+        for form, (lock_type, lock_value, op_lock) in forms.items():
+            script = atomic_swap_1.buildContractScript(
+                lock_value,
+                SECRET_HASH,
+                key_hash,
+                key_hash,
+                op_lock,
+                op_hash=OpCodes.OP_SHA256_DECRED,
+            )
+            script_pubkey = ci.getScriptDest(script)
+            lock_tx = DCRTransaction()
+            lock_tx.version = 1
+            lock_tx.vout.append(ci.txoType()(COIN, script_pubkey))
+            txid = ci.getTxid(lock_tx.serialize())
+            output = {
+                "n": 0,
+                "value": "1.00000000",
+                "version": 0,
+                "scriptPubKey": {"hex": script_pubkey.hex()},
+            }
+
+            def node(method, params=None, **kwargs):
+                if method == "decoderawtransaction":
+                    return {"txid": txid.hex(), "vout": [output]}
+                raise RPCError({"code": -32601, "message": "Method not found"})
+
+            ci.rpc = node
+            bid = Bid(
+                bid_id=BID_ID,
+                created_at=NOW,
+                contract_count=1,
+                amount=COIN,
+                amount_to=COIN,
+            )
+            bid.participate_tx = SwapTx(txid=txid, vout=0, script=script)
+            spends = {
+                "refund": sc.createRefundTxn(
+                    Coins.DCR,
+                    lock_tx.serialize().hex(),
+                    SimpleNamespace(lock_type=lock_type),
+                    bid,
+                    script,
+                    address,
+                ),
+                "redeem": sc.createRedeemTxn(Coins.DCR, bid, "participate", address),
+            }
+            for name, spend in spends.items():
+                with self.labelled(form=form, spend=name):
+                    self.assertEqual(
+                        hashlib.sha256(bytes.fromhex(spend)).hexdigest(),
+                        expect[(form, name)],
+                    )
 
 
 if __name__ == "__main__":
