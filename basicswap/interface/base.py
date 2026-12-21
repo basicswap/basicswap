@@ -184,6 +184,18 @@ class HTLCInterface:
         ensure(ro["validscripts"] == 1, "validscripts != 1")
         return True
 
+    def findWaitingSecret(
+        self, txid: bytes, vout: int, secret_hash: bytes
+    ) -> dict | None:
+        """The decoded unconfirmed tx that spends txid:vout and shows the preimage of
+        secret_hash, None if there is none or the coin does not look for one."""
+        return None
+
+    def waitForRefundDepth(self) -> bool:
+        """If the participate tx is watched until this node's refund of it has
+        blocks_confirmed confirmations, and not only until it is in a block."""
+        return False
+
 
 class CoinInterface(HTLCInterface):
     _max_mtp_cache_entries: int = 1000

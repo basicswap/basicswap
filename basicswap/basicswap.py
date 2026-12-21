@@ -10897,6 +10897,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                         f"Error trying to submit initiate refund txn: {ex}"
                     )
 
+        self.checkPTxSpend(bid_id, bid, offer)
         should_try_refund_ptx: bool = (
             bid.getPTxState() in (TxStates.TX_SENT, TxStates.TX_CONFIRMED)
             and bid.participate_txn_refund is not None
@@ -10950,6 +10951,48 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                         f"Error trying to submit participate refund txn: {ex}"
                     )
         return False  # Bid is still active
+
+    def checkPTxSpend(self, bid_id: bytes, bid, offer) -> None:
+        """Look for a spend of the participate tx this node sent that the watched
+        outputs don't show: one not yet in a block, or a refund that got its depth."""
+        if (
+            bid.getPTxState() not in (TxStates.TX_SENT, TxStates.TX_CONFIRMED)
+            or bid.participate_txn_refund is None
+            or bid.participate_tx is None
+            or bid.participate_tx.txid is None
+        ):
+            return
+        ptx = bid.participate_tx
+        try:
+            ci_from = self.ci(offer.coin_from)
+            ci_to = self.ci(offer.coin_to)
+            spend_txn = ci_to.findWaitingSecret(
+                ptx.txid,
+                ptx.vout,
+                ci_from.extractHTLCSecretHash(bid.initiate_tx.script),
+            )
+            if spend_txn is not None:
+                for n, txi in enumerate(spend_txn["vin"]):
+                    if (
+                        txi.get("txid") == ptx.txid.hex()
+                        and txi.get("vout") == ptx.vout
+                        and self.extractSecret(ci_to.coin_type(), bid, offer, txi)
+                    ):
+                        self.participateTxnSpent(
+                            bid_id, spend_txn["txid"], n, spend_txn
+                        )
+                        return
+            if ci_to.waitForRefundDepth():
+                refund_txid: str = ci_to.getTxid(bid.participate_txn_refund).hex()
+                if ci_to.findConfirmedTxnByHash(refund_txid) is not None:
+                    refund_txn = ci_to.decodeRawTransaction(
+                        bid.participate_txn_refund.hex()
+                    )
+                    self.participateTxnSpent(bid_id, refund_txid, 0, refund_txn)
+        except Exception as e:
+            self.log.warning(
+                f"Looking for a spend of PTX {self.logIDT(ptx.txid)} failed, bid: {self.log.id(bid_id)}: {e}"
+            )
 
     def extractSecret(self, coin_type, bid, offer, spend_in):
         ci_from = self.ci(offer.coin_from)
@@ -11166,6 +11209,15 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     self.logBidEvent(
                         bid.bid_id, EventLogTypes.SYSTEM_WARNING, msg, None
                     )
+                return
+
+            if (
+                secret is None
+                and bid.was_sent
+                and self.ci(coin_to).waitForRefundDepth()
+                and self.ci(coin_to).findConfirmedTxnByHash(spend_txid) is None
+            ):
+                # The output stays watched, checkPTxSpend looks for the depth
                 return
 
             bid.participate_tx.spend_txid = bytes.fromhex(spend_txid)

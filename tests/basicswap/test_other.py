@@ -3948,7 +3948,8 @@ class Test(unittest.TestCase):
             }
             sc.extractSecret = lambda coin, bid, offer, spend_in: secret
             sc.ci = lambda coin: SimpleNamespace(
-                getTxid=lambda tx: bytes.fromhex(refund_txid)
+                getTxid=lambda tx: bytes.fromhex(refund_txid),
+                waitForRefundDepth=lambda: False,
             )
             sc.logEvent = lambda *args: sc.events.append(args[2])
             sc.logBidEvent = lambda *args: sc.events.append(args[1])
