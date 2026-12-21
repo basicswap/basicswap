@@ -3675,6 +3675,7 @@ class Test(unittest.TestCase):
         from basicswap.network.bsx_network import BSXNetwork
 
         sc = BasicSwap.__new__(BasicSwap)
+        sc.fp = None
         sc.chain = "mainnet"
         sc._smsg_max_send_work = 127
         own = {"difficulty": 0x1EFFFFFF}
