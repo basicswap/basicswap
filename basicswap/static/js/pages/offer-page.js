@@ -360,6 +360,11 @@
       if (modalAddrFrom) modalAddrFrom.textContent = addrFrom || 'Default';
       if (modalValidMins) modalValidMins.textContent = validMins;
 
+      const modalBurnHistory = document.getElementById('modal-earnest-burn-history');
+      if (modalBurnHistory && addrFromSelect) {
+        modalBurnHistory.textContent = this.earnestBurnHistoryText(addrFromSelect.selectedOptions[0], receiveAmount);
+      }
+
       const modal = document.getElementById('confirmModal');
       if (modal) {
         modal.classList.remove('hidden');
@@ -408,9 +413,44 @@
 
       selectElement.addEventListener('change', (event) => {
         this.saveAddress(event.target.value, event.target.selectedOptions[0].text);
+        this.showEarnestBurnHistory(selectElement);
       });
 
       loadInitialAddress();
+      this.showEarnestBurnHistory(selectElement);
+      for (const id of ['bid_amount', 'bid_amount_send']) {
+        document.getElementById(id)?.addEventListener('input', () => {
+          setTimeout(() => this.showEarnestBurnHistory(selectElement), 0);
+        });
+      }
+    },
+
+    earnestBurnHistoryText: function(option, amount) {
+      const info = document.getElementById('earnest_burn_history');
+      const price = parseFloat(info?.dataset.burnPrice || '');
+      const bidUsd = amount * price;
+      if (!(bidUsd > 0)) {
+        const ticker = document.getElementById('tla_from')?.value || '';
+        return `No recent ${ticker} price to value this bid, so the burn is likely required.`;
+      }
+      const values = (option?.dataset.burnValues || '').split(',').filter(v => v !== '').map(Number);
+      const failed = parseInt(option?.dataset.burnFailed || '0', 10);
+      const failedWeight = parseInt(option?.dataset.burnFailedWeight || '0', 10);
+      const window_ = parseInt(info?.dataset.burnWindow || '10', 10);
+      const counted = values.filter(v => v * window_ >= bidUsd);
+      const total = counted.reduce((sum, v) => sum + v, 0);
+      const needed = bidUsd * (1 + failedWeight);
+      const usd = (v) => `$${Math.round(v).toLocaleString('en-US')}`;
+      const likely = total >= needed ? 'waived' : 'required';
+      return `Swaps from this address with this offerer's address: ${counted.length} completed counting toward this bid, worth ${usd(total)} against ${usd(needed)} needed; ${failed} failed. Burn likely ${likely}.`;
+    },
+
+    showEarnestBurnHistory: function(selectElement) {
+      const historyElement = document.getElementById('earnest_burn_history');
+      if (historyElement) {
+        const amount = parseFloat(document.getElementById('bid_amount')?.value) || 0;
+        historyElement.textContent = this.earnestBurnHistoryText(selectElement.selectedOptions[0], amount);
+      }
     },
 
     saveAddress: function(value, text) {

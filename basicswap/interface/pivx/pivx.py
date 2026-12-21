@@ -10,13 +10,19 @@ from basicswap.rpc import make_rpc_func
 from basicswap.chainparams import Coins
 from basicswap.util.address import decodeAddress
 from basicswap.interface.pivx.contrib.messages import CTransaction
-from basicswap.contrib.test_framework.messages import StrictBytesIO
+from basicswap.contrib.test_framework.messages import (
+    CTransaction as BTCTransaction,
+    StrictBytesIO,
+)
+from coincurve.keys import PublicKey
 from basicswap.contrib.test_framework.script import (
     CScript,
     OP_DUP,
     OP_HASH160,
     OP_CHECKSIG,
     OP_EQUALVERIFY,
+    LegacySignatureHash,
+    SIGHASH_ALL,
 )
 
 
@@ -140,6 +146,50 @@ class PIVXInterface(BTCInterface):
         tx = CTransaction()
         tx.deserialize(StrictBytesIO(tx_bytes))
         return tx
+
+    def verifyOwnershipProof(
+        self, proof: bytes, outpoints: list, utxos: dict, commitment: bytes
+    ) -> bool:
+        try:
+            # Bitcoin's CTransaction: LegacySignatureHash copies a witness PIVX's lacks
+            tx = BTCTransaction()
+            tx.deserialize(StrictBytesIO(proof), allow_witness=False)
+            expect = self.getOwnershipProofTx(
+                outpoints,
+                utxos[outpoints[0]].scriptPubKey,
+                sum(utxos[outpoint].nValue for outpoint in outpoints),
+                commitment,
+            )
+            if len(tx.vin) != len(outpoints):
+                return False
+            unsigned = BTCTransaction(tx)
+            for txin in unsigned.vin:
+                txin.scriptSig = b""
+            if self.getTxid(unsigned) != self.getTxid(expect):
+                return False
+            for i, outpoint in enumerate(outpoints):
+                pushes = list(CScript(tx.vin[i].scriptSig))
+                if len(pushes) != 2:
+                    return False
+                sig, pubkey = pushes
+                prevout_script = utxos[outpoint].scriptPubKey
+                if prevout_script != self.getScriptForPubkeyHash(
+                    self.getPubkeyHash(pubkey)
+                ):
+                    return False
+                if len(sig) < 1 or sig[-1] != SIGHASH_ALL:
+                    return False
+                sighash, err = LegacySignatureHash(
+                    CScript(prevout_script), tx, i, SIGHASH_ALL
+                )
+                if err is not None:
+                    return False
+                if not PublicKey(pubkey).verify(sig[:-1], sighash, hasher=None):
+                    return False
+        except Exception as e:
+            self._log.debug(f"verifyOwnershipProof: {e}")
+            return False
+        return True
 
     def getScriptForPubkeyHash(self, pkh: bytes) -> bytearray:
         # Return P2PKH

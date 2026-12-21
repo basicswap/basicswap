@@ -52,11 +52,13 @@ from tests.basicswap.util.common import (
     BASE_RPC_PORT,
     BTC_BASE_RPC_PORT,
     LTC_BASE_RPC_PORT,
+    checkXmrProofOutputsBeforeBids,
     make_boolean,
     post_json_api,
     read_json_api,
     waitForServer,
     PORT_OFS,
+    TEST_FUNDS_PROOF,
     UI_PORT,
 )
 from tests.basicswap.test_bch_xmr import (
@@ -236,6 +238,8 @@ def run_process(client_id):
         "-regtest",
         f"-logprefix=BSX{client_id}",
     ]
+    if TEST_FUNDS_PROOF:
+        checkXmrProofOutputsBeforeBids(threading.Event())
     with patch.object(sys, "argv", testargs):
         runSystem.main()
 

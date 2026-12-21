@@ -9,7 +9,9 @@ import hashlib
 from enum import IntEnum
 
 from basicswap.contrib.test_framework.messages import (
+    CTransaction,
     CTxOutPart,
+    OUTPUT_TYPE_STANDARD,
 )
 from basicswap.contrib.test_framework.script import (
     CScript,
@@ -188,6 +190,61 @@ class PARTInterface(BTCInterface):
     def supportsTaproot(self) -> bool:
         return False
 
+    def getEarnestBurnScript(self, burn_hash: bytes) -> bytes:
+        return bytes(CScript([OP_RETURN, burn_hash]))
+
+    def earnestBurnValue(self, tx_bytes: bytes, burn_hash: bytes) -> int:
+        script: bytes = self.getEarnestBurnScript(burn_hash)
+        return sum(
+            txo.nValue
+            for txo in self.loadTx(tx_bytes).vout
+            if txo.nVersion == OUTPUT_TYPE_STANDARD
+            and bytes(txo.scriptPubKey) == script
+        )
+
+    def findTxInBlocks(
+        self, txid: bytes, from_height: int, to_height: int | None = None
+    ) -> tuple[int, bytes, bytes] | None:
+        """(height, block hash, tx) of the main chain block holding the tx, from from_height up."""
+        if to_height is None:
+            to_height = self.getChainHeight()
+        for height in range(from_height, to_height + 1):
+            block_hash: str = self.rpc("getblockhash", [height])
+            try:
+                tx_hex: str = self.rpc(
+                    "getrawtransaction", [txid.hex(), False, block_hash]
+                )
+            except Exception as e:
+                if "No such transaction found in the provided block" in str(e):
+                    continue
+                raise
+            return height, bytes.fromhex(block_hash), bytes.fromhex(tx_hex)
+        return None
+
+    def createEarnestBurnTx(self, value: int, script: bytes, feerate: int) -> bytes:
+        tx = CTransaction()
+        tx.nVersion = self.txVersion()
+        tx.vout.append(self.txoType()(value, script))
+        return self.signTxWithWallet(self.fundTx(tx.serialize(), feerate))
+
+    def publishEarnestBurnTx(self, tx: bytes, burn_amount: int) -> bytes:
+        txid: bytes = self.getTxid(tx)
+        try:
+            if self.rpc_wallet("gettransaction", [txid.hex()])["confirmations"] > 0:
+                return txid
+        except Exception as e:
+            if "Invalid or non-wallet transaction id" not in str(e):
+                raise
+        self.rpc(
+            "sendrawtransaction",
+            [
+                tx.hex(),
+                self.format_amount(self.defaultMaxFeeRate()),
+                self.format_amount(burn_amount),
+            ],
+        )
+        return txid
+
     def isValidTxoDest(self, script: bytes) -> bool:
         if self.isScriptP2PKH(script):
             return True
@@ -325,6 +382,10 @@ class PARTInterfaceBlind(PARTInterface):
     @staticmethod
     def balance_type():
         return BalanceTypes.BLIND
+
+    @staticmethod
+    def canProveFunds() -> bool:
+        return False
 
     @staticmethod
     def est_lock_tx_vsize() -> int:
@@ -1660,6 +1721,10 @@ class PARTInterfaceAnon(PARTInterface):
     @staticmethod
     def balance_type():
         return BalanceTypes.ANON
+
+    @staticmethod
+    def canProveFunds() -> bool:
+        return False
 
     @staticmethod
     def est_lock_tx_vsize() -> int:
