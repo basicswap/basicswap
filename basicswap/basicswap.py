@@ -8729,58 +8729,11 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         redeem_txn = ci.createRedeemTxn(
             prevout, addr_redeem_out, amount_out, txn_script
         )
-        options = {}
-        if ci.using_segwit():
-            options["force_segwit"] = True
-
-        if coin_type == Coins.DCR:
-            privkey_wif = self.ci(coin_type).encodeKey(privkey)
-            redeem_sig = ci.getTxSignature(redeem_txn, prevout, privkey_wif)
-        else:
-            privkey_wif = self.ci(Coins.PART).encodeKey(privkey)
-            redeem_sig = self.callcoinrpc(
-                Coins.PART,
-                "createsignaturewithkey",
-                [redeem_txn, prevout, privkey_wif, "ALL", options],
-            )
-
-        if coin_type == Coins.PART or ci.using_segwit():
-            witness_stack = [
-                bytes.fromhex(redeem_sig),
-                pubkey,
-                secret,
-                bytes((1,)),  # Converted to OP_1 in Decred push_script_data
-                txn_script,
-            ]
-            redeem_txn = ci.setTxSignature(
-                bytes.fromhex(redeem_txn), witness_stack
-            ).hex()
-        else:
-            script = (len(redeem_sig) // 2).to_bytes(1, "big") + bytes.fromhex(
-                redeem_sig
-            )
-            script += (33).to_bytes(1, "big") + pubkey
-            script += (32).to_bytes(1, "big") + secret
-            script += (OpCodes.OP_1).to_bytes(1, "big")
-            script += (
-                (OpCodes.OP_PUSHDATA1).to_bytes(1, "big")
-                + (len(txn_script)).to_bytes(1, "big")
-                + txn_script
-            )
-            redeem_txn = ci.setTxScriptSig(bytes.fromhex(redeem_txn), 0, script).hex()
-
-        if coin_type == Coins.DCR:
-            # Only checks signature
-            ro = ci.verifyRawTransaction(redeem_txn, [prevout])
-        else:
-            ro = self.callcoinrpc(
-                Coins.PART, "verifyrawtransaction", [redeem_txn, [prevout]]
-            )
-
-        ensure(ro["inputs_valid"] is True, "inputs_valid is false")
-        # outputs_valid will be false if not a Particl txn
-        # ensure(ro['complete'] is True, 'complete is false')
-        ensure(ro["validscripts"] == 1, "validscripts != 1")
+        redeem_tx: bytes = bytes.fromhex(redeem_txn)
+        redeem_sig = ci.signHTLCSpend(redeem_tx, prevout, privkey, secret)
+        redeem_tx = ci.setHTLCWitness(redeem_tx, redeem_sig, pubkey, txn_script, secret)
+        ensure(ci.verifyHTLCSpend(redeem_tx, prevout), "Invalid redeem tx")
+        redeem_txn = redeem_tx.hex()
 
         if self.debug:
             # Check fee
@@ -8825,25 +8778,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             return None
 
         ci = self.ci(coin_type)
-        if coin_type == Coins.DCR:
-            prevout = ci.find_prevout_info(txn, txn_script)
-        else:
-            # TODO: Sign in bsx for all coins
-            txjs = self.callcoinrpc(Coins.PART, "decoderawtransaction", [txn])
-            if ci.using_segwit():
-                p2wsh = ci.getScriptDest(txn_script)
-                vout = getVoutByScriptPubKey(txjs, p2wsh.hex())
-            else:
-                addr_to = self.ci(Coins.PART).encode_p2sh(txn_script)
-                vout = getVoutByAddress(txjs, addr_to)
-
-            prevout = {
-                "txid": txjs["txid"],
-                "vout": vout,
-                "scriptPubKey": txjs["vout"][vout]["scriptPubKey"]["hex"],
-                "redeemScript": txn_script.hex(),
-                "amount": txjs["vout"][vout]["value"],
-            }
+        prevout = ci.getHTLCPrevout(txn, txn_script)
 
         bid_date = dt.datetime.fromtimestamp(bid.created_at).date()
 
@@ -8884,52 +8819,11 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             prevout, addr_refund_out, amount_out, locktime, sequence, txn_script
         )
 
-        options = {}
-        if self.coin_clients[coin_type]["use_segwit"]:
-            options["force_segwit"] = True
-        if coin_type == Coins.DCR:
-            privkey_wif = ci.encodeKey(privkey)
-            refund_sig = ci.getTxSignature(refund_txn, prevout, privkey_wif)
-        else:
-            privkey_wif = self.ci(Coins.PART).encodeKey(privkey)
-            refund_sig = self.callcoinrpc(
-                Coins.PART,
-                "createsignaturewithkey",
-                [refund_txn, prevout, privkey_wif, "ALL", options],
-            )
-        if (
-            coin_type in (Coins.PART, Coins.DCR)
-            or self.coin_clients[coin_type]["use_segwit"]
-        ):
-            witness_stack = [bytes.fromhex(refund_sig), pubkey, b"", txn_script]
-            refund_txn = ci.setTxSignature(
-                bytes.fromhex(refund_txn), witness_stack
-            ).hex()
-        else:
-            script = (len(refund_sig) // 2).to_bytes(1, "big") + bytes.fromhex(
-                refund_sig
-            )
-            script += (33).to_bytes(1, "big") + pubkey
-            script += (OpCodes.OP_0).to_bytes(1, "big")
-            script += (
-                (OpCodes.OP_PUSHDATA1).to_bytes(1, "big")
-                + (len(txn_script)).to_bytes(1, "big")
-                + txn_script
-            )
-            refund_txn = ci.setTxScriptSig(bytes.fromhex(refund_txn), 0, script).hex()
-
-        if coin_type == Coins.DCR:
-            # Only checks signature
-            ro = ci.verifyRawTransaction(refund_txn, [prevout])
-        else:
-            ro = self.callcoinrpc(
-                Coins.PART, "verifyrawtransaction", [refund_txn, [prevout]]
-            )
-
-        ensure(ro["inputs_valid"] is True, "inputs_valid is false")
-        # outputs_valid will be false if not a Particl txn
-        # ensure(ro['complete'] is True, 'complete is false')
-        ensure(ro["validscripts"] == 1, "validscripts != 1")
+        refund_tx: bytes = bytes.fromhex(refund_txn)
+        refund_sig = ci.signHTLCSpend(refund_tx, prevout, privkey)
+        refund_tx = ci.setHTLCWitness(refund_tx, refund_sig, pubkey, txn_script)
+        ensure(ci.verifyHTLCSpend(refund_tx, prevout), "Invalid refund tx")
+        refund_txn = refund_tx.hex()
 
         if self.debug:
             # Check fee

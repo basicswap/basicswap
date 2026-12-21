@@ -12,10 +12,13 @@ from enum import IntEnum
 from math import ceil
 
 from basicswap.basicswap_util import (
+    getVoutByAddress,
+    getVoutByScriptPubKey,
     TxLockTypes,
 )
 from basicswap.chainparams import (
     chainparams,
+    Coins,
 )
 from basicswap.config import DEFAULT_ALTRUISTIC
 from basicswap.script import OpCodes
@@ -100,6 +103,86 @@ class HTLCInterface:
 
     def getContractKeyHash(self, privkey: bytes) -> bytes:
         return self.pkh(self.getPubkey(privkey))
+
+    def getHTLCPrevout(self, tx_hex: str, script: bytes) -> dict:
+        """The output of tx_hex locked to script, as createrawtransaction names it."""
+        # TODO: Sign in bsx for all coins
+        txjs = self._sc.callcoinrpc(Coins.PART, "decoderawtransaction", [tx_hex])
+        if self.using_segwit():
+            vout = getVoutByScriptPubKey(txjs, self.getScriptDest(script).hex())
+        else:
+            vout = getVoutByAddress(txjs, self._sc.ci(Coins.PART).encode_p2sh(script))
+
+        return {
+            "txid": txjs["txid"],
+            "vout": vout,
+            "scriptPubKey": txjs["vout"][vout]["scriptPubKey"]["hex"],
+            "redeemScript": script.hex(),
+            "amount": txjs["vout"][vout]["value"],
+        }
+
+    def signHTLCSpend(
+        self, tx_bytes: bytes, prevout: dict, privkey: bytes, secret: bytes = None
+    ) -> bytes:
+        """Signs a redeem when secret is set, else a refund."""
+        options = {}
+        if self.using_segwit():
+            options["force_segwit"] = True
+        privkey_wif = self._sc.ci(Coins.PART).encodeKey(privkey)
+        return bytes.fromhex(
+            self._sc.callcoinrpc(
+                Coins.PART,
+                "createsignaturewithkey",
+                [tx_bytes.hex(), prevout, privkey_wif, "ALL", options],
+            )
+        )
+
+    def useHTLCWitness(self) -> bool:
+        return self.using_segwit()
+
+    def setHTLCWitness(
+        self,
+        tx_bytes: bytes,
+        signature: bytes,
+        pubkey: bytes,
+        script: bytes,
+        secret: bytes = None,
+    ) -> bytes:
+        if self.useHTLCWitness():
+            if secret is None:
+                branch = [b""]
+            else:
+                # Converted to OP_1 in Decred push_script_data
+                branch = [secret, bytes((1,))]
+            return self.setTxSignature(tx_bytes, [signature, pubkey, *branch, script])
+
+        script_sig = len(signature).to_bytes(1, "big") + signature
+        script_sig += (33).to_bytes(1, "big") + pubkey
+        if secret is None:
+            script_sig += (OpCodes.OP_0).to_bytes(1, "big")
+        else:
+            script_sig += (32).to_bytes(1, "big") + secret
+            script_sig += (OpCodes.OP_1).to_bytes(1, "big")
+        script_sig += (
+            (OpCodes.OP_PUSHDATA1).to_bytes(1, "big")
+            + len(script).to_bytes(1, "big")
+            + script
+        )
+        return self.setTxScriptSig(tx_bytes, 0, script_sig)
+
+    def verifyHTLCSpend(self, tx_bytes: bytes, prevout: dict) -> bool:
+        ro = self._sc.callcoinrpc(
+            Coins.PART, "verifyrawtransaction", [tx_bytes.hex(), [prevout]]
+        )
+        return self.isHTLCSpendValid(ro)
+
+    @staticmethod
+    def isHTLCSpendValid(ro: dict) -> bool:
+        ensure(ro["inputs_valid"] is True, "inputs_valid is false")
+        # outputs_valid will be false if not a Particl txn
+        # ensure(ro['complete'] is True, 'complete is false')
+        ensure(ro["validscripts"] == 1, "validscripts != 1")
+        return True
 
 
 class CoinInterface(HTLCInterface):

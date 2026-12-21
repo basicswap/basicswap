@@ -62,6 +62,9 @@ class PARTInterface(BTCInterface):
         # ANON and BLIND PART will return Coins.PART
         return Coins.PART
 
+    def useHTLCWitness(self) -> bool:
+        return True
+
     @staticmethod
     def balance_type():
         return BalanceTypes.PLAIN

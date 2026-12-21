@@ -1083,6 +1083,22 @@ class DCRInterface(FeeValidator, Secp256k1Interface):
             "amount": txo["value"],
         }
 
+    def getHTLCPrevout(self, tx_hex: str, script: bytes) -> dict:
+        return self.find_prevout_info(tx_hex, script)
+
+    def signHTLCSpend(
+        self, tx_bytes: bytes, prevout: dict, privkey: bytes, secret: bytes = None
+    ) -> bytes:
+        return bytes.fromhex(
+            self.getTxSignature(tx_bytes.hex(), prevout, self.encodeKey(privkey))
+        )
+
+    def verifyHTLCSpend(self, tx_bytes: bytes, prevout: dict) -> bool:
+        # Only checks signature
+        return self.isHTLCSpendValid(
+            self.verifyRawTransaction(tx_bytes.hex(), [prevout])
+        )
+
     def getHTLCSpendTxVSize(self, redeem: bool = True) -> int:
         tx_vsize = (
             5  # Add a few bytes, sequence in script takes variable amount of bytes
