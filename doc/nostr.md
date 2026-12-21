@@ -80,7 +80,7 @@ basicswap-prepare --datadir=~/coinswaps --addnetwork=nostr
 Environment variables read by prepare:
 
 - `NOSTR_RELAYS`: Comma separated relay urls.
-  Default: `wss://relay.primal.net,wss://nos.lol,wss://relay.damus.io,wss://relay.momostr.pink,wss://nostr.mom`
+  Default: `wss://relay.primal.net,wss://relay.damus.io,wss://relay.snort.social,wss://relay.nostr.net,wss://nostr.data.haus`
 - `NOSTR_POW_TARGET`: NIP-13 difficulty bits for outgoing events,
   default `0`, max `12`.
 
@@ -94,7 +94,7 @@ This adds a section to `basicswap.json`:
     "networks": [
         {
             "type": "nostr",
-            "relays": ["wss://relay.damus.io", "wss://nos.lol"],
+            "relays": ["wss://relay.damus.io", "wss://relay.primal.net"],
             "private_key": "<32 byte hex key>",
             "pow_target": 0,
             "min_incoming_pow": 0,
