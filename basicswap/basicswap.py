@@ -5333,26 +5333,6 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
 
         return self.grindForEd25519Key(coin_to, evkey, key_path_base)
 
-    def getContractPubkey(self, date, contract_count):
-
-        # Derive an address to use for a contract
-        evkey = self.callcoinrpc(Coins.PART, "extkey", ["account", "default", "true"])[
-            "evkey"
-        ]
-
-        # Should the coin path be included?
-        path = "44445555h"
-        path += "/" + str(date.year) + "/" + str(date.month) + "/" + str(date.day)
-        path += "/" + str(contract_count)
-
-        extkey = self.callcoinrpc(Coins.PART, "extkey", ["info", evkey, path])[
-            "key_info"
-        ]["result"]
-        pubkey = self.callcoinrpc(Coins.PART, "extkey", ["info", extkey])["key_info"][
-            "pubkey"
-        ]
-        return bytes.fromhex(pubkey)
-
     def getContractPrivkey(self, date: dt.datetime, contract_count: int) -> bytes:
         # Derive an address to use for a contract
         evkey = self.callcoinrpc(Coins.PART, "extkey", ["account", "default", "true"])[
@@ -6312,7 +6292,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             )
 
             contract_count = self.getNewContractId(cursor)
-            contract_pubkey = self.getContractPubkey(
+            contract_privkey = self.getContractPrivkey(
                 dt.datetime.fromtimestamp(now).date(), contract_count
             )
 
@@ -6323,7 +6303,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 amount=amount,  # amount of coin_from
                 amount_to=amount_to,
                 rate=bid_rate,
-                pkhash_buyer=ci_from.pkh(contract_pubkey),
+                pkhash_buyer=ci_from.getContractKeyHash(contract_privkey),
                 proof_address=proof_addr,
                 proof_signature=proof_sig,
                 proof_utxos=encoded_proof_utxos,
@@ -6337,7 +6317,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 message_nets=bid_message_nets,
             )
 
-            pkhash_buyer_to = ci_to.pkh(contract_pubkey)
+            pkhash_buyer_to = ci_to.getContractKeyHash(contract_privkey)
             if pkhash_buyer_to != bid.pkhash_buyer:
                 # Different pubkey hash
                 bid.pkhash_buyer_to = pkhash_buyer_to
@@ -6765,8 +6745,8 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             secret = self.getContractSecret(bid_date, bid.contract_count)
             secret_hash = sha256(secret)
 
-            pubkey_refund = self.getContractPubkey(bid_date, bid.contract_count)
-            pkhash_refund = ci_from.pkh(pubkey_refund)
+            privkey_refund = self.getContractPrivkey(bid_date, bid.contract_count)
+            pkhash_refund = ci_from.getContractKeyHash(privkey_refund)
 
             if bid.initiate_tx is not None:
                 txid = bid.initiate_tx.txid.hex()
@@ -6827,7 +6807,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                         OpCodes.OP_CHECKLOCKTIMEVERIFY,
                     )
 
-                bid.pkhash_seller = ci_to.pkh(pubkey_refund)
+                bid.pkhash_seller = ci_to.getContractKeyHash(privkey_refund)
 
                 prefunded_tx = self.getPreFundedTx(
                     Concepts.OFFER,
@@ -13929,7 +13909,16 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         )
         swap_type = offer.swap_type
         if swap_type == SwapTypes.SELLER_FIRST:
-            ensure(len(bid_data.pkhash_buyer) == 20, "Bad pkhash_buyer length")
+            ensure(
+                len(bid_data.pkhash_buyer) == ci_from.keyHashLength(),
+                "Bad pkhash_buyer length",
+            )
+            if ci_to.keyHashLength() != ci_from.keyHashLength():
+                # pkhash_buyer can't stand in for pkhash_buyer_to
+                ensure(
+                    len(bid_data.pkhash_buyer_to) == ci_to.keyHashLength(),
+                    "Bad pkhash_buyer_to length",
+                )
 
             proof_utxos = ci_to.decodeProofUtxos(bid_data.proof_utxos)
             sum_unspent = ci_to.verifyProofOfFunds(
@@ -14103,6 +14092,13 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     "script lock time too low",
                 )
 
+        ci_to = self.ci(offer.coin_to)
+        pkhash_seller: bytes = script_pkhash2
+        if len(bid_accept_data.pkhash_seller) == ci_to.keyHashLength():
+            pkhash_seller = bid_accept_data.pkhash_seller
+        # script_pkhash2 can only stand in for a key hash of the same length
+        ensure(len(pkhash_seller) == ci_to.keyHashLength(), "Bad pkhash_seller length")
+
         ensure(
             self.countMessageLinks(Concepts.BID, bid_id, MessageTypes.BID_ACCEPT) == 0,
             "Bid already accepted",
@@ -14120,10 +14116,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             script=bid_accept_data.contract_script,
         )
 
-        if len(bid_accept_data.pkhash_seller) == 20:
-            bid.pkhash_seller = bid_accept_data.pkhash_seller
-        else:
-            bid.pkhash_seller = script_pkhash2
+        bid.pkhash_seller = pkhash_seller
 
         bid.setState(BidStates.BID_ACCEPTED)
         bid.setITxState(TxStates.TX_NONE)

@@ -95,6 +95,12 @@ class HTLCInterface:
     def maxHTLCScriptLength(self) -> int:
         return 99
 
+    def keyHashLength(self) -> int:
+        return 20
+
+    def getContractKeyHash(self, privkey: bytes) -> bytes:
+        return self.pkh(self.getPubkey(privkey))
+
 
 class CoinInterface(HTLCInterface):
     _max_mtp_cache_entries: int = 1000
