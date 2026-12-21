@@ -55,6 +55,7 @@ from basicswap.util_xmr import (
     decode_address as xmr_decode_address,
     encode_address as xmr_encode_address,
 )
+from basicswap.interface.base import HTLCInterface
 from basicswap.interface.btc.btc import BTCInterface
 from basicswap.interface.btc.core import checkTarMembers
 from basicswap.interface.nmc.nmc import NMCInterface
@@ -3945,9 +3946,10 @@ class Test(unittest.TestCase):
             sc.swaps_in_progress = {
                 bid_id: (bid, SimpleNamespace(coin_to=int(Coins.BTC)))
             }
-            sc.extractSecret = lambda coin, bid, spend_in: secret
+            sc.extractSecret = lambda coin, bid, offer, spend_in: secret
             sc.ci = lambda coin: SimpleNamespace(
-                getTxid=lambda tx: bytes.fromhex(refund_txid)
+                getTxid=lambda tx: bytes.fromhex(refund_txid),
+                waitForRefundDepth=lambda: False,
             )
             sc.logEvent = lambda *args: sc.events.append(args[2])
             sc.logBidEvent = lambda *args: sc.events.append(args[1])
@@ -5126,6 +5128,8 @@ class Test(unittest.TestCase):
         )
         bid = Bid()
         bid.initiate_tx = SwapTx(script=script)
+        offer = Offer(coin_from=int(Coins.LTC))
+        sc.ci = lambda coin: HTLCInterface()
         sig = bytes.fromhex("30" + "44" * 70 + "01")
         pubkey = bytes.fromhex("02" + "11" * 32)
         signature_shaped = [sig]
@@ -5147,15 +5151,15 @@ class Test(unittest.TestCase):
             }
 
         redeem = script_sig(sig, pubkey, secret, 1, script)
-        self.assertEqual(sc.extractSecret(Coins.PIVX, bid, redeem), secret)
-        self.assertEqual(sc.extractSecret(Coins.DCR, bid, redeem), secret)
+        self.assertEqual(sc.extractSecret(Coins.PIVX, bid, offer, redeem), secret)
+        self.assertEqual(sc.extractSecret(Coins.DCR, bid, offer, redeem), secret)
         # Valid in a block on chains where CLEANSTACK is only relay policy
         extra_push = script_sig(
             bytes.fromhex("deadbeef"), sig, pubkey, secret, 1, script
         )
-        self.assertEqual(sc.extractSecret(Coins.PIVX, bid, extra_push), secret)
+        self.assertEqual(sc.extractSecret(Coins.PIVX, bid, offer, extra_push), secret)
         refund = script_sig(sig, pubkey, 0, script)
-        self.assertIsNone(sc.extractSecret(Coins.PIVX, bid, refund))
+        self.assertIsNone(sc.extractSecret(Coins.PIVX, bid, offer, refund))
         witness = {
             "txinwitness": [
                 sig.hex(),
@@ -5165,7 +5169,7 @@ class Test(unittest.TestCase):
                 script.hex(),
             ]
         }
-        self.assertEqual(sc.extractSecret(Coins.LTC, bid, witness), secret)
+        self.assertEqual(sc.extractSecret(Coins.LTC, bid, offer, witness), secret)
 
         # The seller picks the secret, and 32 bytes can be a valid DER signature
         der_secret = (
@@ -5183,7 +5187,9 @@ class Test(unittest.TestCase):
         bid.initiate_tx = SwapTx(script=der_script)
         der_redeem = script_sig(sig, pubkey, der_secret, 1, der_script)
         self.assertIn("[ALL]", der_redeem["scriptSig"]["asm"].split(" ")[2])
-        self.assertEqual(sc.extractSecret(Coins.PIVX, bid, der_redeem), der_secret)
+        self.assertEqual(
+            sc.extractSecret(Coins.PIVX, bid, offer, der_redeem), der_secret
+        )
 
     def test_lock_tx_lookup_picks_the_output_with_the_amount(self):
         ci = self.ci_btc()

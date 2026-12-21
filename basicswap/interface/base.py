@@ -12,12 +12,16 @@ from enum import IntEnum
 from math import ceil
 
 from basicswap.basicswap_util import (
+    getVoutByAddress,
+    getVoutByScriptPubKey,
     TxLockTypes,
 )
 from basicswap.chainparams import (
     chainparams,
+    Coins,
 )
 from basicswap.config import DEFAULT_ALTRUISTIC
+from basicswap.script import OpCodes
 from basicswap.util import (
     ensure,
     i2b,
@@ -45,7 +49,159 @@ class Curves(IntEnum):
     ed25519 = 2
 
 
-class CoinInterface:
+class HTLCInterface:
+    """What a secret hash swap needs from a coin. The defaults are for coins with
+    Bitcoin's script, 20 byte key hashes and ECDSA signatures."""
+
+    _htlc_op_hash: int = OpCodes.OP_SHA256
+
+    def buildHTLCScript(
+        self,
+        lock_value: int,
+        secret_hash: bytes,
+        pkh_redeem: bytes,
+        pkh_refund: bytes,
+        op_lock: int = OpCodes.OP_CHECKSEQUENCEVERIFY,
+    ) -> bytearray:
+        from basicswap.protocols.atomic_swap_1 import buildContractScript
+
+        return buildContractScript(
+            lock_value,
+            secret_hash,
+            pkh_redeem,
+            pkh_refund,
+            op_lock,
+            op_hash=self._htlc_op_hash,
+        )
+
+    def verifyHTLCScript(self, script: bytes, lock_type: int) -> tuple:
+        """Returns valid, secret_hash, pkh_redeem, lock_value, pkh_refund."""
+        from basicswap.protocols.atomic_swap_1 import verifyContractScript
+
+        op_lock = (
+            OpCodes.OP_CHECKSEQUENCEVERIFY
+            if lock_type < TxLockTypes.ABS_LOCK_BLOCKS
+            else OpCodes.OP_CHECKLOCKTIMEVERIFY
+        )
+        return verifyContractScript(script, op_lock=op_lock, op_hash=self._htlc_op_hash)
+
+    def extractHTLCSecretHash(self, script: bytes) -> bytes:
+        from basicswap.protocols.atomic_swap_1 import extractScriptSecretHash
+
+        return extractScriptSecretHash(script)
+
+    def extractHTLCLockValue(self, script: bytes) -> int:
+        from basicswap.protocols.atomic_swap_1 import extractScriptLockValue
+
+        return extractScriptLockValue(script)
+
+    def maxHTLCScriptLength(self) -> int:
+        return 99
+
+    def keyHashLength(self) -> int:
+        return 20
+
+    def getContractKeyHash(self, privkey: bytes) -> bytes:
+        return self.pkh(self.getPubkey(privkey))
+
+    def getHTLCPrevout(self, tx_hex: str, script: bytes) -> dict:
+        """The output of tx_hex locked to script, as createrawtransaction names it."""
+        # TODO: Sign in bsx for all coins
+        txjs = self._sc.callcoinrpc(Coins.PART, "decoderawtransaction", [tx_hex])
+        if self.using_segwit():
+            vout = getVoutByScriptPubKey(txjs, self.getScriptDest(script).hex())
+        else:
+            vout = getVoutByAddress(txjs, self._sc.ci(Coins.PART).encode_p2sh(script))
+
+        return {
+            "txid": txjs["txid"],
+            "vout": vout,
+            "scriptPubKey": txjs["vout"][vout]["scriptPubKey"]["hex"],
+            "redeemScript": script.hex(),
+            "amount": txjs["vout"][vout]["value"],
+        }
+
+    def signHTLCSpend(
+        self, tx_bytes: bytes, prevout: dict, privkey: bytes, secret: bytes = None
+    ) -> bytes:
+        """Signs a redeem when secret is set, else a refund."""
+        options = {}
+        if self.using_segwit():
+            options["force_segwit"] = True
+        privkey_wif = self._sc.ci(Coins.PART).encodeKey(privkey)
+        return bytes.fromhex(
+            self._sc.callcoinrpc(
+                Coins.PART,
+                "createsignaturewithkey",
+                [tx_bytes.hex(), prevout, privkey_wif, "ALL", options],
+            )
+        )
+
+    def useHTLCWitness(self) -> bool:
+        return self.using_segwit()
+
+    def setHTLCWitness(
+        self,
+        tx_bytes: bytes,
+        signature: bytes,
+        pubkey: bytes,
+        script: bytes,
+        secret: bytes = None,
+    ) -> bytes:
+        if self.useHTLCWitness():
+            if secret is None:
+                branch = [b""]
+            else:
+                # Converted to OP_1 in Decred push_script_data
+                branch = [secret, bytes((1,))]
+            return self.setTxSignature(tx_bytes, [signature, pubkey, *branch, script])
+
+        script_sig = len(signature).to_bytes(1, "big") + signature
+        script_sig += (33).to_bytes(1, "big") + pubkey
+        if secret is None:
+            script_sig += (OpCodes.OP_0).to_bytes(1, "big")
+        else:
+            script_sig += (32).to_bytes(1, "big") + secret
+            script_sig += (OpCodes.OP_1).to_bytes(1, "big")
+        script_sig += (
+            (OpCodes.OP_PUSHDATA1).to_bytes(1, "big")
+            + len(script).to_bytes(1, "big")
+            + script
+        )
+        return self.setTxScriptSig(tx_bytes, 0, script_sig)
+
+    def verifyHTLCSpend(self, tx_bytes: bytes, prevout: dict) -> bool:
+        ro = self._sc.callcoinrpc(
+            Coins.PART, "verifyrawtransaction", [tx_bytes.hex(), [prevout]]
+        )
+        return self.isHTLCSpendValid(ro)
+
+    @staticmethod
+    def isHTLCSpendValid(ro: dict) -> bool:
+        ensure(ro["inputs_valid"] is True, "inputs_valid is false")
+        # outputs_valid will be false if not a Particl txn
+        # ensure(ro['complete'] is True, 'complete is false')
+        ensure(ro["validscripts"] == 1, "validscripts != 1")
+        return True
+
+    def findWaitingSecret(
+        self, txid: bytes, vout: int, secret_hash: bytes
+    ) -> dict | None:
+        """The decoded unconfirmed tx that spends txid:vout and shows the preimage of
+        secret_hash, None if there is none or the coin does not look for one."""
+        return None
+
+    def waitForRefundDepth(self) -> bool:
+        """If the participate tx is watched until this node's refund of it has
+        blocks_confirmed confirmations, and not only until it is in a block."""
+        return False
+
+    def minRate(self) -> int:
+        """Least rate of a bid on an offer that sells this coin."""
+        return 1
+
+
+class CoinInterface(HTLCInterface):
     _max_mtp_cache_entries: int = 1000
 
     @staticmethod

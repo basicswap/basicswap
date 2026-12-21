@@ -55,6 +55,8 @@ class Fiat(IntEnum):
 
 
 coins_without_segwit = (Coins.PIVX, Coins.DASH)
+# Coins that can't sign for an adaptor signature swap
+secret_hash_only_coins = ()
 scriptless_coins = (
     Coins.XMR,
     Coins.WOW,

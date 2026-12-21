@@ -24,6 +24,7 @@ from basicswap.contrib.test_framework.script import (
 )
 from basicswap.interface.base import Secp256k1Interface
 from basicswap.interface.utils import FeeValidator
+from basicswap.script import OpCodes
 from basicswap.interface.btc.btc import (
     extractScriptLockScriptValues,
     extractScriptLockRefundScriptValues,
@@ -190,6 +191,7 @@ def extract_sig_and_pk(sig_script: bytes) -> (bytes, bytes):
 
 
 class DCRInterface(FeeValidator, Secp256k1Interface):
+    _htlc_op_hash: int = OpCodes.OP_SHA256_DECRED
 
     @staticmethod
     def coin_type():
@@ -1080,6 +1082,22 @@ class DCRInterface(FeeValidator, Secp256k1Interface):
             "redeemScript": txn_script.hex(),
             "amount": txo["value"],
         }
+
+    def getHTLCPrevout(self, tx_hex: str, script: bytes) -> dict:
+        return self.find_prevout_info(tx_hex, script)
+
+    def signHTLCSpend(
+        self, tx_bytes: bytes, prevout: dict, privkey: bytes, secret: bytes = None
+    ) -> bytes:
+        return bytes.fromhex(
+            self.getTxSignature(tx_bytes.hex(), prevout, self.encodeKey(privkey))
+        )
+
+    def verifyHTLCSpend(self, tx_bytes: bytes, prevout: dict) -> bool:
+        # Only checks signature
+        return self.isHTLCSpendValid(
+            self.verifyRawTransaction(tx_bytes.hex(), [prevout])
+        )
 
     def getHTLCSpendTxVSize(self, redeem: bool = True) -> int:
         tx_vsize = (

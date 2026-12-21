@@ -73,6 +73,7 @@ from .chainparams import (
     ticker_map,
     coins_without_segwit,
     scriptless_coins,
+    secret_hash_only_coins,
     xmr_based_coins,
 )
 from .contrib.websocket_server import WebsocketServer
@@ -116,7 +117,6 @@ from .util import (
     AutomationConstraintTemporary,
     BalanceError,
     ChainNotSyncedError,
-    DeserialiseNum,
     InactiveCoin,
     IncompatibleProtocol,
     LockedCoinError,
@@ -150,7 +150,7 @@ from .util.smsg import (
     SMSG_VERSION_LEGACY,
     smsgGetID,
 )
-from .interface.base import Curves
+from .interface.base import Curves, HTLCInterface
 from .interface.evm.base import (
     EvmTxStates,
     nodesWithSelected,
@@ -794,6 +794,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             Coins.BCH,
         )
         self.coins_without_segwit = coins_without_segwit
+        self.secret_hash_only_coins = secret_hash_only_coins
         self.xmr_based_coins = xmr_based_coins
         self.evm_contract_coins = evm_contract_coins
 
@@ -1351,6 +1352,16 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             raise InactiveCoin(int(coin))
 
         return self.coin_clients[use_coinid][interface_ind]
+
+    def htlcInterface(self, coin) -> HTLCInterface:
+        """To read a contract of a coin that may be disabled. The defaults stand in
+        for it, except for a secret hash only coin, which may replace them."""
+        try:
+            return self.ci(coin)
+        except InactiveCoin:
+            if coin in self.secret_hash_only_coins:
+                raise
+            return HTLCInterface()
 
     def isBchXmrSwap(self, offer: Offer) -> bool:
         if offer.swap_type != SwapTypes.XMR_SWAP:
@@ -4074,6 +4085,13 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             or coin_to in self.evm_contract_coins
         )
 
+    def ensureAdaptorSigCoins(self, coin_from, coin_to) -> None:
+        for coin in (coin_from, coin_to):
+            if coin in self.secret_hash_only_coins:
+                raise ValueError(
+                    f"Invalid swap type for: {Coins(coin_from).name} -> {Coins(coin_to).name}"
+                )
+
     def validateSwapType(self, coin_from, coin_to, swap_type):
 
         for coin in (coin_from, coin_to):
@@ -4095,6 +4113,9 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     f"Invalid swap type for: {coin_from.name} -> {coin_to.name}"
                 )
             return
+
+        if swap_type != SwapTypes.SELLER_FIRST:
+            self.ensureAdaptorSigCoins(coin_from, coin_to)
 
         if swap_type == SwapTypes.XMR_SWAP:
             reverse_bid: bool = self.is_reverse_ads_bid(coin_from, coin_to)
@@ -4119,9 +4140,14 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             strict_swap_type: bool = self.settings.get(
                 "strict_swap_type", False if self.chain == "regtest" else True
             )
-            if strict_swap_type and (
-                coin_from not in self.coins_without_segwit
-                or coin_to not in self.coins_without_segwit
+            if (
+                strict_swap_type
+                and coin_from not in self.secret_hash_only_coins
+                and coin_to not in self.secret_hash_only_coins
+                and (
+                    coin_from not in self.coins_without_segwit
+                    or coin_to not in self.coins_without_segwit
+                )
             ):
                 raise ValueError(
                     f"Coin pair should use adaptor sig swap type: {coin_from.name} -> {coin_to.name}"
@@ -4521,6 +4547,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
 
     def validateBidAmount(self, offer, bid_amount: int, bid_rate: int) -> None:
         ensure(bid_rate > 0, "Bid rate must be greater than zero")
+        ensure(bid_rate >= self.ci(offer.coin_from).minRate(), "Bid rate below minimum")
         ensure(bid_amount >= offer.min_bid_amount, "Bid amount below minimum")
         ensure(bid_amount <= offer.amount_from, "Bid amount above offer amount")
         if not offer.amount_negotiable:
@@ -5333,26 +5360,6 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             )
 
         return self.grindForEd25519Key(coin_to, evkey, key_path_base)
-
-    def getContractPubkey(self, date, contract_count):
-
-        # Derive an address to use for a contract
-        evkey = self.callcoinrpc(Coins.PART, "extkey", ["account", "default", "true"])[
-            "evkey"
-        ]
-
-        # Should the coin path be included?
-        path = "44445555h"
-        path += "/" + str(date.year) + "/" + str(date.month) + "/" + str(date.day)
-        path += "/" + str(contract_count)
-
-        extkey = self.callcoinrpc(Coins.PART, "extkey", ["info", evkey, path])[
-            "key_info"
-        ]["result"]
-        pubkey = self.callcoinrpc(Coins.PART, "extkey", ["info", extkey])["key_info"][
-            "pubkey"
-        ]
-        return bytes.fromhex(pubkey)
 
     def getContractPrivkey(self, date: dt.datetime, contract_count: int) -> bytes:
         # Derive an address to use for a contract
@@ -6313,7 +6320,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             )
 
             contract_count = self.getNewContractId(cursor)
-            contract_pubkey = self.getContractPubkey(
+            contract_privkey = self.getContractPrivkey(
                 dt.datetime.fromtimestamp(now).date(), contract_count
             )
 
@@ -6324,7 +6331,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 amount=amount,  # amount of coin_from
                 amount_to=amount_to,
                 rate=bid_rate,
-                pkhash_buyer=ci_from.pkh(contract_pubkey),
+                pkhash_buyer=ci_from.getContractKeyHash(contract_privkey),
                 proof_address=proof_addr,
                 proof_signature=proof_sig,
                 proof_utxos=encoded_proof_utxos,
@@ -6338,7 +6345,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 message_nets=bid_message_nets,
             )
 
-            pkhash_buyer_to = ci_to.pkh(contract_pubkey)
+            pkhash_buyer_to = ci_to.getContractKeyHash(contract_privkey)
             if pkhash_buyer_to != bid.pkhash_buyer:
                 # Different pubkey hash
                 bid.pkhash_buyer_to = pkhash_buyer_to
@@ -6766,13 +6773,8 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             secret = self.getContractSecret(bid_date, bid.contract_count)
             secret_hash = sha256(secret)
 
-            pubkey_refund = self.getContractPubkey(bid_date, bid.contract_count)
-            pkhash_refund = ci_from.pkh(pubkey_refund)
-
-            if coin_from in (Coins.DCR,):
-                op_hash = OpCodes.OP_SHA256_DECRED
-            else:
-                op_hash = OpCodes.OP_SHA256
+            privkey_refund = self.getContractPrivkey(bid_date, bid.contract_count)
+            pkhash_refund = ci_from.getContractKeyHash(privkey_refund)
 
             if bid.initiate_tx is not None:
                 txid = bid.initiate_tx.txid.hex()
@@ -6811,12 +6813,11 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     sequence = ci_from.getExpectedSequence(
                         offer.lock_type, offer.lock_value
                     )
-                    script = atomic_swap_1.buildContractScript(
+                    script = ci_from.buildHTLCScript(
                         sequence,
                         secret_hash,
                         bid.pkhash_buyer,
                         pkhash_refund,
-                        op_hash=op_hash,
                     )
                 else:
                     if offer.lock_type == TxLockTypes.ABS_LOCK_BLOCKS:
@@ -6826,16 +6827,15 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     self.log.debug(
                         f"Initiate {ci_from.coin_name()} lock_value {offer.lock_value} {lock_value}",
                     )
-                    script = atomic_swap_1.buildContractScript(
+                    script = ci_from.buildHTLCScript(
                         lock_value,
                         secret_hash,
                         bid.pkhash_buyer,
                         pkhash_refund,
                         OpCodes.OP_CHECKLOCKTIMEVERIFY,
-                        op_hash=op_hash,
                     )
 
-                bid.pkhash_seller = ci_to.pkh(pubkey_refund)
+                bid.pkhash_seller = ci_to.getContractKeyHash(privkey_refund)
 
                 prefunded_tx = self.getPreFundedTx(
                     Concepts.OFFER,
@@ -7270,6 +7270,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
 
             coin_from = Coins(offer.coin_from)
             coin_to = Coins(offer.coin_to)
+            self.ensureAdaptorSigCoins(coin_from, coin_to)
             ci_from = self.ci(coin_from)
             ci_to = self.ci(coin_to)
             reverse_bid: bool = self.is_reverse_ads_bid(coin_from, coin_to)
@@ -8356,10 +8357,10 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
     def deriveParticipateScript(self, bid_id: bytes, bid, offer) -> bytearray:
         self.log.debug(f"deriveParticipateScript for bid {self.log.id(bid_id)}")
 
-        coin_to = Coins(offer.coin_to)
-        ci_to = self.ci(coin_to)
+        ci_from = self.ci(offer.coin_from)
+        ci_to = self.ci(offer.coin_to)
 
-        secret_hash = atomic_swap_1.extractScriptSecretHash(bid.initiate_tx.script)
+        secret_hash = ci_from.extractHTLCSecretHash(bid.initiate_tx.script)
         pkhash_seller = bid.pkhash_seller
 
         if bid.pkhash_buyer_to and len(bid.pkhash_buyer_to) > 0:
@@ -8367,25 +8368,18 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         else:
             pkhash_buyer_refund = bid.pkhash_buyer
 
-        if coin_to in (Coins.DCR,):
-            op_hash = OpCodes.OP_SHA256_DECRED
-        else:
-            op_hash = OpCodes.OP_SHA256
-
         # Participate txn is locked for half the time of the initiate txn
         lock_value = offer.lock_value // 2
         if offer.lock_type < TxLockTypes.ABS_LOCK_BLOCKS:
             sequence = ci_to.getExpectedSequence(offer.lock_type, lock_value)
-            participate_script = atomic_swap_1.buildContractScript(
+            participate_script = ci_to.buildHTLCScript(
                 sequence,
                 secret_hash,
                 pkhash_seller,
                 pkhash_buyer_refund,
-                op_hash=op_hash,
             )
         else:
             # Lock from the height or time of the block containing the initiate txn
-            ci_from = self.ci(offer.coin_from)
             block_header = ci_from.getBlockHeaderFromHeight(
                 bid.initiate_tx.chain_height
             )
@@ -8411,13 +8405,12 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             self.log.debug(
                 f"participate {ci_to.coin_name()} lock_value {lock_value} {contract_lock_value}"
             )
-            participate_script = atomic_swap_1.buildContractScript(
+            participate_script = ci_to.buildHTLCScript(
                 contract_lock_value,
                 secret_hash,
                 pkhash_seller,
                 pkhash_buyer_refund,
                 OpCodes.OP_CHECKLOCKTIMEVERIFY,
-                op_hash=op_hash,
             )
         return participate_script
 
@@ -8511,11 +8504,11 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             )
         if offer.lock_type == TxLockTypes.ABS_LOCK_TIME:
             ptx_unlock: int = max(
-                atomic_swap_1.extractScriptLockValue(participate_script),
+                self.ci(offer.coin_to).extractHTLCLockValue(participate_script),
                 self.getTime(),
             )
             return (
-                atomic_swap_1.extractScriptLockValue(bid.initiate_tx.script)
+                self.ci(offer.coin_from).extractHTLCLockValue(bid.initiate_tx.script)
                 - ptx_unlock
             )
         return None
@@ -8559,7 +8552,8 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 raise TemporaryError("Participate txn refund lock remaining unknown")
             return remaining
         if offer.lock_type == TxLockTypes.ABS_LOCK_TIME:
-            return atomic_swap_1.extractScriptLockValue(ptx.script) - self.getTime()
+            ci_to = self.ci(offer.coin_to)
+            return ci_to.extractHTLCLockValue(ptx.script) - self.getTime()
         return None
 
     def ensurePTxLockMargin(self, bid, offer, participate_script: bytearray) -> None:
@@ -8764,58 +8758,11 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         redeem_txn = ci.createRedeemTxn(
             prevout, addr_redeem_out, amount_out, txn_script
         )
-        options = {}
-        if ci.using_segwit():
-            options["force_segwit"] = True
-
-        if coin_type == Coins.DCR:
-            privkey_wif = self.ci(coin_type).encodeKey(privkey)
-            redeem_sig = ci.getTxSignature(redeem_txn, prevout, privkey_wif)
-        else:
-            privkey_wif = self.ci(Coins.PART).encodeKey(privkey)
-            redeem_sig = self.callcoinrpc(
-                Coins.PART,
-                "createsignaturewithkey",
-                [redeem_txn, prevout, privkey_wif, "ALL", options],
-            )
-
-        if coin_type == Coins.PART or ci.using_segwit():
-            witness_stack = [
-                bytes.fromhex(redeem_sig),
-                pubkey,
-                secret,
-                bytes((1,)),  # Converted to OP_1 in Decred push_script_data
-                txn_script,
-            ]
-            redeem_txn = ci.setTxSignature(
-                bytes.fromhex(redeem_txn), witness_stack
-            ).hex()
-        else:
-            script = (len(redeem_sig) // 2).to_bytes(1, "big") + bytes.fromhex(
-                redeem_sig
-            )
-            script += (33).to_bytes(1, "big") + pubkey
-            script += (32).to_bytes(1, "big") + secret
-            script += (OpCodes.OP_1).to_bytes(1, "big")
-            script += (
-                (OpCodes.OP_PUSHDATA1).to_bytes(1, "big")
-                + (len(txn_script)).to_bytes(1, "big")
-                + txn_script
-            )
-            redeem_txn = ci.setTxScriptSig(bytes.fromhex(redeem_txn), 0, script).hex()
-
-        if coin_type == Coins.DCR:
-            # Only checks signature
-            ro = ci.verifyRawTransaction(redeem_txn, [prevout])
-        else:
-            ro = self.callcoinrpc(
-                Coins.PART, "verifyrawtransaction", [redeem_txn, [prevout]]
-            )
-
-        ensure(ro["inputs_valid"] is True, "inputs_valid is false")
-        # outputs_valid will be false if not a Particl txn
-        # ensure(ro['complete'] is True, 'complete is false')
-        ensure(ro["validscripts"] == 1, "validscripts != 1")
+        redeem_tx: bytes = bytes.fromhex(redeem_txn)
+        redeem_sig = ci.signHTLCSpend(redeem_tx, prevout, privkey, secret)
+        redeem_tx = ci.setHTLCWitness(redeem_tx, redeem_sig, pubkey, txn_script, secret)
+        ensure(ci.verifyHTLCSpend(redeem_tx, prevout), "Invalid redeem tx")
+        redeem_txn = redeem_tx.hex()
 
         if self.debug:
             # Check fee
@@ -8860,32 +8807,14 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             return None
 
         ci = self.ci(coin_type)
-        if coin_type == Coins.DCR:
-            prevout = ci.find_prevout_info(txn, txn_script)
-        else:
-            # TODO: Sign in bsx for all coins
-            txjs = self.callcoinrpc(Coins.PART, "decoderawtransaction", [txn])
-            if ci.using_segwit():
-                p2wsh = ci.getScriptDest(txn_script)
-                vout = getVoutByScriptPubKey(txjs, p2wsh.hex())
-            else:
-                addr_to = self.ci(Coins.PART).encode_p2sh(txn_script)
-                vout = getVoutByAddress(txjs, addr_to)
-
-            prevout = {
-                "txid": txjs["txid"],
-                "vout": vout,
-                "scriptPubKey": txjs["vout"][vout]["scriptPubKey"]["hex"],
-                "redeemScript": txn_script.hex(),
-                "amount": txjs["vout"][vout]["value"],
-            }
+        prevout = ci.getHTLCPrevout(txn, txn_script)
 
         bid_date = dt.datetime.fromtimestamp(bid.created_at).date()
 
         privkey = self.getContractPrivkey(bid_date, bid.contract_count)
         pubkey = ci.getPubkey(privkey)
 
-        lock_value = DeserialiseNum(txn_script, 64)
+        lock_value = ci.extractHTLCLockValue(txn_script)
         sequence: int = 1
         if offer.lock_type < TxLockTypes.ABS_LOCK_BLOCKS:
             sequence = lock_value
@@ -8919,52 +8848,11 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             prevout, addr_refund_out, amount_out, locktime, sequence, txn_script
         )
 
-        options = {}
-        if self.coin_clients[coin_type]["use_segwit"]:
-            options["force_segwit"] = True
-        if coin_type == Coins.DCR:
-            privkey_wif = ci.encodeKey(privkey)
-            refund_sig = ci.getTxSignature(refund_txn, prevout, privkey_wif)
-        else:
-            privkey_wif = self.ci(Coins.PART).encodeKey(privkey)
-            refund_sig = self.callcoinrpc(
-                Coins.PART,
-                "createsignaturewithkey",
-                [refund_txn, prevout, privkey_wif, "ALL", options],
-            )
-        if (
-            coin_type in (Coins.PART, Coins.DCR)
-            or self.coin_clients[coin_type]["use_segwit"]
-        ):
-            witness_stack = [bytes.fromhex(refund_sig), pubkey, b"", txn_script]
-            refund_txn = ci.setTxSignature(
-                bytes.fromhex(refund_txn), witness_stack
-            ).hex()
-        else:
-            script = (len(refund_sig) // 2).to_bytes(1, "big") + bytes.fromhex(
-                refund_sig
-            )
-            script += (33).to_bytes(1, "big") + pubkey
-            script += (OpCodes.OP_0).to_bytes(1, "big")
-            script += (
-                (OpCodes.OP_PUSHDATA1).to_bytes(1, "big")
-                + (len(txn_script)).to_bytes(1, "big")
-                + txn_script
-            )
-            refund_txn = ci.setTxScriptSig(bytes.fromhex(refund_txn), 0, script).hex()
-
-        if coin_type == Coins.DCR:
-            # Only checks signature
-            ro = ci.verifyRawTransaction(refund_txn, [prevout])
-        else:
-            ro = self.callcoinrpc(
-                Coins.PART, "verifyrawtransaction", [refund_txn, [prevout]]
-            )
-
-        ensure(ro["inputs_valid"] is True, "inputs_valid is false")
-        # outputs_valid will be false if not a Particl txn
-        # ensure(ro['complete'] is True, 'complete is false')
-        ensure(ro["validscripts"] == 1, "validscripts != 1")
+        refund_tx: bytes = bytes.fromhex(refund_txn)
+        refund_sig = ci.signHTLCSpend(refund_tx, prevout, privkey)
+        refund_tx = ci.setHTLCWitness(refund_tx, refund_sig, pubkey, txn_script)
+        ensure(ci.verifyHTLCSpend(refund_tx, prevout), "Invalid refund tx")
+        refund_txn = refund_tx.hex()
 
         if self.debug:
             # Check fee
@@ -11038,6 +10926,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                         f"Error trying to submit initiate refund txn: {ex}"
                     )
 
+        self.checkPTxSpend(bid_id, bid, offer)
         should_try_refund_ptx: bool = (
             bid.getPTxState() in (TxStates.TX_SENT, TxStates.TX_CONFIRMED)
             and bid.participate_txn_refund is not None
@@ -11092,8 +10981,52 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     )
         return False  # Bid is still active
 
-    def extractSecret(self, coin_type, bid, spend_in):
-        secret_hash = atomic_swap_1.extractScriptSecretHash(bid.initiate_tx.script)
+    def checkPTxSpend(self, bid_id: bytes, bid, offer) -> None:
+        """Look for a spend of the participate tx this node sent that the watched
+        outputs don't show: one not yet in a block, or a refund that got its depth."""
+        if (
+            bid.getPTxState() not in (TxStates.TX_SENT, TxStates.TX_CONFIRMED)
+            or bid.participate_txn_refund is None
+            or bid.participate_tx is None
+            or bid.participate_tx.txid is None
+        ):
+            return
+        ptx = bid.participate_tx
+        try:
+            ci_from = self.ci(offer.coin_from)
+            ci_to = self.ci(offer.coin_to)
+            spend_txn = ci_to.findWaitingSecret(
+                ptx.txid,
+                ptx.vout,
+                ci_from.extractHTLCSecretHash(bid.initiate_tx.script),
+            )
+            if spend_txn is not None:
+                for n, txi in enumerate(spend_txn["vin"]):
+                    if (
+                        txi.get("txid") == ptx.txid.hex()
+                        and txi.get("vout") == ptx.vout
+                        and self.extractSecret(ci_to.coin_type(), bid, offer, txi)
+                    ):
+                        self.participateTxnSpent(
+                            bid_id, spend_txn["txid"], n, spend_txn
+                        )
+                        return
+            if ci_to.waitForRefundDepth():
+                refund_txid: str = ci_to.getTxid(bid.participate_txn_refund).hex()
+                if ci_to.findConfirmedTxnByHash(refund_txid) is not None:
+                    refund_txn = ci_to.decodeRawTransaction(
+                        bid.participate_txn_refund.hex()
+                    )
+                    self.participateTxnSpent(bid_id, refund_txid, 0, refund_txn)
+        except Exception as e:
+            self.log.warning(
+                f"Looking for a spend of PTX {self.logIDT(ptx.txid)} failed, bid: {self.log.id(bid_id)}: {e}"
+            )
+
+    def extractSecret(self, coin_type, bid, offer, spend_in):
+        secret_hash = self.htlcInterface(offer.coin_from).extractHTLCSecretHash(
+            bid.initiate_tx.script
+        )
         try:
             if coin_type not in (Coins.DCR,) and (
                 coin_type in (Coins.PART,) or self.coin_clients[coin_type]["use_segwit"]
@@ -11240,7 +11173,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
 
             coin_from = Coins(offer.coin_from)
 
-            secret = self.extractSecret(coin_from, bid, spend_in)
+            secret = self.extractSecret(coin_from, bid, offer, spend_in)
             if secret is None:
                 self.log.info(
                     f"Bid {self.log.id(bid_id)} initiate txn refunded by {self.logIDT(spend_txid)} {spend_n}."
@@ -11285,7 +11218,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
 
             spend_in = spend_txn["vin"][spend_n]
             coin_to = Coins(offer.coin_to)
-            secret = self.extractSecret(coin_to, bid, spend_in)
+            secret = self.extractSecret(coin_to, bid, offer, spend_in)
 
             if (
                 secret is None
@@ -11306,6 +11239,15 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     self.logBidEvent(
                         bid.bid_id, EventLogTypes.SYSTEM_WARNING, msg, None
                     )
+                return
+
+            if (
+                secret is None
+                and bid.was_sent
+                and self.ci(coin_to).waitForRefundDepth()
+                and self.ci(coin_to).findConfirmedTxnByHash(spend_txid) is None
+            ):
+                # The output stays watched, checkPTxSpend looks for the depth
                 return
 
             bid.participate_tx.spend_txid = bytes.fromhex(spend_txid)
@@ -13943,7 +13885,16 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         )
         swap_type = offer.swap_type
         if swap_type == SwapTypes.SELLER_FIRST:
-            ensure(len(bid_data.pkhash_buyer) == 20, "Bad pkhash_buyer length")
+            ensure(
+                len(bid_data.pkhash_buyer) == ci_from.keyHashLength(),
+                "Bad pkhash_buyer length",
+            )
+            if ci_to.keyHashLength() != ci_from.keyHashLength():
+                # pkhash_buyer can't stand in for pkhash_buyer_to
+                ensure(
+                    len(bid_data.pkhash_buyer_to) == ci_to.keyHashLength(),
+                    "Bad pkhash_buyer_to length",
+                )
 
             proof_utxos = ci_to.decodeProofUtxos(bid_data.proof_utxos)
             sum_unspent = ci_to.verifyProofOfFunds(
@@ -14037,12 +13988,18 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
 
         ensure(len(bid_accept_data.bid_msg_id) == 28, "Bad bid_msg_id length")
         ensure(len(bid_accept_data.initiate_txid) == 32, "Bad initiate_txid length")
-        ensure(len(bid_accept_data.contract_script) < 100, "Bad contract_script length")
 
         self.log.debug(f"for bid {self.log.id(bid_accept_data.bid_msg_id)}.")
 
         bid_id: bytes = bid_accept_data.bid_msg_id
         bid, offer = self.getBidAndOffer(bid_id)
+        max_script_length: int = (
+            self.ci(offer.coin_from).maxHTLCScriptLength() if offer else 99
+        )
+        ensure(
+            len(bid_accept_data.contract_script) <= max_script_length,
+            "Bad contract_script length",
+        )
         ensure(bid is not None and bid.was_sent is True, "Unknown bid_id")
         ensure(offer, f"Offer not found: {self.log.id(bid.offer_id)}.")
         self.ensureHeaderSigned(msg, offer, bid.protocol_version)
@@ -14068,19 +14025,8 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
 
         use_csv = True if offer.lock_type < TxLockTypes.ABS_LOCK_BLOCKS else False
 
-        if coin_from in (Coins.DCR,):
-            op_hash = OpCodes.OP_SHA256_DECRED
-        else:
-            op_hash = OpCodes.OP_SHA256
-        op_lock = (
-            OpCodes.OP_CHECKSEQUENCEVERIFY
-            if use_csv
-            else OpCodes.OP_CHECKLOCKTIMEVERIFY
-        )
         script_valid, script_hash, script_pkhash1, script_lock_val, script_pkhash2 = (
-            atomic_swap_1.verifyContractScript(
-                bid_accept_data.contract_script, op_lock=op_lock, op_hash=op_hash
-            )
+            ci_from.verifyHTLCScript(bid_accept_data.contract_script, offer.lock_type)
         )
         if not script_valid:
             raise ValueError("Bad script")
@@ -14122,6 +14068,13 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     "script lock time too low",
                 )
 
+        key_hash_length: int = self.htlcInterface(offer.coin_to).keyHashLength()
+        pkhash_seller: bytes = script_pkhash2
+        if len(bid_accept_data.pkhash_seller) == key_hash_length:
+            pkhash_seller = bid_accept_data.pkhash_seller
+        # script_pkhash2 can only stand in for a key hash of the same length
+        ensure(len(pkhash_seller) == key_hash_length, "Bad pkhash_seller length")
+
         ensure(
             self.countMessageLinks(Concepts.BID, bid_id, MessageTypes.BID_ACCEPT) == 0,
             "Bid already accepted",
@@ -14139,10 +14092,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             script=bid_accept_data.contract_script,
         )
 
-        if len(bid_accept_data.pkhash_seller) == 20:
-            bid.pkhash_seller = bid_accept_data.pkhash_seller
-        else:
-            bid.pkhash_seller = script_pkhash2
+        bid.pkhash_seller = pkhash_seller
 
         bid.setState(BidStates.BID_ACCEPTED)
         bid.setITxState(TxStates.TX_NONE)
@@ -14376,6 +14326,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         offer, xmr_offer = self.getXmrOffer(offer_id)
         ensure(offer and offer.was_sent, f"Offer not found: {self.log.id(offer_id)}")
         ensure(offer.swap_type == SwapTypes.XMR_SWAP, "Bid/offer swap type mismatch")
+        self.ensureAdaptorSigCoins(offer.coin_from, offer.coin_to)
         self.ensureHeaderSigned(msg, offer, bid_data.protocol_version)
         ensure(xmr_offer, f"Adaptor-sig offer not found: {self.log.id(offer_id)}")
         if offer.protocol_version < MINPROTO_VERSION_ADAPTOR_SIG:
@@ -16964,6 +16915,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         offer, xmr_offer = self.getXmrOffer(offer_id)
         ensure(offer and offer.was_sent, f"Offer not found: {self.log.id(offer_id)}")
         ensure(offer.swap_type == SwapTypes.XMR_SWAP, "Bid/offer swap type mismatch")
+        self.ensureAdaptorSigCoins(offer.coin_from, offer.coin_to)
         self.ensureHeaderSigned(msg, offer, bid_data.protocol_version)
         ensure(xmr_offer, f"Adaptor-sig offer not found: {self.log.id(offer_id)}")
         if offer.protocol_version < MINPROTO_VERSION_ADAPTOR_SIG:
