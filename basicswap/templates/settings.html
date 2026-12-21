@@ -142,7 +142,7 @@
            {% if c.manage_daemon is defined %}
            <div>
             <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">Manage Daemon</label>
-            {% if c.name in ('wownero', 'monero') %}
+            {% if c.name in ('wownero', 'monero', 'tecnocoin') %}
             <div class="relative">
              <select class="hover:border-blue-500 bg-gray-50 text-gray-900 appearance-none dark:bg-gray-700 dark:text-white border border-gray-300 dark:border-gray-600 dark:placeholder-gray-400 text-sm rounded-lg outline-none focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 focus:ring-1 focus:outline-none" name="managedaemon_{{ c.name }}">
               <option value="true" {% if c.manage_daemon==true %} selected{% endif %}>True</option>
@@ -331,7 +331,7 @@
         {% endif %}
         {% endif %}
 
-        {% if c.name in ('wownero', 'monero') %}
+        {% if c.name in ('wownero', 'monero', 'tecnocoin') %}
         <div class="mb-6">
          <h4 class="text-sm font-medium text-gray-900 dark:text-white mb-4">
           RPC Configuration
@@ -408,7 +408,7 @@
            </div>
            {% endif %}
 
-           {% if c.name in ('wownero', 'monero') %}
+           {% if c.name in ('wownero', 'monero', 'tecnocoin') %}
            <div>
             <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">Transaction Fee Priority</label>
             <div class="relative">

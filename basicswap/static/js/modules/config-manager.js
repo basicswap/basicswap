@@ -227,6 +227,7 @@ const ConfigManager = (function() {
                 'monero': { usd: null, btc: null },
                 'zano': { usd: null, btc: null },
                 'wownero': { usd: null, btc: null },
+                'tecnocoin': { usd: null, btc: null },
                 'firo': { usd: null, btc: null }
             };
         },
