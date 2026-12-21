@@ -13909,24 +13909,11 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         ensure(offer and offer.was_sent, "Unknown offer")
         self.ensureHeaderSigned(msg, offer, bid_data.protocol_version)
 
-        if not validOfferStateToReceiveBid(offer.state):
-            raise ValueError("Bad offer state")
-        ensure(msg["to"] == offer.addr_from, "Received on incorrect address")
-        ensure(now <= offer.expire_at, "Offer expired")
-        if offer.active_ind != 1:
-            raise RevokedOffer(
-                f"Bid {msg['msgid']} received for inactive offer {offer_id.hex()}."
-            )
-        self.validateBidValidTime(
-            offer.swap_type, offer.coin_from, offer.coin_to, bid_data.time_valid
-        )
-        ensure(now <= msg["sent"] + bid_data.time_valid, "Bid expired")
+        bid_rate: int = self.validateIncomingBid(msg, offer, bid_data, now)
 
         coin_to = Coins(offer.coin_to)
         ci_from = self.ci(offer.coin_from)
         ci_to = self.ci(coin_to)
-        bid_rate: int = ci_from.make_int(bid_data.amount_to / bid_data.amount, r=1)
-        self.validateBidAmount(offer, bid_data.amount, bid_rate)
 
         self.validateMessageNets(bid_data.message_nets)
 
