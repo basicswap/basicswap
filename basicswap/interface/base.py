@@ -196,6 +196,10 @@ class HTLCInterface:
         blocks_confirmed confirmations, and not only until it is in a block."""
         return False
 
+    def minRate(self) -> int:
+        """Least rate of a bid on an offer that sells this coin."""
+        return 1
+
 
 class CoinInterface(HTLCInterface):
     _max_mtp_cache_entries: int = 1000
