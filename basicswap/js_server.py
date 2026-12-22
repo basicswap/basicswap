@@ -537,97 +537,100 @@ def js_offers(self, url_split, post_string, is_json, sent=False) -> bytes:
 
     offers = swap_client.listOffers(sent, filters)
     rv = []
-    for o in offers:
-        ci_from = swap_client.ci(o.coin_from)
-        ci_to = swap_client.ci(o.coin_to)
-        offer_data = {
-            "swap_type": o.swap_type,
-            "addr_from": o.addr_from,
-            "addr_to": o.addr_to,
-            "offer_id": o.offer_id.hex(),
-            "created_at": o.created_at,
-            "expire_at": o.expire_at,
-            "coin_from": ci_from.coin_name(),
-            "coin_to": ci_to.coin_name(),
-            "amount_from": ci_from.format_amount(o.amount_from),
-            "amount_to": ci_to.format_amount(
-                (o.amount_from * o.rate) // ci_from.COIN()
-            ),
-            "rate": ci_to.format_amount(o.rate),
-            "min_bid_amount": ci_from.format_amount(o.min_bid_amount),
-            "is_expired": o.expire_at <= swap_client.getTime(),
-            "is_own_offer": o.was_sent,
-            "is_revoked": True if o.active_ind == 2 else False,
-            "is_public": o.addr_to == swap_client.network_addr
-            or o.addr_to.strip() == "",
-            "message_nets": o.message_nets,
-        }
-        offer_data["auto_accept_type"] = getattr(o, "auto_accept_type", 0)
+    with swap_client.readDB():
+        for o in offers:
+            ci_from = swap_client.ci(o.coin_from)
+            ci_to = swap_client.ci(o.coin_to)
+            offer_data = {
+                "swap_type": o.swap_type,
+                "addr_from": o.addr_from,
+                "addr_to": o.addr_to,
+                "offer_id": o.offer_id.hex(),
+                "created_at": o.created_at,
+                "expire_at": o.expire_at,
+                "coin_from": ci_from.coin_name(),
+                "coin_to": ci_to.coin_name(),
+                "amount_from": ci_from.format_amount(o.amount_from),
+                "amount_to": ci_to.format_amount(
+                    (o.amount_from * o.rate) // ci_from.COIN()
+                ),
+                "rate": ci_to.format_amount(o.rate),
+                "min_bid_amount": ci_from.format_amount(o.min_bid_amount),
+                "is_expired": o.expire_at <= swap_client.getTime(),
+                "is_own_offer": o.was_sent,
+                "is_revoked": True if o.active_ind == 2 else False,
+                "is_public": o.addr_to == swap_client.network_addr
+                or o.addr_to.strip() == "",
+                "message_nets": o.message_nets,
+            }
+            offer_data["auto_accept_type"] = getattr(o, "auto_accept_type", 0)
 
-        try:
-            tracking = swap_client.getOfferTrackingSummary(o)
-        except Exception as e:
-            swap_client.log.debug(
-                f"getOfferTrackingSummary failed for {o.offer_id.hex()}: {e}"
-            )
-            tracking = None
-        if tracking is not None:
-            offer_data["tracking_mode"] = tracking["mode"]
-            offer_data["tracking_mode_str"] = tracking["mode_str"]
-            offer_data["tracking_exhausted"] = tracking["exhausted"]
-            offer_data["tracking_fills_completed"] = tracking["fills_completed"]
-            offer_data["tracking_max_fills"] = tracking["max_fills"]
-            offer_data["tracking_filled_amount"] = ci_from.format_amount(
-                tracking["filled_amount"]
-            )
-            offer_data["tracking_total_budget"] = ci_from.format_amount(
-                tracking["total_budget"]
-            )
-            offer_data["tracking_in_flight_amount"] = ci_from.format_amount(
-                tracking["in_flight_amount"]
-            )
-            if tracking["remaining"] is not None:
-                offer_data["tracking_remaining"] = ci_from.format_amount(
-                    tracking["remaining"]
+            try:
+                tracking = swap_client.getOfferTrackingSummary(o)
+            except Exception as e:
+                swap_client.log.debug(
+                    f"getOfferTrackingSummary failed for {o.offer_id.hex()}: {e}"
                 )
-            if tracking["min_wallet_reserve"] > 0:
-                offer_data["tracking_min_wallet_reserve"] = ci_from.format_amount(
-                    tracking["min_wallet_reserve"]
+                tracking = None
+            if tracking is not None:
+                offer_data["tracking_mode"] = tracking["mode"]
+                offer_data["tracking_mode_str"] = tracking["mode_str"]
+                offer_data["tracking_exhausted"] = tracking["exhausted"]
+                offer_data["tracking_fills_completed"] = tracking["fills_completed"]
+                offer_data["tracking_max_fills"] = tracking["max_fills"]
+                offer_data["tracking_filled_amount"] = ci_from.format_amount(
+                    tracking["filled_amount"]
                 )
-
-        if with_extra_info:
-            offer_data["amount_negotiable"] = o.amount_negotiable
-            offer_data["rate_negotiable"] = o.rate_negotiable
-            if o.swap_type == SwapTypes.XMR_SWAP:
-                _, xmr_offer = swap_client.getXmrOffer(o.offer_id)
-                offer_data["lock_time_1"] = xmr_offer.lock_time_1
-                offer_data["lock_time_2"] = xmr_offer.lock_time_2
-
-                offer_data["feerate_from"] = xmr_offer.a_fee_rate
-                offer_data["feerate_to"] = xmr_offer.b_fee_rate
-            else:
-                offer_data["feerate_from"] = o.from_feerate
-                offer_data["feerate_to"] = o.to_feerate
-
-            offer_data["automation_strat_id"] = getattr(o, "auto_accept_type", 0)
-
-            if o.was_sent:
-                try:
-                    strategy = swap_client.getLinkedStrategy(Concepts.OFFER, o.offer_id)
-                    if strategy:
-                        offer_data["local_automation_strat_id"] = strategy[0]
-                        swap_client.log.debug(
-                            f"Found local automation strategy for own offer {o.offer_id.hex()}: {strategy[0]}"
-                        )
-                    else:
-                        offer_data["local_automation_strat_id"] = 0
-                except Exception as e:
-                    swap_client.log.debug(
-                        f"Error getting local automation strategy for offer {o.offer_id.hex()}: {e}"
+                offer_data["tracking_total_budget"] = ci_from.format_amount(
+                    tracking["total_budget"]
+                )
+                offer_data["tracking_in_flight_amount"] = ci_from.format_amount(
+                    tracking["in_flight_amount"]
+                )
+                if tracking["remaining"] is not None:
+                    offer_data["tracking_remaining"] = ci_from.format_amount(
+                        tracking["remaining"]
                     )
-                    offer_data["local_automation_strat_id"] = 0
+                if tracking["min_wallet_reserve"] > 0:
+                    offer_data["tracking_min_wallet_reserve"] = ci_from.format_amount(
+                        tracking["min_wallet_reserve"]
+                    )
 
-        rv.append(offer_data)
+            if with_extra_info:
+                offer_data["amount_negotiable"] = o.amount_negotiable
+                offer_data["rate_negotiable"] = o.rate_negotiable
+                if o.swap_type == SwapTypes.XMR_SWAP:
+                    _, xmr_offer = swap_client.getXmrOffer(o.offer_id)
+                    offer_data["lock_time_1"] = xmr_offer.lock_time_1
+                    offer_data["lock_time_2"] = xmr_offer.lock_time_2
+
+                    offer_data["feerate_from"] = xmr_offer.a_fee_rate
+                    offer_data["feerate_to"] = xmr_offer.b_fee_rate
+                else:
+                    offer_data["feerate_from"] = o.from_feerate
+                    offer_data["feerate_to"] = o.to_feerate
+
+                offer_data["automation_strat_id"] = getattr(o, "auto_accept_type", 0)
+
+                if o.was_sent:
+                    try:
+                        strategy = swap_client.getLinkedStrategy(
+                            Concepts.OFFER, o.offer_id
+                        )
+                        if strategy:
+                            offer_data["local_automation_strat_id"] = strategy[0]
+                            swap_client.log.debug(
+                                f"Found local automation strategy for own offer {o.offer_id.hex()}: {strategy[0]}"
+                            )
+                        else:
+                            offer_data["local_automation_strat_id"] = 0
+                    except Exception as e:
+                        swap_client.log.debug(
+                            f"Error getting local automation strategy for offer {o.offer_id.hex()}: {e}"
+                        )
+                        offer_data["local_automation_strat_id"] = 0
+
+            rv.append(offer_data)
     return bytes(json.dumps(rv), "UTF-8")
 
 
@@ -686,47 +689,48 @@ def formatBids(swap_client, bids, filters) -> bytes:
     with_extra_info = filters.get("with_extra_info", False)
     rv = []
     plan_targets = {}
-    for b in bids:
-        ci_from = swap_client.ci(b[9])
-        offer = swap_client.getOffer(b[3])
-        ci_to = swap_client.ci(offer.coin_to) if offer else None
+    with swap_client.readDB():
+        for b in bids:
+            ci_from = swap_client.ci(b[9])
+            offer = swap_client.getOffer(b[3])
+            ci_to = swap_client.ci(offer.coin_to) if offer else None
 
-        bid_rate: int = 0 if b[10] is None else b[10]
-        amount_to = None
-        if ci_to:
-            amount_to_int = (b[4] * bid_rate + ci_from.COIN() - 1) // ci_from.COIN()
-            amount_to = ci_to.format_amount(amount_to_int)
+            bid_rate: int = 0 if b[10] is None else b[10]
+            amount_to = None
+            if ci_to:
+                amount_to_int = (b[4] * bid_rate + ci_from.COIN() - 1) // ci_from.COIN()
+                amount_to = ci_to.format_amount(amount_to_int)
 
-        bid_data = {
-            "bid_id": b[2].hex(),
-            "offer_id": b[3].hex(),
-            "created_at": b[0],
-            "expire_at": b[1],
-            "coin_from": ci_from.coin_name(),
-            "coin_to": ci_to.coin_name() if ci_to else "Unknown",
-            "amount_from": ci_from.format_amount(b[4]),
-            "amount_to": amount_to,
-            "bid_rate": swap_client.ci(b[14]).format_amount(bid_rate),
-            "bid_state": strBidState(b[5]),
-            "addr_from": b[11],
-            "addr_to": offer.addr_to if offer else None,
-            "plan_id": b[15].hex() if b[15] else None,
-        }
+            bid_data = {
+                "bid_id": b[2].hex(),
+                "offer_id": b[3].hex(),
+                "created_at": b[0],
+                "expire_at": b[1],
+                "coin_from": ci_from.coin_name(),
+                "coin_to": ci_to.coin_name() if ci_to else "Unknown",
+                "amount_from": ci_from.format_amount(b[4]),
+                "amount_to": amount_to,
+                "bid_rate": swap_client.ci(b[14]).format_amount(bid_rate),
+                "bid_state": strBidState(b[5]),
+                "addr_from": b[11],
+                "addr_to": offer.addr_to if offer else None,
+                "plan_id": b[15].hex() if b[15] else None,
+            }
 
-        if b[15] is not None:
-            plan_id_hex = b[15].hex()
-            if plan_id_hex not in plan_targets:
-                raw = swap_client.getStringKV(f"plan_target:{plan_id_hex}")
-                plan_targets[plan_id_hex] = (
-                    ci_from.format_amount(int(raw)) if raw is not None else None
+            if b[15] is not None:
+                plan_id_hex = b[15].hex()
+                if plan_id_hex not in plan_targets:
+                    raw = swap_client.getStringKV(f"plan_target:{plan_id_hex}")
+                    plan_targets[plan_id_hex] = (
+                        ci_from.format_amount(int(raw)) if raw is not None else None
+                    )
+                bid_data["plan_target"] = plan_targets[plan_id_hex]
+
+            if with_extra_info:
+                bid_data.update(
+                    {"tx_state_a": strTxState(b[7]), "tx_state_b": strTxState(b[8])}
                 )
-            bid_data["plan_target"] = plan_targets[plan_id_hex]
-
-        if with_extra_info:
-            bid_data.update(
-                {"tx_state_a": strTxState(b[7]), "tx_state_b": strTxState(b[8])}
-            )
-        rv.append(bid_data)
+            rv.append(bid_data)
     return bytes(json.dumps(rv), "UTF-8")
 
 
