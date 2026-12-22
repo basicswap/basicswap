@@ -12,7 +12,7 @@ import time
 from contextlib import contextmanager
 from enum import IntEnum, auto
 
-CURRENT_DB_VERSION = 47
+CURRENT_DB_VERSION = 48
 CURRENT_DB_DATA_VERSION = 11
 
 

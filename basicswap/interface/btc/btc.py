@@ -1344,16 +1344,6 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
         balance_btc = total_confirmed_sats / self.COIN()
         unconfirmed_btc = total_unconfirmed_sats / self.COIN()
 
-        pending_outgoing = 0
-        pending_incoming = 0
-        pending_count = 0
-        for ptx in wm.getPendingTxs(self.coin_type()):
-            pending_count += 1
-            if ptx.get("tx_type") == "outgoing":
-                pending_outgoing += ptx.get("amount", 0)
-            elif ptx.get("tx_type") == "incoming":
-                pending_incoming += ptx.get("amount", 0)
-
         result = {
             "balance": balance_btc,
             "unconfirmed_balance": unconfirmed_btc,
@@ -1361,9 +1351,6 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
             "encrypted": True,
             "locked": False,
             "locked_utxos": 0,
-            "pending_outgoing": pending_outgoing / self.COIN(),
-            "pending_incoming": pending_incoming / self.COIN(),
-            "pending_tx_count": pending_count,
         }
 
         self._cached_wallet_info = result
@@ -3391,18 +3378,7 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
 
     def publishTx(self, tx: bytes):
         if self.useBackend():
-            txid = self._backend.broadcastTransaction(tx.hex())
-            wm = self.getWalletManager()
-            if wm and txid:
-                parsed_tx = self.loadTx(tx)
-                total_out = sum(out.nValue for out in parsed_tx.vout)
-                wm.addPendingTx(
-                    self.coin_type(),
-                    txid,
-                    tx_type="outgoing",
-                    amount=total_out,
-                )
-            return txid
+            return self._backend.broadcastTransaction(tx.hex())
         return self.rpc("sendrawtransaction", [tx.hex()])
 
     def getAddressFromScriptPubKey(self, script) -> str | None:

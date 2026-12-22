@@ -17659,7 +17659,6 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     try:
                         self._wallet_manager.cleanupExpiredLocks()
                         self._wallet_manager.cleanupExpiredTxCache()
-                        self._wallet_manager.cleanupConfirmedTxs()
                     except Exception as e:
                         self.log.debug(f"Wallet manager cleanup error: {e}")
 
