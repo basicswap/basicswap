@@ -47,6 +47,8 @@ jobs:
             - 'basicswap/interface/dcr/**'
           nmc:
             - 'basicswap/interface/nmc/**'
+          shbc:
+            - 'basicswap/interface/shbc/**'
           wow:
             - 'basicswap/interface/wow/**'
           pivx:
@@ -84,6 +86,7 @@ jobs:
         LTC_CHANGED: ${{ steps.filter.outputs.ltc }}
         DCR_CHANGED: ${{ steps.filter.outputs.dcr }}
         NMC_CHANGED: ${{ steps.filter.outputs.nmc }}
+        SHBC_CHANGED: ${{ steps.filter.outputs.shbc }}
         WOW_CHANGED: ${{ steps.filter.outputs.wow }}
         PIVX_CHANGED: ${{ steps.filter.outputs.pivx }}
         DASH_CHANGED: ${{ steps.filter.outputs.dash }}
@@ -115,6 +118,9 @@ jobs:
         fi
         if [ "$NMC_CHANGED" = "true" ]; then
           add_entry test_nmc namecoin
+        fi
+        if [ "$SHBC_CHANGED" = "true" ]; then
+          add_entry test_shbc shbeeb
         fi
         #if [ "$WOW_CHANGED" = "true" ]; then
         #  add_entry test_wow wownero wownero bitcoin true
