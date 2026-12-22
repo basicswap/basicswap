@@ -16,7 +16,7 @@ from basicswap.interface.prepare_util import (
     setBinExecPermissions,
 )
 
-SHBC_VERSION = os.getenv("SHBC_VERSION", "0.1.0")
+SHBC_VERSION = os.getenv("SHBC_VERSION", "0.2.6")
 SHBC_VERSION_TAG = os.getenv("SHBC_VERSION_TAG", "")
 # Signs the SHA256SUMS file of each release (SHA256SUMS.asc).
 shbc_signers = {"shbeebsloan": ("F2F40363A323D5E48B6DBBF3481945879C671900",)}
@@ -91,7 +91,8 @@ class SHBCPrepare(CoinPrepareModule):
         return f"{RELEASES_URL}/v{self.version}/SHA256SUMS"
 
     def getPubkeyUrls(self, ctx: PrepareContext) -> list:
-        return [f"{RELEASES_URL}/v{self.version}/shbeeb-release-key.asc"]
+        # The signing key is published once, with the first release
+        return [f"{RELEASES_URL}/v0.1.0/shbeeb-release-key.asc"]
 
     def downloadCore(
         self,
