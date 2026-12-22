@@ -3136,13 +3136,15 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
         return outputs
 
     def getSpendableOutputs(self):
-        if self.useBackend():
+        if self._connection_type == "electrum":
             wm = self.getWalletManager()
             backend = self.getBackend()
             if not wm or not backend:
-                raise ValueError("Electrum backend or WalletManager not available")
+                raise TemporaryError("Waiting for the Electrum wallet to be ready")
             rv = []
             addr_to_sh = wm.getSignableAddresses(self.coin_type())
+            if not addr_to_sh:
+                raise TemporaryError("Waiting for Electrum wallet addresses")
             internal_shs = {
                 addr_to_sh[a]
                 for a in wm.getInternalAddresses(self.coin_type())
@@ -4778,11 +4780,14 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
         return self.rpc("decoderawtransaction", [tx_hex])
 
     def getSpendableBalance(self) -> int:
-        if self.useBackend():
-            cached = getattr(self, "_cached_wallet_info", None)
-            if cached is not None:
-                return self.make_int(cached.get("balance", 0))
-            return 0
+        if self._connection_type == "electrum":
+            try:
+                return sum(output["value"] for output in self.getSpendableOutputs())
+            except Exception as e:
+                raise TemporaryError(
+                    f"Could not check the spendable {self.coin_name()} balance. "
+                    "Try again once the Electrum wallet is synced."
+                ) from e
 
         return self.make_int(self.rpc_wallet("getbalances")["mine"]["trusted"])
 

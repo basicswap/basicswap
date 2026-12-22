@@ -249,7 +249,7 @@ class LTCInterface(BTCInterface):
         return spendable - mweb_in_plain, total - mweb_in_plain
 
     def getSpendableOutputs(self):
-        if self.useBackend():
+        if self._connection_type == "electrum":
             return super().getSpendableOutputs()
 
         return [

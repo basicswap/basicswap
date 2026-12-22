@@ -253,6 +253,8 @@ class ElectrumBackend(WalletBackend):
                 raise TemporaryError("Electrum server is shutting down")
             chunk = scripthashes[i : i + batch_size]
             results = self._call_batch([(method, [sh]) for sh in chunk])
+            if len(results) != len(chunk):
+                raise TemporaryError(f"Incomplete Electrum response for {method}")
             for sh, result in zip(chunk, results):
                 if result is None:
                     raise TemporaryError(f"{method} failed for scripthash {sh}")
