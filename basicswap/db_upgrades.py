@@ -336,6 +336,11 @@ def upgradeDatabase(self, db_version: int):
         ),
     ]
 
+    # db_version, tablename
+    drop_tables = [
+        (48, "wallet_pending_txs"),
+    ]
+
     expect_schema = extract_schema()
     expect_schema.update(extract_wallet_schema())
     try:
@@ -346,6 +351,9 @@ def upgradeDatabase(self, db_version: int):
                 cursor.execute(
                     f"ALTER TABLE {table_name} RENAME COLUMN {colname_from} TO {colname_to}"
                 )
+        for dbv, table_name in drop_tables:
+            if db_version < dbv:
+                cursor.execute(f"DROP TABLE IF EXISTS {table_name}")
 
         upgradeDatabaseFromSchema(self, cursor, expect_schema)
 

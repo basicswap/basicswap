@@ -4,7 +4,6 @@
 # Distributed under the MIT software license, see the accompanying
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
 
-import json
 import os
 import sqlite3
 import threading
@@ -18,7 +17,6 @@ from .contrib.test_framework.script import CScript, CScriptOp
 from .db_wallet import (
     WalletAddress,
     WalletLockedUTXO,
-    WalletPendingTx,
     WalletState,
     WalletTxCache,
     WalletWatchOnly,
@@ -1875,123 +1873,6 @@ class WalletManager:
             return count
         except Exception as e:
             self._log.debug(f"Failed to cleanup tx cache: {e}")
-            self._swap_client.rollbackDB()
-            return 0
-        finally:
-            self._swap_client.closeDB(cursor, commit=False)
-
-    def addPendingTx(
-        self,
-        coin_type: Coins,
-        txid: str,
-        tx_type: str = "outgoing",
-        amount: int = 0,
-        fee: int = 0,
-        addresses: list[str] = None,
-        bid_id: bytes = None,
-    ) -> bool:
-        cursor = self._swap_client.openDB()
-        try:
-            existing = self._swap_client.query(
-                WalletPendingTx,
-                cursor,
-                {"coin_type": int(coin_type), "txid": txid},
-            )
-            for _ in existing:
-                return False
-
-            pending = WalletPendingTx()
-            pending.coin_type = int(coin_type)
-            pending.txid = txid
-            pending.tx_type = tx_type
-            pending.amount = amount
-            pending.fee = fee
-            pending.addresses = json.dumps(addresses or [])
-            pending.bid_id = bid_id
-            pending.first_seen = int(time.time())
-            pending.confirmed_at = 0
-
-            self._swap_client.add(pending, cursor)
-            self._swap_client.commitDB()
-            return True
-        except Exception as e:
-            self._log.debug(f"Failed to add pending tx: {e}")
-            self._swap_client.rollbackDB()
-            return False
-        finally:
-            self._swap_client.closeDB(cursor, commit=False)
-
-    def markTxConfirmed(self, coin_type: Coins, txid: str) -> bool:
-        cursor = self._swap_client.openDB()
-        try:
-            results = self._swap_client.query(
-                WalletPendingTx,
-                cursor,
-                {"coin_type": int(coin_type), "txid": txid},
-            )
-            for pending in results:
-                if pending.confirmed_at == 0:
-                    pending.confirmed_at = int(time.time())
-                    self._swap_client.updateDB(pending, cursor)
-                    self._swap_client.commitDB()
-                    return True
-            return False
-        except Exception as e:
-            self._log.debug(f"Failed to mark tx confirmed: {e}")
-            self._swap_client.rollbackDB()
-            return False
-        finally:
-            self._swap_client.closeDB(cursor, commit=False)
-
-    def getPendingTxs(
-        self, coin_type: Coins, include_confirmed: bool = False
-    ) -> list[dict]:
-        cursor = self._swap_client.openDB()
-        try:
-            results = self._swap_client.query(
-                WalletPendingTx,
-                cursor,
-                {"coin_type": int(coin_type)},
-            )
-            pending_list = []
-            for pending in results:
-                if not include_confirmed and pending.confirmed_at > 0:
-                    continue
-                pending_list.append(
-                    {
-                        "txid": pending.txid,
-                        "tx_type": pending.tx_type,
-                        "amount": pending.amount,
-                        "fee": pending.fee,
-                        "addresses": json.loads(pending.addresses or "[]"),
-                        "bid_id": pending.bid_id,
-                        "first_seen": pending.first_seen,
-                        "confirmed_at": pending.confirmed_at,
-                    }
-                )
-            return pending_list
-        finally:
-            self._swap_client.closeDB(cursor, commit=False)
-
-    def cleanupConfirmedTxs(self, max_age_seconds: int = 86400) -> int:
-        cursor = self._swap_client.openDB()
-        try:
-            now = int(time.time())
-            cutoff = now - max_age_seconds
-            results = self._swap_client.query(WalletPendingTx, cursor, {})
-            count = 0
-            for pending in results:
-                if pending.confirmed_at > 0 and pending.confirmed_at < cutoff:
-                    cursor.execute(
-                        "DELETE FROM wallet_pending_txs WHERE coin_type = ? AND txid = ?",
-                        (pending.coin_type, pending.txid),
-                    )
-                    count += 1
-            if count > 0:
-                self._swap_client.commitDB()
-            return count
-        except Exception as e:
-            self._log.debug(f"Failed to cleanup confirmed txs: {e}")
             self._swap_client.rollbackDB()
             return 0
         finally:
