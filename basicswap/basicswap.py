@@ -4571,11 +4571,6 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             elif swap_type == SwapTypes.EVM_XMR_SWAP:
                 # The follower's lock is a plain send to the joint address
                 ci.ensureFunds(ensure_balance + estimated_fee)
-            elif ci.useBackend():
-                self.log.debug(
-                    f"Electrum mode: skipping balance check for {ci.coin_name()}"
-                )
-                pass
             else:
                 pi = self.pi(swap_type)
                 _ = pi.getFundedInitiateTxTemplate(
