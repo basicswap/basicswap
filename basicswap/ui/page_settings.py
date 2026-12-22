@@ -28,6 +28,7 @@ from basicswap.chainparams import (
     chainparams,
     Coins,
 )
+from basicswap.interface.base import getElectrumInterface
 from basicswap.interface.evm.base import nodesWithSelected
 from basicswap.util.rfc2440 import rfc2440_hash_password
 
@@ -517,13 +518,13 @@ def page_settings(self, url_split, post_string):
         clearnet_servers = c.get("electrum_clearnet_servers", None)
         onion_servers = c.get("electrum_onion_servers", None)
 
-        if not clearnet_servers:
+        if not clearnet_servers and swap_client.chain == "mainnet":
             default_clearnet = DEFAULT_ELECTRUM_SERVERS.get(name, [])
             clearnet_servers = [
                 f"{s['host']}:{s['port']}:{str(s.get('ssl', True)).lower()}"
                 for s in default_clearnet
             ]
-        if not onion_servers:
+        if not onion_servers and swap_client.chain == "mainnet":
             default_onion = DEFAULT_ONION_SERVERS.get(name, [])
             onion_servers = [
                 f"{s['host']}:{s['port']}:{str(s.get('ssl', False)).lower()}"
@@ -540,7 +541,10 @@ def page_settings(self, url_split, post_string):
                 "lookups": c.get("chain_lookups", "local"),
                 "manage_daemon": c.get("manage_daemon", "Unknown"),
                 "connection_type": c.get("connection_type", "Unknown"),
-                "supports_electrum": name in ELECTRUM_COIN_NAMES,
+                "supports_electrum": name in ELECTRUM_COIN_NAMES
+                and getElectrumInterface(
+                    swap_client.getCoinIdFromName(name)
+                ).supportsElectrum(swap_client.chain),
                 "clearnet_servers_text": clearnet_text,
                 "onion_servers_text": onion_text,
                 "address_gap_limit": c.get("address_gap_limit", 50),

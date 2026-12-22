@@ -41,6 +41,7 @@ class WalletManager:
     BIP84_COIN_TYPES = {
         Coins.BTC: 0,
         Coins.LTC: 2,
+        Coins.BTCB2: 0,  # getWalletKey derives a separate BTCB2 root.
     }
 
     GAP_LIMIT = 50
