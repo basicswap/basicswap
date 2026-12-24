@@ -6570,6 +6570,23 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             chain_mtp=max(chain_mtp, self.getTime()),
         )
 
+    def getLiveMinLock(self, coin_from, coin_to) -> int:
+        """Shortest refund timelock that leaves getAdaptorSigMinLock if the coin A
+        lock tx is sent now, longer the further coin A's median time trails."""
+        ci_a, _ = self.getAdaptorSigChains(coin_from, coin_to)
+        chain_mtp = ci_a.getChainMedianTime()
+        if chain_mtp is None:
+            raise TemporaryError(f"{ci_a.coin_name()} median time unknown")
+        min_lock: int = self.getAdaptorSigMinLock(coin_from, coin_to)
+        return min_lock + self.getTime() - chain_mtp
+
+    def getCoinALockShortfall(self, offer) -> int:
+        """Seconds offer's refund timelock is short of getLiveMinLock, 0 if it isn't."""
+        if offer.lock_type != TxLockTypes.SEQUENCE_LOCK_TIME:
+            return 0
+        min_lock: int = self.getLiveMinLock(offer.coin_from, offer.coin_to)
+        return max(min_lock - offer.lock_value, 0)
+
     def getCoinALockChainInfo(self, bid, xmr_swap, ci_from):
         """Live-check the leader's coin A lock tx against the node. Returns the
         node's view of the tx, None if unseen, and whether that view carries a
@@ -7339,6 +7356,11 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     offer.swap_type, coin_from, coin_to, valid_for_seconds
                 )
                 self.validateBidAmount(offer, amount, bid_rate)
+                shortfall: int = self.getCoinALockShortfall(offer)
+                ensure(
+                    shortfall == 0,
+                    f"Offer lock time is {shortfall}s too short, the coin A refund would unlock too early",
+                )
 
             # TODO: Better tx size estimate
             fee_rate_to = xmr_offer.b_fee_rate
@@ -15026,6 +15048,19 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     self.log.debug(f"Before tx {xmr_swap.a_lock_tx.hex()}")
                     self.log.debug(f"After tx {lock_tx_signed.hex()}")
                     raise ValueError("Coin A lock tx txid changed after signing!")
+
+            shortfall: int = self.getCoinALockShortfall(offer)
+            # An earlier attempt may have reached the node before failing
+            if shortfall > 0 and not ci_from.isWalletTransaction(lock_tx_signed):
+                msg: str = (
+                    f"Not sending the coin A lock tx, its refund would unlock {shortfall}s too early"
+                )
+                self.log.error(f"Bid {self.log.id(bid_id)}: {msg}")
+                self.logBidEvent(bid_id, EventLogTypes.SYSTEM_WARNING, msg, cursor)
+                self.deactivateBidForReason(
+                    bid_id, BidStates.BID_ABANDONED, cursor=cursor
+                )
+                return
 
             try:
                 txid_hex = ci_from.publishTx(lock_tx_signed)
