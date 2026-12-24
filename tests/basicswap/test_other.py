@@ -473,6 +473,29 @@ class Test(unittest.TestCase):
         # min_sequence_lock_seconds less the wait for the coin b lock to be spendable
         assert (2 * 60 * 60) - (10 * 120) >= margin
 
+    def test_coin_a_lock_remaining_while_median_time_trails(self):
+        ci = self.ci_btc()
+        lock_value: int = 4 * 60 * 60
+        sequence = ci.getExpectedSequence(TxLockTypes.SEQUENCE_LOCK_TIME, lock_value)
+        now: int = 1700000000
+        lock_mtp: int = now - 2 * 60 * 60
+        ci.getMedianTimePastAtHeight = lambda height: lock_mtp
+
+        sc = BasicSwap.__new__(BasicSwap)
+        sc.fp = None
+        sc.getTime = lambda: now
+        offer = Offer(lock_type=TxLockTypes.SEQUENCE_LOCK_TIME)
+        tx = SwapTx(block_height=100, block_time=now)
+        unlocks_at: int = lock_mtp + ci.decodeSequence(sequence)
+
+        for chain_mtp, expected in (
+            (lock_mtp, unlocks_at - now),
+            (now + 60, unlocks_at - now - 60),
+            (None, None),
+        ):
+            ci.getChainMedianTime = lambda: chain_mtp
+            self.assertEqual(sc.coinALockRemaining(ci, offer, sequence, tx), expected)
+
     def test_lock_spend_tx_fee(self):
         # The lock spend tx must pay more than the lock refund tx, else the refund tx
         # can replace it by RBF once the spend tx has been broadcast

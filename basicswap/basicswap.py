@@ -6549,12 +6549,20 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         )
 
     def coinALockRemaining(self, ci_from, offer, lock_time: int, tx) -> int | None:
-        """Seconds until the lock_time CSV on tx's output matures, None for
+        """Seconds until the lock_time CSV on tx's output could mature, None for
         block count locks or while tx's block is unknown."""
         if offer.lock_type != TxLockTypes.SEQUENCE_LOCK_TIME or tx is None:
             return None
+        chain_mtp = ci_from.getChainMedianTime()
+        if chain_mtp is None:
+            return None
+        # The median time can catch up with the clock within a few blocks
         return ci_from.csvLockRemaining(
-            offer.lock_type, lock_time, tx.block_height, tx.block_time
+            offer.lock_type,
+            lock_time,
+            tx.block_height,
+            tx.block_time,
+            chain_mtp=max(chain_mtp, self.getTime()),
         )
 
     def getCoinALockChainInfo(self, bid, xmr_swap, ci_from):
