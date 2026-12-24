@@ -31,6 +31,7 @@ REASON_UNKNOWN_TO_MAKER: str = "Maker accepts known bidders only"
 REASON_MIN_TOO_HIGH: str = "Minimum too high"
 REASON_OVER_LIMIT: str = "Rate too high"
 REASON_FEE_TOO_HIGH: str = "Fee too high"
+REASON_LOCK_TOO_SHORT: str = "Lock time too short"
 REASON_NOT_NEEDED: str = "Not needed"
 REASON_NOT_PICKED: str = "Not picked"
 
@@ -104,6 +105,7 @@ def classify_offers(
     limit_rate: Optional[int] = None,
     require_auto_accept: bool = True,
     known_to_makers: frozenset = frozenset(),
+    lock_too_short: frozenset = frozenset(),
     allow_own_offers: bool = False,
     now: Optional[int] = None,
     min_seconds_left: int = MIN_SECONDS_TO_EXPIRY,
@@ -149,6 +151,10 @@ def classify_offers(
             elif auto_accept_type != AUTO_ACCEPT_ANY:
                 drop(REASON_NO_AUTO_ACCEPT)
                 continue
+
+        if offer.offer_id in lock_too_short:
+            drop(REASON_LOCK_TOO_SHORT)
+            continue
 
         if limit_rate is not None and rate > limit_rate:
             drop(REASON_OVER_LIMIT)
