@@ -769,7 +769,7 @@ def page_newoffer(self, url_split, post_string, get_string=""):
         and "swap_type" in parsed_data
         and swap_type_from_string(parsed_data["swap_type"]) == SwapTypes.XMR_SWAP
     ):
-        min_lock: int = swap_client.getAdaptorSigMinLock(
+        min_lock: int = swap_client.getOfferMinLock(
             parsed_data["coin_from"], parsed_data["coin_to"]
         )
         page_data["min_lockhrs"] = max(page_data["min_lockhrs"], -(-min_lock // 3600))
