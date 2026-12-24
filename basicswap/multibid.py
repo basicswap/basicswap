@@ -18,6 +18,7 @@ from .basicswap_util import (
     knownIdentityRefusal,
     PRICE_TRADING_MAX_AGE,
     SwapTypes,
+    TxLockTypes,
 )
 from .bidplanner import (
     apply_limit,
@@ -522,6 +523,20 @@ def knownToMakers(swap_client, offers) -> frozenset:
     return frozenset(rv)
 
 
+def lockTooShort(swap_client, coin_from, coin_to, offers) -> frozenset:
+    """Offers postXmrBid would refuse while coin A's median time trails."""
+    timed = [
+        o
+        for o in offers
+        if o.swap_type == SwapTypes.XMR_SWAP
+        and o.lock_type == TxLockTypes.SEQUENCE_LOCK_TIME
+    ]
+    if not timed:
+        return frozenset()
+    min_lock: int = swap_client.getLiveMinLock(coin_from, coin_to)
+    return frozenset(o.offer_id for o in timed if o.lock_value < min_lock)
+
+
 def planMultiBid(
     swap_client,
     coin_from,
@@ -571,6 +586,7 @@ def planMultiBid(
         offers,
         require_auto_accept=True,
         known_to_makers=knownToMakers(swap_client, offers),
+        lock_too_short=lockTooShort(swap_client, coin_from, coin_to, offers),
         allow_own_offers=include_own,
         now=swap_client.getTime(),
     )
