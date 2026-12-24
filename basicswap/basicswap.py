@@ -6535,7 +6535,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
 
     def getLegLockRemaining(self, leg, leg_offer, reverse_bid: bool, cursor):
         """Seconds left on a ready leg's coin A lock refund timelock, or None
-        when it cannot be determined."""
+        when the leg has none to measure."""
         if leg.state != BidStates.XMR_SWAP_SCRIPT_COIN_LOCKED or leg_offer is None:
             return None
         leg_xmr_offer = self.queryOne(
@@ -6544,9 +6544,14 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         if leg_xmr_offer is None:
             return None
         chain_a_ci = self.ci(leg_offer.coin_to if reverse_bid else leg_offer.coin_from)
-        return self.coinALockRemaining(
+        remaining = self.coinALockRemaining(
             chain_a_ci, leg_offer, leg_xmr_offer.lock_time_1, leg.xmr_a_lock_tx
         )
+        if remaining is None and leg_offer.lock_type == TxLockTypes.SEQUENCE_LOCK_TIME:
+            raise TemporaryError(
+                f"Can't determine the coin a lock refund timelock for bid {self.log.id(leg.bid_id)}."
+            )
+        return remaining
 
     def coinALockRemaining(self, ci_from, offer, lock_time: int, tx) -> int | None:
         """Seconds until the lock_time CSV on tx's output could mature, None for
