@@ -120,6 +120,7 @@ from .util import (
     InactiveCoin,
     IncompatibleProtocol,
     LockedCoinError,
+    LockTooShort,
     RevokedOffer,
     TemporaryError,
     UnknownCoin,
@@ -4457,11 +4458,9 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 reverse_bid: bool = self.is_reverse_ads_bid(coin_from, coin_to)
                 itx_coin_has_csv = coin_to_has_csv if reverse_bid else coin_from_has_csv
                 ensure(itx_coin_has_csv, "ITX coin needs CSV activated")
-                min_lock: int = self.getAdaptorSigMinLock(coin_from, coin_to)
-                ensure(
-                    lock_value >= min_lock,
-                    f"lock_value too short to lock both coins, minimum {min_lock}s",
-                )
+                min_lock: int = self.getOfferMinLock(coin_from, coin_to)
+                if lock_value < min_lock:
+                    raise LockTooShort(f"lock_value too short, minimum {min_lock}s")
             else:
                 ensure(
                     coin_from_has_csv and coin_to_has_csv,
@@ -6506,12 +6505,25 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             (n + CONFIRM_TAIL_SIGMAS * math.sqrt(n)) * ci.chainparams()["blocks_target"]
         )
 
+    def getAdaptorSigChains(self, coin_from, coin_to):
+        """The interfaces of the chain A and chain B coins."""
+        ci_from, ci_to = self.ci(coin_from), self.ci(coin_to)
+        if self.is_reverse_ads_bid(coin_from, coin_to):
+            return ci_to, ci_from
+        return ci_from, ci_to
+
+    def getOfferMinLock(self, coin_from, coin_to) -> int:
+        """Shortest refund timelock an adaptor-sig offer can have."""
+        ci_a, _ = self.getAdaptorSigChains(coin_from, coin_to)
+        return max(
+            self.getAdaptorSigMinLock(coin_from, coin_to),
+            ci_a.chainparams().get("min_lock_seconds", 0),
+        )
+
     def getAdaptorSigMinLock(self, coin_from, coin_to) -> int:
         """Shortest refund timelock that leaves the coin B lock its margin once
         the coin A lock has confirmed."""
-        reverse_bid: bool = self.is_reverse_ads_bid(coin_from, coin_to)
-        ci_a = self.ci(coin_to if reverse_bid else coin_from)
-        ci_b = self.ci(coin_from if reverse_bid else coin_to)
+        ci_a, ci_b = self.getAdaptorSigChains(coin_from, coin_to)
         return self.getBLockMinMargin(ci_b) + self.getConfirmAllowance(ci_a)
 
     def getBLockMinMargin(self, ci_to) -> int:
@@ -6523,7 +6535,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
 
     def getLegLockRemaining(self, leg, leg_offer, reverse_bid: bool, cursor):
         """Seconds left on a ready leg's coin A lock refund timelock, or None
-        when it cannot be determined."""
+        when the leg has none to measure."""
         if leg.state != BidStates.XMR_SWAP_SCRIPT_COIN_LOCKED or leg_offer is None:
             return None
         leg_xmr_offer = self.queryOne(
@@ -6532,18 +6544,48 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         if leg_xmr_offer is None:
             return None
         chain_a_ci = self.ci(leg_offer.coin_to if reverse_bid else leg_offer.coin_from)
-        return self.coinALockRemaining(
+        remaining = self.coinALockRemaining(
             chain_a_ci, leg_offer, leg_xmr_offer.lock_time_1, leg.xmr_a_lock_tx
         )
+        if remaining is None and leg_offer.lock_type == TxLockTypes.SEQUENCE_LOCK_TIME:
+            raise TemporaryError(
+                f"Can't determine the coin a lock refund timelock for bid {self.log.id(leg.bid_id)}."
+            )
+        return remaining
 
     def coinALockRemaining(self, ci_from, offer, lock_time: int, tx) -> int | None:
-        """Seconds until the lock_time CSV on tx's output matures, None for
+        """Seconds until the lock_time CSV on tx's output could mature, None for
         block count locks or while tx's block is unknown."""
         if offer.lock_type != TxLockTypes.SEQUENCE_LOCK_TIME or tx is None:
             return None
+        chain_mtp = ci_from.getChainMedianTime()
+        if chain_mtp is None:
+            return None
+        # The median time can catch up with the clock within a few blocks
         return ci_from.csvLockRemaining(
-            offer.lock_type, lock_time, tx.block_height, tx.block_time
+            offer.lock_type,
+            lock_time,
+            tx.block_height,
+            tx.block_time,
+            chain_mtp=max(chain_mtp, self.getTime()),
         )
+
+    def getLiveMinLock(self, coin_from, coin_to) -> int:
+        """Shortest refund timelock that leaves getAdaptorSigMinLock if the coin A
+        lock tx is sent now, longer the further coin A's median time trails."""
+        ci_a, _ = self.getAdaptorSigChains(coin_from, coin_to)
+        chain_mtp = ci_a.getChainMedianTime()
+        if chain_mtp is None:
+            raise TemporaryError(f"{ci_a.coin_name()} median time unknown")
+        min_lock: int = self.getAdaptorSigMinLock(coin_from, coin_to)
+        return min_lock + self.getTime() - chain_mtp
+
+    def getCoinALockShortfall(self, offer) -> int:
+        """Seconds offer's refund timelock is short of getLiveMinLock, 0 if it isn't."""
+        if offer.lock_type != TxLockTypes.SEQUENCE_LOCK_TIME:
+            return 0
+        min_lock: int = self.getLiveMinLock(offer.coin_from, offer.coin_to)
+        return max(min_lock - offer.lock_value, 0)
 
     def getCoinALockChainInfo(self, bid, xmr_swap, ci_from):
         """Live-check the leader's coin A lock tx against the node. Returns the
@@ -7314,6 +7356,11 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     offer.swap_type, coin_from, coin_to, valid_for_seconds
                 )
                 self.validateBidAmount(offer, amount, bid_rate)
+                shortfall: int = self.getCoinALockShortfall(offer)
+                ensure(
+                    shortfall == 0,
+                    f"Offer lock time is {shortfall}s too short, the coin A refund would unlock too early",
+                )
 
             # TODO: Better tx size estimate
             fee_rate_to = xmr_offer.b_fee_rate
@@ -15002,6 +15049,19 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     self.log.debug(f"After tx {lock_tx_signed.hex()}")
                     raise ValueError("Coin A lock tx txid changed after signing!")
 
+            shortfall: int = self.getCoinALockShortfall(offer)
+            # An earlier attempt may have reached the node before failing
+            if shortfall > 0 and not ci_from.isWalletTransaction(lock_tx_signed):
+                msg: str = (
+                    f"Not sending the coin A lock tx, its refund would unlock {shortfall}s too early"
+                )
+                self.log.error(f"Bid {self.log.id(bid_id)}: {msg}")
+                self.logBidEvent(bid_id, EventLogTypes.SYSTEM_WARNING, msg, cursor)
+                self.deactivateBidForReason(
+                    bid_id, BidStates.BID_ABANDONED, cursor=cursor
+                )
+                return
+
             try:
                 txid_hex = ci_from.publishTx(lock_tx_signed)
             except Exception as e:
@@ -17334,6 +17394,8 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             )
         except RevokedOffer as ex:
             self.log.debug(str(ex))
+        except LockTooShort as ex:
+            self.log.debug(f"processMsg {self.log.short_id(msg['msgid'])}: {ex}")
         except IncompatibleProtocol as ex:
             self.log.warning(f"processMsg {self.log.short_id(msg['msgid'])}: {ex}")
         except UnknownCoin as ex:

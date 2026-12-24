@@ -21,6 +21,7 @@ params = {
     },
     "message_magic": "Bitcoin Signed Message:\n",
     "blocks_target": 60 * 10,
+    "min_lock_seconds": 4 * 60 * 60,
     "decimal_places": 8,
     "mainnet": {
         "rpcport": 8332,

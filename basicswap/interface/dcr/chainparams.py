@@ -21,6 +21,7 @@ params = {
     },
     "message_magic": "Decred Signed Message:\n",
     "blocks_target": 60 * 5,
+    "min_lock_seconds": 4 * 60 * 60,
     "decimal_places": 8,
     "has_multiwallet": False,
     "mainnet": {

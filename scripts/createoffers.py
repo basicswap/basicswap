@@ -351,7 +351,7 @@ def readConfig(args, known_coins):
         if "enabled" not in offer_template:
             offer_template["enabled"] = True
             num_changes += 1
-        elif offer_template["enabled"] is not True:
+        elif offer_template["enabled"] is False:
             continue
         try:
             offer_template["coin_from"] = findCoin(

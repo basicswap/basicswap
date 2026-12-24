@@ -929,7 +929,7 @@ class Test(unittest.TestCase):
                 "amt_from": 10.0,
                 "amt_to": 100.0,
                 "amt_var": True,
-                "lockseconds": 2 * 60 * 60,
+                "lockseconds": 4 * 60 * 60,
                 "automation_strat_id": 1,
             }
             offer_id = read_json_api(UI_PORT + 0, "offers/new", offer_json)["offer_id"]

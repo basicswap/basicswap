@@ -16,6 +16,7 @@ from basicswap.basicswap_util import (
     ADAPTOR_SIG_LOCK_SPEND_FEE_BUFFER,
     BidStates,
     SwapTypes,
+    TxLockTypes,
 )
 from basicswap.bidplanner import (
     AUTO_ACCEPT_ANY,
@@ -23,6 +24,7 @@ from basicswap.bidplanner import (
     FILL_RECEIVE,
     FILL_SPEND,
     REASON_FEE_TOO_HIGH,
+    REASON_LOCK_TOO_SHORT,
     REASON_MIN_TOO_HIGH,
     REASON_NO_AUTO_ACCEPT,
     REASON_NOT_NEEDED,
@@ -161,8 +163,11 @@ class FakeOffer:
         swap_type=SwapTypes.XMR_SWAP,
         a_fee_rate: int = 0,
         b_fee_rate: int = 0,
+        lock_value: int = 24 * 60 * 60,
     ):
         self.offer_id = offer_id
+        self.lock_type = TxLockTypes.SEQUENCE_LOCK_TIME
+        self.lock_value = lock_value
         self.addr_from = "maker"
         self.coin_from = coin_from
         self.coin_to = coin_to
@@ -245,6 +250,9 @@ class FakeSwapClient:
 
     def getTime(self) -> int:
         return 1000
+
+    def getLiveMinLock(self, coin_from, coin_to) -> int:
+        return 5 * 60 * 60
 
     def listOffers(self, sent: bool = False, filters={}):
         self.list_filters = filters
@@ -633,6 +641,17 @@ class TestPlanMultiBid(unittest.TestCase):
         self.assertFalse(swap_client.list_filters["include_sent"])
         self.assertNotIn(b"mine", [leg.offer_id for leg in plan.legs])
         self.assertIn((b"mine", REASON_OWN), exclusions(plan))
+
+    def test_offers_locked_too_briefly_are_skipped(self):
+        short = FakeOffer(b"short", 10, 0.42, lock_value=4 * 60 * 60)
+        swap_client = FakeSwapClient([short], market_rate=ltc(0.43))
+
+        plan, _, _ = planMultiBid(
+            swap_client, Coins.XMR, Coins.LTC, FILL_RECEIVE, xmr(4)
+        )
+
+        self.assertEqual(plan.legs, [])
+        self.assertIn((b"short", REASON_LOCK_TOO_SHORT), exclusions(plan))
 
     def test_own_offers_can_be_bid_on(self):
         swap_client = FakeSwapClient(self.own_book(), market_rate=ltc(0.43))

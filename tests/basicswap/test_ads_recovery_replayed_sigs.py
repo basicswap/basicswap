@@ -12,6 +12,7 @@ coin A lock tx must only be sent from the expected bid state.
 
 import unittest
 from types import SimpleNamespace
+from unittest import mock
 
 from coincurve.keys import PrivateKey
 
@@ -20,6 +21,7 @@ from basicswap.basicswap_util import (
     BidStates,
     MessageTypes,
     SwapTypes,
+    TxLockTypes,
 )
 from basicswap.chainparams import Coins
 from basicswap.interface.part.part import PARTInterface
@@ -178,6 +180,46 @@ class TestAdsRecoveryCoinALockGate(unittest.TestCase):
 
         with self.assertRaises(RuntimeError):
             sc.sendXmrBidCoinALockTx(BID_ID, object())
+
+    def send_with_lagging_median_time(self, lag: int, in_wallet: bool = False):
+        sc = base_swap_client()
+        now: int = 1800000000
+        txid = bytes(32)
+        ci = mock.MagicMock(blocks_confirmed=1)
+        ci.chainparams.return_value = {"blocks_target": 600}
+        ci.getChainMedianTime.return_value = now - lag
+        ci.getTxid.return_value = txid
+        ci.publishTx.return_value = txid.hex()
+        ci.isWalletTransaction.return_value = in_wallet
+        bid = mock.MagicMock(
+            state=BidStates.XMR_SWAP_MSG_SCRIPT_LOCK_TX_SIGS,
+            protocol_version=PROTOCOL_VERSION_ADAPTOR_SIG,
+            xmr_a_lock_tx=None,
+        )
+        xmr_swap = mock.MagicMock(a_lock_tx_id=txid)
+        offer = make_offer()
+        offer.lock_type = TxLockTypes.SEQUENCE_LOCK_TIME
+        offer.lock_value = 4 * 60 * 60
+        sc._sc_lock_release_min_margin = sc._sc_lock_spend_min_margin = 3600
+        sc.ci = lambda coin: ci
+        sc.getTime = lambda: now
+        sc.getXmrBidFromSession = lambda cursor, bid_id: (bid, xmr_swap)
+        sc.getXmrOfferFromSession = lambda cursor, offer_id: (offer, mock.MagicMock())
+        sc.getPathKey = lambda *args: bytes(32)
+        sc.logIDT = lambda t: str(t)
+        sc.get_short_delay_event_seconds = lambda: 1
+        sc.watchXmrSwap = sc.createActionInSession = mock.MagicMock()
+        sc.deactivateBidForReason = mock.MagicMock()
+        sc.sendXmrBidCoinALockTx(BID_ID, object())
+        return ci.publishTx.called, sc.deactivateBidForReason.called
+
+    def test_coin_a_is_not_locked_when_the_refund_would_unlock_early(self):
+        self.assertEqual(self.send_with_lagging_median_time(3600), (True, False))
+        self.assertEqual(self.send_with_lagging_median_time(3 * 3600), (False, True))
+        # A lock the node already has must stay watched
+        self.assertEqual(
+            self.send_with_lagging_median_time(3 * 3600, in_wallet=True), (True, False)
+        )
 
 
 if __name__ == "__main__":
