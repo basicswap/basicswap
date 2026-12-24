@@ -4945,12 +4945,12 @@ class Test(unittest.TestCase):
         for case in time_locks + block_locks:
             sc.validateOfferLockValue(*case)
 
-        min_lock = sc.getAdaptorSigMinLock(Coins.BTC, Coins.XMR)
-        self.assertGreater(min_lock, sc.min_sequence_lock_seconds)
+        min_lock = sc.getOfferMinLock(Coins.BTC, Coins.XMR)
+        self.assertEqual(min_lock, 4 * 60 * 60)
         sc.validateOfferLockValue(*seq_time, min_lock)
         self.assertRaisesRegex(
             ValueError,
-            "too short to lock both coins",
+            "lock_value too short",
             sc.validateOfferLockValue,
             *seq_time,
             min_lock - 1,

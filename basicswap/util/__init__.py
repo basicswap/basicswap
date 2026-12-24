@@ -60,6 +60,10 @@ class RevokedOffer(Exception):
     pass
 
 
+class LockTooShort(ValueError):
+    pass
+
+
 class IncompatibleProtocol(ValueError):
     def __init__(
         self, kind: str, version: int, minimum: int, maximum: int | None = None

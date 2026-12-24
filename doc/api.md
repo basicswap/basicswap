@@ -4,7 +4,7 @@ Examples:
 
     curl --header "Content-Type: application/json" \
          --request POST \
-         --data '{"coin_from":"btc","coin_to":"xmr","amt_from":10,"amt_to":10,"lockseconds":1200}' \
+         --data '{"coin_from":"btc","coin_to":"xmr","amt_from":10,"amt_to":10,"lockseconds":14400}' \
          http://localhost:12701/json/offers/new
 
     curl --header "Content-Type: application/json" \

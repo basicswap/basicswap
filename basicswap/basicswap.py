@@ -120,6 +120,7 @@ from .util import (
     InactiveCoin,
     IncompatibleProtocol,
     LockedCoinError,
+    LockTooShort,
     RevokedOffer,
     TemporaryError,
     UnknownCoin,
@@ -4457,11 +4458,9 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 reverse_bid: bool = self.is_reverse_ads_bid(coin_from, coin_to)
                 itx_coin_has_csv = coin_to_has_csv if reverse_bid else coin_from_has_csv
                 ensure(itx_coin_has_csv, "ITX coin needs CSV activated")
-                min_lock: int = self.getAdaptorSigMinLock(coin_from, coin_to)
-                ensure(
-                    lock_value >= min_lock,
-                    f"lock_value too short to lock both coins, minimum {min_lock}s",
-                )
+                min_lock: int = self.getOfferMinLock(coin_from, coin_to)
+                if lock_value < min_lock:
+                    raise LockTooShort(f"lock_value too short, minimum {min_lock}s")
             else:
                 ensure(
                     coin_from_has_csv and coin_to_has_csv,
@@ -6506,12 +6505,25 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             (n + CONFIRM_TAIL_SIGMAS * math.sqrt(n)) * ci.chainparams()["blocks_target"]
         )
 
+    def getAdaptorSigChains(self, coin_from, coin_to):
+        """The interfaces of the chain A and chain B coins."""
+        ci_from, ci_to = self.ci(coin_from), self.ci(coin_to)
+        if self.is_reverse_ads_bid(coin_from, coin_to):
+            return ci_to, ci_from
+        return ci_from, ci_to
+
+    def getOfferMinLock(self, coin_from, coin_to) -> int:
+        """Shortest refund timelock an adaptor-sig offer can have."""
+        ci_a, _ = self.getAdaptorSigChains(coin_from, coin_to)
+        return max(
+            self.getAdaptorSigMinLock(coin_from, coin_to),
+            ci_a.chainparams().get("min_lock_seconds", 0),
+        )
+
     def getAdaptorSigMinLock(self, coin_from, coin_to) -> int:
         """Shortest refund timelock that leaves the coin B lock its margin once
         the coin A lock has confirmed."""
-        reverse_bid: bool = self.is_reverse_ads_bid(coin_from, coin_to)
-        ci_a = self.ci(coin_to if reverse_bid else coin_from)
-        ci_b = self.ci(coin_from if reverse_bid else coin_to)
+        ci_a, ci_b = self.getAdaptorSigChains(coin_from, coin_to)
         return self.getBLockMinMargin(ci_b) + self.getConfirmAllowance(ci_a)
 
     def getBLockMinMargin(self, ci_to) -> int:
@@ -17334,6 +17346,8 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             )
         except RevokedOffer as ex:
             self.log.debug(str(ex))
+        except LockTooShort as ex:
+            self.log.debug(f"processMsg {self.log.short_id(msg['msgid'])}: {ex}")
         except IncompatibleProtocol as ex:
             self.log.warning(f"processMsg {self.log.short_id(msg['msgid'])}: {ex}")
         except UnknownCoin as ex:
