@@ -218,10 +218,10 @@ class SwapCreator(SwapContract):
 
     ABI = "swapcreator"
     SWAP_TYPE = "(address,address,bytes32,bytes32,uint256,uint256,uint256,address,uint256,uint256)"
-    LOCK_GAS = 60000
+    LOCK_GAS = 155000
     READY_GAS = 40000
-    CLAIM_GAS = 75000
-    REFUND_GAS = 75000
+    CLAIM_GAS = 175000
+    REFUND_GAS = 175000
 
     def make_swap(self, *fields) -> tuple:
         swap = super().make_swap(*fields)
