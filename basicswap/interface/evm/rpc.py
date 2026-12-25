@@ -513,8 +513,12 @@ class EthRpcClient:
 
     def sign_sweep(self, from_address: str, private_key, to: str, nonce: int):
         """Sign a transfer of the whole balance less its fee; returns (tx hash, raw tx, value)."""
-        txn = self._transfer(from_address, to, 0, self.sweep_fee_params(), nonce)
-        txn["value"] = self.get_balance(from_address) - txn["gas"] * txn["maxFeePerGas"]
+        balance: int = self.get_balance(from_address)
+        # Estimated at 1 wei, as a transfer of nothing can cost less gas
+        txn = self._transfer(
+            from_address, to, min(1, balance), self.sweep_fee_params(), nonce
+        )
+        txn["value"] = balance - txn["gas"] * txn["maxFeePerGas"]
         if txn["value"] <= 0:
             raise ValueError("Balance too small to pay the fee")
         return (*sign_tx(txn, private_key), txn["value"])
