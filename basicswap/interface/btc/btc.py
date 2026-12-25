@@ -4330,6 +4330,9 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
                         if block_height > 0:
                             confirmations = max(0, chain_height - block_height + 1)
                         break
+                else:
+                    if not tx_info:
+                        return None
 
             verified = None
             if block_height > 0:
