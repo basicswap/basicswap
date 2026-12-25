@@ -967,11 +967,6 @@ function updatePaginationInfo() {
     const validOffers = getValidOffers();
     const totalItems = validOffers.length;
     const totalPages = Math.max(1, Math.ceil(totalItems / itemsPerPage));
-    const previousPage = currentPage;
-
-    if (previousPage !== currentPage) {
-        debugPaginationChange('updatePaginationInfo', previousPage, currentPage);
-    }
 
     if (currentPageSpan) currentPageSpan.textContent = totalPages > 0 ? currentPage : 0;
     if (totalPagesSpan) totalPagesSpan.textContent = totalPages;
@@ -1156,16 +1151,6 @@ async function updateOffersTable(options = {}) {
         if (validOffers.length === 0) {
             handleNoOffersScenario();
             return;
-        }
-
-        const totalPages = Math.ceil(validOffers.length / itemsPerPage);
-
-        if (!options.fromPaginationClick) {
-            const oldPage = currentPage;
-            currentPage = Math.max(1, Math.min(currentPage, totalPages));
-            if (oldPage !== currentPage) {
-                debugPaginationChange('updateOffersTable auto-adjust', oldPage, currentPage);
-            }
         }
 
         const startIndex = (currentPage - 1) * itemsPerPage;
@@ -2015,12 +2000,16 @@ function applyFilters(options = {}) {
         window.filterTimeout = null;
     }
 
+    if (!options.preservePage) {
+        currentPage = 1;
+    }
+
     try {
         window.filterTimeout = CleanupManager.setTimeout(() => {
-            if (!options.preservePage) {
-                currentPage = 1;
-            }
             jsonData = filterAndSortData();
+            const totalPages = Math.max(1, Math.ceil(jsonData.length / itemsPerPage));
+            currentPage = Math.min(currentPage, totalPages);
+            updatePaginationInfo();
             updateOffersTable(options);
             updateClearFiltersButton();
             window.filterTimeout = null;
