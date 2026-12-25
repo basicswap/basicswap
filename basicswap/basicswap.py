@@ -5519,8 +5519,11 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         self.log.info(f"withdrawCoin {ci.ticker()}{info_str}")
 
         if coin_type in self.evm_contract_coins:
+            ensure(ci.isValidAddress(addr_to), f"Invalid address: {addr_to}")
             free: int = evm_xmr_swap_1.evmFree(self, coin_type)
-            fee: int = 0 if subfee else ci.fromWei(ci.withdrawFeeWei(), round_up=True)
+            fee: int = 0
+            if not subfee and free > 0:
+                fee = ci.fromWei(ci.withdrawFeeWei(addr_to), round_up=True)
             ensure(
                 ci.make_int(value) + fee <= free,
                 f"At most {ci.format_amount(max(0, free - fee))} {ci.ticker()} "
