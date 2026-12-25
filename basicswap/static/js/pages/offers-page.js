@@ -820,7 +820,7 @@ async function fetchOffers() {
 
         CacheManager.set('offers_cached', jsonData, 'offers');
 
-        applyFilters();
+        applyFilters({ preservePage: true });
         updatePaginationInfo();
 
         fetchPricesAsync().then(prices => {
@@ -840,7 +840,7 @@ async function fetchOffers() {
         if (cachedOffers?.value) {
             jsonData = cachedOffers.value;
             originalJsonData = [...jsonData];
-            applyFilters();
+            applyFilters({ preservePage: true });
         }
         ui.displayErrorMessage('Failed to fetch offers. Please try again later.');
     } finally {
@@ -2017,7 +2017,9 @@ function applyFilters(options = {}) {
 
     try {
         window.filterTimeout = CleanupManager.setTimeout(() => {
-            currentPage = 1;
+            if (!options.preservePage) {
+                currentPage = 1;
+            }
             jsonData = filterAndSortData();
             updateOffersTable(options);
             updateClearFiltersButton();
@@ -2298,10 +2300,10 @@ function initializeTableEvents() {
                 if (!priceData && previousPrices) {
                     console.log('Using previous price data after failed refresh');
                     latestPrices = previousPrices;
-                    applyFilters({ incremental: false });
+                    applyFilters({ incremental: false, preservePage: true });
                 } else if (priceData) {
                     latestPrices = priceData;
-                    applyFilters({ incremental: false });
+                    applyFilters({ incremental: false, preservePage: true });
                 } else {
                     throw new Error('Unable to fetch price data');
                 }
@@ -2317,7 +2319,7 @@ function initializeTableEvents() {
                 const cachedData = CacheManager.get('prices_oracle');
                 if (cachedData?.value) {
                     latestPrices = cachedData.value;
-                    applyFilters();
+                    applyFilters({ preservePage: true });
                 }
             } finally {
                 window.isManualRefresh = false;
@@ -2631,7 +2633,7 @@ document.addEventListener('DOMContentLoaded', async function() {
                             latestPrices = previousPrices;
                         }
 
-                        applyFilters({ incremental: true, skipSkeleton: true });
+                        applyFilters({ incremental: true, skipSkeleton: true, preservePage: true });
                         updateProfitLossDisplays();
 
                         document.querySelectorAll('.usd-value').forEach(usdValue => {
