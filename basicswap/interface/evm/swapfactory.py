@@ -32,10 +32,10 @@ class SwapFactory(SwapContract):
     SWAP_TYPE = (
         "(address,address,bytes32,bytes32,uint256,uint256,uint256,uint256,uint256)"
     )
-    LOCK_GAS = 100000
+    LOCK_GAS = 370000
     READY_GAS = 45000
-    CLAIM_GAS = 115000
-    REFUND_GAS = 115000
+    CLAIM_GAS = 190000
+    REFUND_GAS = 190000
 
     def __init__(self, rpc_client, address: str):
         super().__init__(rpc_client, address)
