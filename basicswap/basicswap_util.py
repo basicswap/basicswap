@@ -880,6 +880,7 @@ def canExpireBidState(state):
         BidStates.BID_AACCEPT_DELAY,
         BidStates.BID_AACCEPT_FAIL,
         BidStates.BID_REQUEST_SENT,
+        BidStates.CONNECT_REQ_SENT,
     )
 
 
