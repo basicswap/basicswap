@@ -17456,6 +17456,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                         {"bid_id": bid_id, "new_state": new_state, "states": states},
                     )
                     bids_expired += 1
+                    self.notifyBidChanged(bid_id)
 
                     # unlock inputs from inactive/expired
                     query = "SELECT o.coin_to FROM bids AS b, offers AS o WHERE b.bid_id = :bid_id AND o.offer_id = b.offer_id"
