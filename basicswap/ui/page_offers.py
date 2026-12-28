@@ -979,6 +979,14 @@ def page_offer(self, url_split: list[str], post_string: str) -> bytes:
         elif b"sendbid" in form_data:
             show_bid_form = True
 
+    if (
+        show_bid_form is None
+        and not offer.was_sent
+        and offer.active_ind != 2
+        and offer.expire_at > swap_client.getTime()
+    ):
+        show_bid_form = True
+
     amount_to: int = offer.amount_to
     if amount_to is None:
         amount_to = (offer.amount_from * offer.rate) // ci_from.COIN()
@@ -1046,29 +1054,42 @@ def page_offer(self, url_split: list[str], post_string: str) -> bytes:
         data["debug_ind"] = debugind
         data["debug_options"] = [(int(t), t.name) for t in DebugTypes]
 
-    ci_leader = ci_to if reverse_bid else ci_from
-
     if xmr_offer:
-        chain_a_fee_rate: int = (
-            xmr_offer.b_fee_rate if reverse_bid else xmr_offer.a_fee_rate
-        )
         data["xmr_type"] = True
-        data["a_fee_rate"] = ci_leader.format_amount(chain_a_fee_rate)
+        data["lock_hrs"] = "{:g}".format(offer.lock_value / 3600)
+        data["reclaim_hrs"] = "{:g}".format(
+            swap_client.getRefundSpendLockValue(
+                offer.coin_from, offer.coin_to, offer.lock_value
+            )
+            / 3600
+        )
 
-        try:
-            a_fee_rate_now, fee_source = ci_leader.get_fee_rate()
-            a_fee_rate_now = ci_leader.make_int(a_fee_rate_now)
-            data["a_fee_rate_verify"] = ci_leader.format_amount(a_fee_rate_now)
-            data["a_fee_rate_verify_src"] = fee_source
+        data["fee_rates"] = []
+        warning_threshold: float = 1.2
+        for ci, offer_fee_rate in (
+            (ci_from, xmr_offer.a_fee_rate),
+            (ci_to, xmr_offer.b_fee_rate),
+        ):
+            # The XMR and WOW wallets set their own fees, ignoring the offer's rate
+            if ci.coin_type() in swap_client.xmr_based_coins:
+                continue
+            fee_rate_data = {
+                "ticker": ci.ticker(),
+                "offer": ci.format_amount(offer_fee_rate),
+            }
+            try:
+                local_fee_rate, fee_rate_data["source"] = ci.get_fee_rate()
+                local_fee_rate = ci.make_int(local_fee_rate)
+                fee_rate_data["local"] = ci.format_amount(local_fee_rate)
 
-            warning_threshold: float = 1.2
-            if chain_a_fee_rate * warning_threshold < a_fee_rate_now:
-                data["a_fee_warn"] = "low"
-            elif chain_a_fee_rate > a_fee_rate_now * warning_threshold:
-                data["a_fee_warn"] = "high"
-        except Exception as e:
-            data["a_fee_rate_verify"] = "Unknown"
-            data["a_fee_rate_verify_src"] = str(e)
+                if offer_fee_rate * warning_threshold < local_fee_rate:
+                    fee_rate_data["warning"] = "LOW"
+                elif offer_fee_rate > local_fee_rate * warning_threshold:
+                    fee_rate_data["warning"] = "HIGH"
+            except Exception as e:
+                fee_rate_data["local"] = "Unknown"
+                fee_rate_data["source"] = str(e)
+            data["fee_rates"].append(fee_rate_data)
 
         # Paid in coin_from, so sized by the offer's from rate, which is
         # a_fee_rate whichever chain coin_from is on, unless coin_from sets its
