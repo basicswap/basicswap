@@ -92,12 +92,16 @@ def _is_authenticated_transport(host: str) -> bool:
     return host.endswith(".onion") or _is_private_address(host)
 
 
+def _shutdown_socket_safe(sock):
+    try:
+        sock.shutdown(socket.SHUT_RDWR)
+    except Exception:
+        pass
+
+
 def _close_socket_safe(sock):
     if sock:
-        try:
-            sock.shutdown(socket.SHUT_RDWR)
-        except Exception:
-            pass
+        _shutdown_socket_safe(sock)
         try:
             sock.close()
         except Exception:
@@ -194,9 +198,26 @@ class WebSocketStream:
 
     def __init__(self, sock, url: str, timeout):
         import websocket
+        from basicswap.network.nostr.client import (
+            MAX_HANDSHAKE_BYTES,
+            HandshakeLimitedSocket,
+        )
 
         self._sock = sock
-        self._ws = websocket.create_connection(url, socket=sock, timeout=timeout)
+        self._timeout = timeout
+        limited = HandshakeLimitedSocket(sock, MAX_HANDSHAKE_BYTES)
+        # The socket timeout alone restarts with each byte received
+        deadline = threading.Timer(timeout, _shutdown_socket_safe, (sock,))
+        deadline.daemon = True
+        deadline.start()
+        try:
+            # A redirect would be opened without the proxy and address checks
+            self._ws = websocket.create_connection(
+                url, socket=limited, timeout=timeout, redirect_limit=0
+            )
+        finally:
+            deadline.cancel()
+        limited.endHandshake()
         self._head = b""
         self._left = 0
         self._last = True
@@ -223,6 +244,7 @@ class WebSocketStream:
         self._ws.send(data.decode().rstrip("\n"))
 
     def recv(self, size: int) -> bytes:
+        deadline = time.monotonic() + self._timeout
         while True:
             data = self._sock.recv(size)
             if not data:
@@ -233,6 +255,8 @@ class WebSocketStream:
             # A space between messages is ignored, inside one it would not be
             if text or not self._in_message:
                 return text or b" "
+            if time.monotonic() > deadline:
+                raise ConnectionError("WebSocket message without data")
 
     def _read_frames(self, data: bytes) -> tuple[bytes, bool]:
         text = b""

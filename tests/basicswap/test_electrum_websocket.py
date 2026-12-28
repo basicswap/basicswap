@@ -9,6 +9,7 @@ import hashlib
 import json
 import socket
 import threading
+import time
 import unittest
 
 from basicswap.interface.electrumx import (
@@ -146,6 +147,70 @@ class TestElectrumWebSocket(unittest.TestCase):
         with self.assertRaises(TemporaryError):
             conn.connect()
         self.assertFalse(conn.is_connected())
+
+    def handshake(self, pieces, delay=0.0, reason=""):
+        """Time taken by a refused connection to a server sending `pieces`."""
+        listener = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(listener.close)
+
+        def answer():
+            sock, _ = listener.accept()
+            with sock:
+                sock.recv(4096)
+                try:
+                    for piece in pieces:
+                        sock.sendall(piece)
+                        time.sleep(delay)
+                except OSError:
+                    pass
+
+        threading.Thread(target=answer, daemon=True).start()
+        port = listener.getsockname()[1]
+        conn = ElectrumConnection(
+            "127.0.0.1", port, use_ssl=False, timeout=1, path="/electrum"
+        )
+        start = time.monotonic()
+        with self.assertRaisesRegex(TemporaryError, reason):
+            conn.connect()
+        self.assertFalse(conn.is_connected())
+        return time.monotonic() - start
+
+    def test_redirect_not_followed(self):
+        # It would be opened without the proxy and the address checks
+        target = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(target.close)
+        target.settimeout(1)
+        location = f"ws://127.0.0.1:{target.getsockname()[1]}/"
+        self.handshake([f"HTTP/1.1 302 Found\r\nLocation: {location}\r\n\r\n".encode()])
+        with self.assertRaises(socket.timeout):
+            target.accept()
+
+    def test_slow_handshake_refused(self):
+        pieces = [b"HTTP/1.1 101 Switching Protocols\r\n"] + [b"a: b\r\n"] * 20
+        self.assertLess(self.handshake(pieces, delay=0.3), 3)
+
+    def test_large_handshake_refused(self):
+        pieces = [b"HTTP/1.1 101 Switching Protocols\r\n"]
+        pieces += [b"a: " + b"x" * 1000 + b"\r\n"] * 200
+        self.handshake(pieces, reason="Handshake over")
+
+    def test_empty_frames_dropped(self):
+        def reply(request):
+            yield frame(TEXT, b"{", last=False)
+            for _ in range(60):
+                time.sleep(0.1)
+                yield frame(CONT, b"", last=False)
+
+        server = WebSocketServer(reply)
+        self.addCleanup(server.close)
+        conn = ElectrumConnection(
+            "127.0.0.1", server.port, use_ssl=False, timeout=1, path="/electrum"
+        )
+        conn.connect()
+        start = time.monotonic()
+        with self.assertRaises(TemporaryError):
+            conn.call("server.version", timeout=1)
+        self.assertLess(time.monotonic() - start, 3)
 
     def test_server_string(self):
         for text, expected in (

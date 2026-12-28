@@ -24,6 +24,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 from urllib.request import urlopen
 
 import basicswap.config as cfg
@@ -235,8 +236,13 @@ class Test(TestFunctions):
     def test_00_pages(self):
         for page in ("wallets", "wallet/BXL", "offers", "newoffer", "settings"):
             url = f"http://127.0.0.1:{UI_PORT}/{page}"
-            with urlopen(url, timeout=20) as response:
-                html = response.read().decode("utf-8")
+            # The wallets page lists a coin once its balance has been read
+            for _ in range(30):
+                with urlopen(url, timeout=20) as response:
+                    html = response.read().decode("utf-8")
+                if "BDLXS" in html:
+                    break
+                time.sleep(1)
             self.assertIn("BDLXS", html, page)
         # The BXL node has no wallet, full node mode isn't offered
         start = html.index('name="connection_type_bdlxs"')
