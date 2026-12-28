@@ -16,7 +16,7 @@ from basicswap.interface.prepare_util import (
     setBinExecPermissions,
 )
 
-SHBC_VERSION = os.getenv("SHBC_VERSION", "0.2.6")
+SHBC_VERSION = os.getenv("SHBC_VERSION", "0.2.11")
 SHBC_VERSION_TAG = os.getenv("SHBC_VERSION_TAG", "")
 # Signs the SHA256SUMS file of each release (SHA256SUMS.asc).
 shbc_signers = {"shbeebsloan": ("F2F40363A323D5E48B6DBBF3481945879C671900",)}
