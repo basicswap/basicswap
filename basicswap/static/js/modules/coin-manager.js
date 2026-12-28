@@ -131,6 +131,15 @@ const CoinManager = (function() {
             icon: 'Namecoin.png'
         },
         {
+            symbol: 'SHBC',
+            name: 'shbeeb',
+            displayName: 'Shbeeb',
+            aliases: ['shbc', 'shbeeb', 'shbeeb coin'],
+            priceKey: 'shbeeb',
+            historicalDays: 30,
+            icon: 'Shbeeb.png'
+        },
+        {
             symbol: 'WOW',
             name: 'wownero',
             displayName: 'Wownero',
