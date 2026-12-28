@@ -570,6 +570,8 @@ const AmmTablesManager = (function() {
             'dcr': 'DCR',
             'dogecoin': 'DOGE',
             'doge': 'DOGE',
+            'bdlxs': 'BXL',
+            'bxl': 'BXL',
             'monero': 'XMR',
             'xmr': 'XMR',
             'ethereum': 'ETH',

@@ -25,6 +25,7 @@ from basicswap.basicswap_util import (
 from basicswap.chainparams import (
     xmr_based_coins,
     electrum_coins,
+    electrum_only_coins,
     chainparams,
     Coins,
 )
@@ -32,6 +33,7 @@ from basicswap.interface.evm.base import nodesWithSelected
 from basicswap.util.rfc2440 import rfc2440_hash_password
 
 ELECTRUM_COIN_NAMES = {chainparams[c]["name"] for c in electrum_coins}
+ELECTRUM_ONLY_NAMES = {chainparams[c]["name"] for c in electrum_only_coins}
 XMR_COIN_NAMES = {chainparams[c]["name"] for c in xmr_based_coins}
 
 
@@ -508,6 +510,7 @@ def page_settings(self, url_split, post_string):
         DEFAULT_ELECTRUM_SERVERS,
         DEFAULT_MAX_ELECTRUM_SERVERS,
         DEFAULT_ONION_SERVERS,
+        _format_server_string,
     )
 
     for name in sorted_names:
@@ -519,15 +522,11 @@ def page_settings(self, url_split, post_string):
 
         if not clearnet_servers:
             default_clearnet = DEFAULT_ELECTRUM_SERVERS.get(name, [])
-            clearnet_servers = [
-                f"{s['host']}:{s['port']}:{str(s.get('ssl', True)).lower()}"
-                for s in default_clearnet
-            ]
+            clearnet_servers = [_format_server_string(s) for s in default_clearnet]
         if not onion_servers:
             default_onion = DEFAULT_ONION_SERVERS.get(name, [])
             onion_servers = [
-                f"{s['host']}:{s['port']}:{str(s.get('ssl', False)).lower()}"
-                for s in default_onion
+                _format_server_string(s, default_ssl=False) for s in default_onion
             ]
 
         clearnet_text = "\n".join(clearnet_servers) if clearnet_servers else ""
@@ -541,6 +540,7 @@ def page_settings(self, url_split, post_string):
                 "manage_daemon": c.get("manage_daemon", "Unknown"),
                 "connection_type": c.get("connection_type", "Unknown"),
                 "supports_electrum": name in ELECTRUM_COIN_NAMES,
+                "electrum_only": name in ELECTRUM_ONLY_NAMES,
                 "clearnet_servers_text": clearnet_text,
                 "onion_servers_text": onion_text,
                 "address_gap_limit": c.get("address_gap_limit", 50),

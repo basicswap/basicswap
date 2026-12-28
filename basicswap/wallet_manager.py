@@ -41,6 +41,7 @@ class WalletManager:
     BIP84_COIN_TYPES = {
         Coins.BTC: 0,
         Coins.LTC: 2,
+        Coins.BXL: 4347980,
     }
 
     GAP_LIMIT = 50

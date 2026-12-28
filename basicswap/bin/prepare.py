@@ -34,6 +34,7 @@ from basicswap.basicswap_util import disableCoinSettings, enableCoinSettings
 from basicswap.chainparams import (
     xmr_based_coins,
     electrum_coins,
+    electrum_only_coins,
     Coins,
     chainparams,
     evm_contract_coins,
@@ -81,6 +82,7 @@ from basicswap.interface.pivx.core import prepare_module as pivx_prepare
 from basicswap.interface.firo.core import prepare_module as firo_prepare
 from basicswap.interface.doge.core import prepare_module as doge_prepare
 from basicswap.interface.nmc.core import prepare_module as nmc_prepare
+from basicswap.interface.bxl.core import prepare_module as bxl_prepare
 from basicswap.network.nostr.prepare import prepare_module as nostr_prepare
 from basicswap.network.simplex.prepare import prepare_module as simplex_prepare
 
@@ -97,11 +99,14 @@ coin_prepare_modules = {
     "wownero": wow_prepare,
     "pivx": pivx_prepare,
     "firo": firo_prepare,
+    "bdlxs": bxl_prepare,
 }
 
 electrum_supported_coins = {
     chainparams[c]["name"]: chainparams[c]["ticker"].lower() for c in electrum_coins
 }
+
+electrum_only_prefixes = [chainparams[c]["ticker"].lower() for c in electrum_only_coins]
 
 known_coins = {
     "particl": (
@@ -163,6 +168,11 @@ known_coins = {
         doge_prepare.version,
         doge_prepare.version_tag,
         doge_prepare.signers.keys(),
+    ),
+    "bdlxs": (
+        bxl_prepare.version,
+        bxl_prepare.version_tag,
+        bxl_prepare.signers.keys(),
     ),
 }
 
@@ -542,6 +552,8 @@ def prepareCore(coin, settings, extra_opts={}):
     prepare_module = coin_prepare_modules.get(coin)
     if prepare_module is None:
         raise ValueError("Unknown coin")
+    if not prepare_module.has_core:
+        return
     bin_dir = os.path.expanduser(settings["chainclients"][coin]["bindir"])
     prepareRelease(prepare_module, bin_dir, extra_opts)
 
@@ -643,6 +655,8 @@ def prepareDataDir(coin, settings, chain, particl_mnemonic, extra_opts={}):
     prepare_module = coin_prepare_modules.get(coin)
     if prepare_module is None:
         raise ValueError("Unknown coin")
+    if not prepare_module.has_core:
+        return
 
     core_settings = settings["chainclients"][coin]
     for user_key, password_key in (
@@ -900,6 +914,9 @@ def printHelp():
     print("--ltc-mode=MODE          Set LTC connection mode: rpc or electrum.")
     print("--btc-electrum-server=   Custom Electrum server for BTC (host:port[:s|t]).")
     print("--ltc-electrum-server=   Custom Electrum server for LTC (host:port[:s|t]).")
+    print(
+        "--bxl-electrum-server=   Electrum server for BXL (host:port[:s|t] or wss://host/path)."
+    )
 
     active_coins = []
     for coin_name in known_coins.keys():
@@ -1617,6 +1634,8 @@ def main():
                 exitWithError(
                     f"Invalid mode '{mode_value}' for {coin_prefix}. Use: rpc or electrum"
                 )
+            if mode_value == "rpc" and coin_prefix in electrum_only_prefixes:
+                exitWithError(f"{coin_prefix} is only available in electrum mode")
             coin_modes[coin_prefix] = mode_value
             continue
         if name.endswith("-electrum-server") and len(s) == 2:
@@ -1788,6 +1807,7 @@ def main():
         "firo": firo_prepare.getConfigSegment(prepare_ctx),
         "bitcoincash": bch_prepare.getConfigSegment(prepare_ctx),
         "dogecoin": doge_prepare.getConfigSegment(prepare_ctx),
+        "bdlxs": bxl_prepare.getConfigSegment(prepare_ctx),
     }
     for c in evm_contract_coins:
         chainclients[chainparams[c]["name"]] = getEvmConfigSegment(c, chain)
@@ -1796,7 +1816,7 @@ def main():
         if coin_name not in chainclients:
             continue
 
-        use_electrum = False
+        use_electrum = coin_prefix in electrum_only_prefixes
         if light_mode and coin_name != "particl":
             use_electrum = True
         if coin_prefix in coin_modes:
@@ -1991,7 +2011,9 @@ def main():
                 elif add_coin in evm_coins:
                     coin_settings["connection_type"] = "web3"
                 elif add_coin in electrum_supported_coins and (
-                    requested_mode == "electrum" or (light_mode and not requested_mode)
+                    requested_mode == "electrum"
+                    or (light_mode and not requested_mode)
+                    or not coin_prepare_modules[add_coin].has_core
                 ):
                     coin_settings["connection_type"] = "electrum"
                 else:

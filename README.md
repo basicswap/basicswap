@@ -119,6 +119,12 @@ BasicSwap is compatible with the following digital assets.
    </td>
   </tr>
   <tr>
+   <td>BDLXS (light wallet only)
+   </td>
+   <td>BXL
+   </td>
+  </tr>
+  <tr>
    <td>Namecoin
    </td>
    <td>NMC

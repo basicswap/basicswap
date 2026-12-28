@@ -219,6 +219,7 @@ const ConfigManager = (function() {
                 'bitcoin-cash': { usd: null, btc: null },
                 'dash': { usd: null, btc: null },
                 'dogecoin': { usd: null, btc: null },
+                'bdlxs': { usd: null, btc: null },
                 'decred': { usd: null, btc: null },
                 'namecoin': { usd: null, btc: null },
                 'litecoin': { usd: null, btc: null },

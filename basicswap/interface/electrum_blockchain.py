@@ -162,6 +162,7 @@ class HeaderNet:
         target_timespan: int,
         pow_hash_header=hash_header,
         timestamp_before_chunk: bool = False,
+        rules=None,
     ):
         self.GENESIS = genesis
         self.CHECKPOINTS = checkpoints
@@ -171,6 +172,10 @@ class HeaderNet:
         self.TARGET_TIMESPAN = target_timespan
         self.pow_hash_header = pow_hash_header
         self.timestamp_before_chunk = timestamp_before_chunk
+        # For coins without a Bitcoin like retarget, replaces the targets above:
+        #   check_header(header, header_hash, header_at) raises InvalidHeader
+        #   header_work(header)
+        self.rules = rules
 
     def max_checkpoint(self) -> int:
         return max(0, len(self.CHECKPOINTS) * CHUNK_SIZE - 1)
@@ -418,6 +423,7 @@ class Blockchain:
         prev_hash: str,
         target: int,
         expected_header_hash: str = None,
+        header_at=None,
     ) -> None:
         _hash = hash_header(header)
         if expected_header_hash and expected_header_hash != _hash:
@@ -432,6 +438,9 @@ class Blockchain:
                 % (prev_hash, header.get("prev_block_hash"))
             )
         if self.net.TESTNET:
+            return
+        if self.net.rules is not None:
+            self.net.rules.check_header(header, _hash, header_at or self.read_header)
             return
         bits = self.target_to_bits(target)
         if bits != header.get("bits"):
@@ -453,6 +462,14 @@ class Blockchain:
         start_height = index * CHUNK_SIZE
         prev_hash = self.get_hash(start_height - 1)
         target = self.get_target(index - 1)
+        headers = {}
+
+        def header_at(height: int) -> dict | None:
+            # The chunk isn't saved yet
+            if height not in headers and 0 <= height < start_height:
+                headers[height] = self.read_header(height)
+            return headers.get(height)
+
         for i in range(num):
             height = start_height + i
             try:
@@ -461,7 +478,10 @@ class Blockchain:
                 expected_header_hash = None
             raw_header = data[i * HEADER_SIZE : (i + 1) * HEADER_SIZE]
             header = deserialize_header(raw_header, index * CHUNK_SIZE + i)
-            self.verify_header(header, prev_hash, target, expected_header_hash)
+            self.verify_header(
+                header, prev_hash, target, expected_header_hash, header_at
+            )
+            headers[height] = header
             prev_hash = hash_header(header)
 
     @with_lock
@@ -512,7 +532,10 @@ class Blockchain:
     def _swap_with_parent(self) -> bool:
         if self.parent is None:
             return False
-        if self.parent.get_chainwork() >= self.get_chainwork():
+        if self.net.rules is not None and not self.net.TESTNET:
+            if self.parent.work_from(self.forkpoint) >= self.work_from(self.forkpoint):
+                return False
+        elif self.parent.get_chainwork() >= self.get_chainwork():
             return False
         self.bc_mgr.log.info(f"swapping {self.forkpoint} {self.parent.forkpoint}")
         parent_branch_size = self.parent.height() - self.forkpoint + 1
@@ -652,7 +675,7 @@ class Blockchain:
 
     def get_target(self, index: int) -> int:
         # compute target from chunk x, used in chunk x+1
-        if self.net.TESTNET:
+        if self.net.TESTNET or self.net.rules is not None:
             return 0
         if index == -1:
             return self.net.FIRST_TARGET
@@ -715,6 +738,14 @@ class Blockchain:
             bitsN += 1
             bitsBase >>= 8
         return bitsN << 24 | bitsBase
+
+    @with_lock
+    def work_from(self, height: int) -> int:
+        """Work of the headers from height to the tip, when each has its own target."""
+        return sum(
+            self.net.rules.header_work(self.read_header(h))
+            for h in range(height, self.height() + 1)
+        )
 
     def chainwork_of_header_at_height(self, height: int) -> int:
         chunk_idx = height // CHUNK_SIZE - 1
