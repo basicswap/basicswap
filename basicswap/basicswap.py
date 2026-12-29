@@ -259,6 +259,8 @@ MINPROTO_VERSION = min(
     evm_xmr_swap_1.MINPROTO_VERSION_EVM_XMR,
 )
 MAXPROTO_VERSION = 10
+# The first Particl Core to read SMSG 2.3
+MIN_PARTICL_VERSION = 27020700
 
 MSG_TIME_LEEWAY = 2 * 60
 LATE_PRICE_WAIT_SECONDS = 5 * 60
@@ -1649,6 +1651,11 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 core_version = ci.getDaemonVersion()
                 self.log.info(f"{ci.coin_name()} Core version {core_version}")
                 self.coin_clients[c]["core_version"] = core_version
+                if c == Coins.PART and core_version < MIN_PARTICL_VERSION:
+                    raise RuntimeError(
+                        f"Particl Core 27.2.7 or higher required for SMSG 2.3, found {core_version}. "
+                        "Update with: basicswap-prepare --upgradecores"
+                    )
 
                 thread_func = {
                     Coins.XMR: threadPollXMRChainState,
@@ -6293,7 +6300,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             )
 
             bid = Bid(
-                protocol_version=self.bidProtocolVersion(PROTOCOL_VERSION_SECRET_HASH),
+                protocol_version=PROTOCOL_VERSION_SECRET_HASH,
                 active_ind=1,
                 offer_id=offer_id,
                 amount=amount,  # amount of coin_from
@@ -7400,9 +7407,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     self.log.debug(f"Destination {xmr_swap.dest_bl}")
 
                 bid = Bid(
-                    protocol_version=self.bidProtocolVersion(
-                        PROTOCOL_VERSION_ADAPTOR_SIG
-                    ),
+                    protocol_version=PROTOCOL_VERSION_ADAPTOR_SIG,
                     active_ind=1,
                     offer_id=offer_id,
                     amount=amount_to,
@@ -7577,7 +7582,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 ensure(xmr_swap.pkasf == ci_from.getPubkey(kbsf), "pkasf != kbsf")
 
             bid = Bid(
-                protocol_version=self.bidProtocolVersion(PROTOCOL_VERSION_ADAPTOR_SIG),
+                protocol_version=PROTOCOL_VERSION_ADAPTOR_SIG,
                 active_ind=1,
                 offer_id=offer_id,
                 amount=amount,
@@ -13782,13 +13787,6 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 evm_xmr_swap_1.MINPROTO_VERSION_EVM_XMR,
             )
         return PROTOCOL_VERSION_SECRET_HASH_HEADER_SIGNED, MINPROTO_VERSION_SECRET_HASH
-
-    def bidProtocolVersion(self, protocol_version: int) -> int:
-        # TODO: remove once the pinned particld reads smsg 2.3, a lower bid version keeps the swap on 2.1
-        part_version = self.coin_clients.get(Coins.PART, {}).get("core_version")
-        if part_version is not None and part_version < 27020700:
-            return protocol_version - 1
-        return protocol_version
 
     def headerSignedForPeers(self, offer, bid) -> bool:
         signed_version, _ = self.headerSignedVersions(offer.swap_type)

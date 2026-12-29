@@ -516,7 +516,7 @@ def postEvmXmrBid(
         )
 
         bid = Bid(
-            protocol_version=self.bidProtocolVersion(PROTOCOL_VERSION_EVM_XMR),
+            protocol_version=PROTOCOL_VERSION_EVM_XMR,
             active_ind=1,
             offer_id=offer_id,
             amount=amount,
