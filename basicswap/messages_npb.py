@@ -155,6 +155,8 @@ class OfferMessage(NonProtobufClass):
         20: ("auto_accept_type", NPBW_INT, 0),
         21: ("message_nets", NPBW_BYTES, NPBF_STR),
         22: ("contract_address", NPBW_BYTES, NPBF_STR),  # EVM_XMR_SWAP only
+        23: ("ticker_from", NPBW_BYTES, NPBF_STR),
+        24: ("ticker_to", NPBW_BYTES, NPBF_STR),
     }
 
 
