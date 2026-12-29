@@ -14,6 +14,7 @@ import socket
 import ssl
 import threading
 import time
+from urllib.parse import urlsplit
 
 from basicswap.util import TemporaryError
 
@@ -91,12 +92,16 @@ def _is_authenticated_transport(host: str) -> bool:
     return host.endswith(".onion") or _is_private_address(host)
 
 
+def _shutdown_socket_safe(sock):
+    try:
+        sock.shutdown(socket.SHUT_RDWR)
+    except Exception:
+        pass
+
+
 def _close_socket_safe(sock):
     if sock:
-        try:
-            sock.shutdown(socket.SHUT_RDWR)
-        except Exception:
-            pass
+        _shutdown_socket_safe(sock)
         try:
             sock.close()
         except Exception:
@@ -171,14 +176,141 @@ DEFAULT_ELECTRUM_SERVERS = {
         {"host": "electrum-ltc.petrkr.net", "port": 60002, "ssl": True},
         {"host": "electrum.jochen-hoenicke.de", "port": 50004, "ssl": True},
     ],
+    "bdlxs": [
+        {"host": "bdl-pool.com", "port": 443, "ssl": True, "path": "/electrum"},
+    ],
 }
 
 DEFAULT_ONION_SERVERS = {
     "bitcoin": [],
     "litecoin": [],
+    "bdlxs": [],
 }
 
 DEFAULT_MAX_ELECTRUM_SERVERS = 2
+
+
+class WebSocketStream:
+    """Electrum messages in WebSocket frames, read and written like a socket.
+
+    Each message ends with a newline, as on a plain Electrum connection.
+    """
+
+    def __init__(self, sock, url: str, timeout):
+        import websocket
+        from basicswap.network.nostr.client import (
+            MAX_HANDSHAKE_BYTES,
+            HandshakeLimitedSocket,
+        )
+
+        self._sock = sock
+        self._timeout = timeout
+        limited = HandshakeLimitedSocket(sock, MAX_HANDSHAKE_BYTES)
+        # The socket timeout alone restarts with each byte received
+        deadline = threading.Timer(timeout, _shutdown_socket_safe, (sock,))
+        deadline.daemon = True
+        deadline.start()
+        try:
+            # A redirect would be opened without the proxy and address checks
+            self._ws = websocket.create_connection(
+                url, socket=limited, timeout=timeout, redirect_limit=0
+            )
+        finally:
+            deadline.cancel()
+        limited.endHandshake()
+        self._head = b""
+        self._left = 0
+        self._last = True
+        self._control = None  # Kind and data of the control frame being read
+        self._in_message = False
+
+    def fileno(self) -> int:
+        return self._sock.fileno()
+
+    def pending(self) -> int:
+        pending = getattr(self._sock, "pending", None)
+        return pending() if pending else 0
+
+    def settimeout(self, timeout) -> None:
+        self._sock.settimeout(timeout)
+
+    def shutdown(self, how) -> None:
+        self._sock.shutdown(how)
+
+    def close(self) -> None:
+        self._sock.close()
+
+    def sendall(self, data: bytes) -> None:
+        self._ws.send(data.decode().rstrip("\n"))
+
+    def recv(self, size: int) -> bytes:
+        deadline = time.monotonic() + self._timeout
+        while True:
+            data = self._sock.recv(size)
+            if not data:
+                return b""
+            text, closed = self._read_frames(data)
+            if closed:
+                return b""
+            # A space between messages is ignored, inside one it would not be
+            if text or not self._in_message:
+                return text or b" "
+            if time.monotonic() > deadline:
+                raise ConnectionError("WebSocket message without data")
+
+    def _read_frames(self, data: bytes) -> tuple[bytes, bool]:
+        text = b""
+        while data or (self._left == 0 and self._control):
+            if self._left > 0:
+                part, data = data[: self._left], data[self._left :]
+                self._left -= len(part)
+                if self._control:
+                    self._control = (self._control[0], self._control[1] + part)
+                else:
+                    text += part
+                if self._left > 0:
+                    break
+            elif not self._control:
+                self._head, data = self._head + data[:1], data[1:]
+                if not self._read_head():
+                    continue
+            if self._left > 0:
+                continue
+            if self._control:
+                (kind, payload), self._control = self._control, None
+                if kind == 8:
+                    return text, True
+                if kind == 9:
+                    self._ws.pong(payload)
+            elif self._last:
+                text += b"\n"
+                self._in_message = False
+        return text, False
+
+    def _read_head(self) -> bool:
+        """True once the frame header is complete."""
+        head = self._head
+        if len(head) < 2:
+            return False
+        size = head[1] & 127
+        extra = {126: 2, 127: 8}.get(size, 0)
+        if len(head) < 2 + extra:
+            return False
+        if extra:
+            size = int.from_bytes(head[2:], "big")
+        kind = head[0] & 15
+        if head[0] & 0x70 or head[1] & 0x80 or kind not in (0, 1, 2, 8, 9, 10):
+            raise ConnectionError("Invalid WebSocket frame")
+        self._head = b""
+        self._left = size
+        if kind >= 8:
+            if size > 125:
+                raise ConnectionError("Invalid WebSocket control frame")
+            self._control = (kind, b"")
+        else:
+            self._last = bool(head[0] & 0x80)
+            self._in_message = True
+        return True
 
 
 class ElectrumConnection:
@@ -194,7 +326,9 @@ class ElectrumConnection:
         cert_pins=None,
         coin_name="",
         public_only=False,
+        path=None,
     ):
+        self._path = path  # Set for a WebSocket server
         self._host = host
         self._port = port
         self._use_ssl = use_ssl
@@ -309,6 +443,17 @@ class ElectrumConnection:
             )
         return ssock
 
+    def _open_websocket(self):
+        scheme = "wss" if self._use_ssl else "ws"
+        host = f"[{self._host}]" if ":" in self._host else self._host
+        url = f"{scheme}://{host}:{self._port}{self._path}"
+        try:
+            self._socket = WebSocketStream(self._socket, url, self._timeout)
+        except Exception:
+            _close_socket_safe(self._socket)
+            self._socket = None
+            raise
+
     def connect(self):
         try:
             sock = self._open_socket()
@@ -318,6 +463,8 @@ class ElectrumConnection:
                         f"Electrum connection to {self._host}:{self._port} is unencrypted"
                     )
                 self._socket = sock
+                if self._path:
+                    self._open_websocket()
                 self._connected = True
                 return
             try:
@@ -339,6 +486,8 @@ class ElectrumConnection:
             except ssl.SSLCertVerificationError:
                 _close_socket_safe(sock)
                 self._socket = self._wrap_pinned(self._open_socket())
+            if self._path:
+                self._open_websocket()
             self._connected = True
         except Exception as e:
             self._connected = False
@@ -749,7 +898,19 @@ PLAINTEXT_MARKERS = ("t", "tcp", "false", "0", "no")
 def _parse_server_string(server_str):
     # host:port[:s|t]. The port never implies the transport: an entry without a
     # marker is TLS unless the transport is authenticated some other way.
+    # A WebSocket server is given as wss://host[:port][/path]
     remainder = server_str.strip()
+    if remainder.lower().startswith(("wss://", "ws://")):
+        url = urlsplit(remainder)
+        if not url.hostname:
+            raise ValueError(f"No host in Electrum server entry: {server_str}")
+        use_ssl = url.scheme == "wss"
+        return {
+            "host": url.hostname,
+            "port": url.port or (443 if use_ssl else 80),
+            "ssl": use_ssl,
+            "path": url.path or "/",
+        }
     host = ""
     if remainder.startswith("[") and "]" in remainder:
         host_end = remainder.index("]")
@@ -774,6 +935,15 @@ def _parse_server_string(server_str):
         int(parts[1]) if len(parts) > 1 and parts[1] else (50002 if use_ssl else 50001)
     )
     return {"host": host, "port": port, "ssl": use_ssl}
+
+
+def _format_server_string(server: dict, default_ssl: bool = True) -> str:
+    use_ssl = server.get("ssl", default_ssl)
+    if server.get("path"):
+        scheme = "wss" if use_ssl else "ws"
+        host = f"[{server['host']}]" if ":" in server["host"] else server["host"]
+        return f"{scheme}://{host}:{server['port']}{server['path']}"
+    return f"{server['host']}:{server['port']}:{str(use_ssl).lower()}"
 
 
 PEER_HOST_CHARS = frozenset(
@@ -930,6 +1100,7 @@ class ElectrumServer:
                 proxy_port=self._proxy_port,
                 cert_pins=self._cert_pins,
                 coin_name=self._coin_name,
+                path=server.get("path"),
             )
             conn.register_misbehaving_callback(
                 lambda reason: self._blacklist_server(server, reason)
@@ -1130,6 +1301,7 @@ class ElectrumServer:
             proxy_port=self._proxy_port,
             cert_pins=self._cert_pins,
             coin_name=self._coin_name,
+            path=server.get("path"),
         )
         conn.connect()
         try:

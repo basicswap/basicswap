@@ -4287,16 +4287,14 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
         wm = self.getWalletManager()
         if wm:
             cached = wm.getCachedTxConfirmations(self.coin_type(), txid.hex())
-            if cached is not None and cached[1] > 0:
-                confirmations, block_height = cached
-                if (
-                    self._verifyTxMerkleElectrum(backend, txid.hex(), block_height)
-                    is not True
-                ):
-                    block_height = 0
-                    confirmations = 0
-                else:
-                    confirmations = max(1, chain_height - block_height + 1)
+            # After a reorg the tx can be at another height, look for it again below
+            if (
+                cached is not None
+                and cached[1] > 0
+                and self._verifyTxMerkleElectrum(backend, txid.hex(), cached[1]) is True
+            ):
+                block_height = cached[1]
+                confirmations = max(1, chain_height - block_height + 1)
                 rv = {"depth": confirmations, "height": block_height}
                 if find_index and not self._setLockVoutElectrum(
                     backend, txid, dest_address, bid_amount, rv

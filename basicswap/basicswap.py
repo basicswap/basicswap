@@ -66,6 +66,7 @@ from .basicswap_util import (
 )
 from .chainparams import (
     electrum_coins,
+    electrum_only_coins,
     Coins,
     chainparams,
     evm_contract_coins,
@@ -1453,6 +1454,14 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             from .interface.doge.doge import DOGEInterface
 
             return DOGEInterface(self.coin_clients[coin], self.chain, self)
+        elif coin == Coins.BXL:
+            from .interface.bxl.bxl import BXLInterface
+
+            interface = BXLInterface(self.coin_clients[coin], self.chain, self)
+            if self.coin_clients[coin].get("connection_type") == "electrum":
+                self._initElectrumBackend(coin, interface)
+
+            return interface
         elif coin == Coins.DCR:
             from .interface.dcr.dcr import DCRInterface
 
@@ -18323,6 +18332,8 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     raise ValueError(
                         f"Cannot switch {display_name} modes while a swap is in progress"
                     )
+                if new_connection_type == "rpc" and coin_id in electrum_only_coins:
+                    raise ValueError(f"{display_name} is only available in lite mode")
 
                 if old_connection_type == "rpc" and new_connection_type == "electrum":
                     migration_result = self._migrateWalletToLiteMode(coin_id)

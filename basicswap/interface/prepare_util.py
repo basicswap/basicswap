@@ -289,6 +289,7 @@ class CoinPrepareModule(ReleasePrepareModule):
     creates_wallet: bool = False  # Create the initial wallet through the core daemon
     provides_master_key: bool = False  # Other coin wallets are seeded from this coin
     reseed_note: bool = False  # Wallet can be initialised later from the ui
+    has_core: bool = True  # False for coins only used through an Electrum server
 
     def getConfigSegment(self, ctx: PrepareContext) -> dict:
         raise NotImplementedError()

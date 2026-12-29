@@ -113,6 +113,15 @@ const CoinManager = (function() {
             icon: 'Dogecoin.png'
         },
         {
+            symbol: 'BXL',
+            name: 'bdlxs',
+            displayName: 'BDLXS',
+            aliases: ['bxl', 'bdlxs'],
+            priceKey: 'bdlxs',
+            historicalDays: 30,
+            icon: 'BDLXS.png'
+        },
+        {
             symbol: 'DCR',
             name: 'decred',
             displayName: 'Decred',
