@@ -125,7 +125,9 @@
         </div>
         {{ summary_row('Swap type', ns.swap_label) }}
         {{ summary_row('Offer valid for', data.validhrs ~ ' hours') }}
-        {% if data.debug_ui == true %}
+        {% if data.lock_standard is defined %}
+        {{ summary_row('Contract locked', data.lockhrs ~ ' hours, then ' ~ data.reclaimhrs ~ ' hours to reclaim') }}
+        {% elif data.debug_ui == true %}
         {{ summary_row('Contract locked', data.lockmins ~ ' minutes') }}
         {% else %}
         {{ summary_row('Contract locked', data.lockhrs ~ (' hours per window, three windows' if data.swap_type == 'evm_xmr_swap' else ' hours')) }}
@@ -219,7 +221,8 @@
   <input type="hidden" name="min_wallet_reserve" value="{{ data.min_wallet_reserve }}">
   {% endif %}
   <input type="hidden" name="validhrs" value="{{ data.validhrs }}">
-  {% if data.debug_ui == true %}
+  {% if data.lock_standard is defined %}
+  {% elif data.debug_ui == true %}
   <input type="hidden" name="lockmins" value="{{ data.lockmins }}">
   {% else %}
   <input type="hidden" name="lockhrs" value="{{ data.lockhrs }}">

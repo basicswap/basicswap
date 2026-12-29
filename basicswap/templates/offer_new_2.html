@@ -38,7 +38,13 @@
             </div>
             <p class="text-xs text-gray-500 dark:text-gray-300 mt-2">How long your offer stays visible to other traders. After this time it expires automatically and no new bids can be made.</p>
           </div>
-          {% if data.debug_ui == true %}
+          {% if data.lock_standard is defined %}
+          <div>
+            <label class="block mb-1.5 text-sm font-medium text-coolGray-800 dark:text-white">Contract locked</label>
+            <p class="text-sm text-gray-900 dark:text-white p-2.5">{{ data.lockhrs }} hours, then {{ data.reclaimhrs }} hours to reclaim before swipe</p>
+            <p class="text-xs text-gray-500 dark:text-gray-300 mt-2">Set by the coin pair. If the swap isn't finished in time the locked funds can be refunded, and the refund has to be claimed within the second window.</p>
+          </div>
+          {% elif data.debug_ui == true %}
           <div>
             <label class="block mb-1.5 text-sm font-medium text-coolGray-800 dark:text-white">Contract locked (minutes)</label>
             <div class="relative">

@@ -1287,6 +1287,9 @@ def page_amm(self, _, post_string):
             "debug_ui_mode": swap_client.debug_ui,
             "coins": coins,
             "coin_min_amounts": coin_min_amounts,
+            "evm_coins": [
+                c[1] for c in coins if c[0] in swap_client.evm_contract_coins
+            ],
         },
     )
 
