@@ -39,9 +39,9 @@ from basicswap.interface.electrum_blockchain import (
 )
 from basicswap.interface.prepare_util import PrepareContext
 
-# Timestamp, bits and version of each header: the first 8317 are BXL mainnet, the rest continue
-# that chain with random block times, with RandomX blocks from height 10100. The bits come from the
-# BXL node's required_bits_of (v1.5.1).
+# Timestamp, bits and version of 11500 headers: 8317 from BXL mainnet and 3183 synthetic.
+# BXL v1.5.3's required_bits_of verifies the first 10300 records from height 1 and generates
+# the last 1200. There are 269 RandomX headers, starting at height 10100 or later.
 DATA = Path(__file__).parent / "data" / "bxl_difficulty.bin.gz"
 
 SHA_VERSION = 0x20000000
@@ -93,7 +93,7 @@ class TestBXLDifficulty(unittest.TestCase):
             num_randomx += randomx
             got = self.rules.next_bits(self.before(h), h, header["timestamp"], randomx)
             self.assertEqual(got, header["bits"], f"height {h}")
-        self.assertEqual(num_randomx, 409)
+        self.assertEqual(num_randomx, 269)
 
     def test_wrong_bits_refused(self):
         for h in (50, 2099, 2100, 9999, 10000, 10001, 10101, 11499):
@@ -102,6 +102,18 @@ class TestBXLDifficulty(unittest.TestCase):
             bad = dict(self.headers[h], bits=self.headers[h]["bits"] + 1)
             with self.assertRaises(InvalidHeader):
                 self.check(bad, now)
+
+    def test_eased_sha_limit(self):
+        old_limit = 0x1A01AD7D
+        new_limit = 0x1B00A7C5
+        for height, limit in ((10299, old_limit), (10300, new_limit)):
+            late = self.headers[height - 1]["timestamp"] + 100000
+            header = self.with_bits(height, timestamp=late, version=SHA_VERSION)
+            self.assertEqual(self.rules.sha_limit_bits(height), limit)
+            self.assertEqual(header["bits"], limit)
+            self.check(header, late)
+        with self.assertRaisesRegex(InvalidHeader, "bits mismatch"):
+            self.check(dict(header, bits=old_limit), late)
 
     def test_future_time_refused(self):
         # A late header gets an easier target, a server must not be able to pick its date.
@@ -169,6 +181,7 @@ class TestBXLChain(unittest.TestCase):
             asert_height=70,
             hard_height=80,
             hard_limit_bits=0x1F7FFFFF,
+            eased_height=None,
             randomx_height=90,
             randomx_limit_bits=self.LIMIT,
             known_hashes={},
@@ -344,6 +357,9 @@ class TestBXLInterface(unittest.TestCase):
         self.assertFalse(net.TESTNET)
         self.assertEqual(net.CHECKPOINTS, [])
         self.assertLess(max(net.rules.known_hashes), CHUNK_SIZE * 5)
+        self.assertEqual(net.rules.sha_limit_bits(10300), 0x1B00A7C5)
+        regtest = self.interface("regtest")._electrumHeaderNet()
+        self.assertEqual(regtest.rules.sha_limit_bits(10300), 0x1A01AD7D)
 
 
 class TestCoinId(unittest.TestCase):

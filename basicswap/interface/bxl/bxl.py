@@ -6,7 +6,7 @@
 
 from basicswap.chainparams import Coins
 from basicswap.interface.btc.btc import BTCInterface
-from basicswap.interface.bxl.difficulty import HeaderRules
+from basicswap.interface.bxl.difficulty import EASED_HEIGHT, HeaderRules
 from basicswap.interface.electrum_blockchain import HeaderNet
 
 KNOWN_HASHES = {
@@ -41,5 +41,8 @@ class BXLInterface(BTCInterface):
             max_target=0,
             first_target=0,
             target_timespan=0,
-            rules=HeaderRules(known_hashes=KNOWN_HASHES),
+            rules=HeaderRules(
+                known_hashes=KNOWN_HASHES,
+                eased_height=EASED_HEIGHT if self._network == "mainnet" else None,
+            ),
         )

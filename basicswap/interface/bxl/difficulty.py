@@ -37,6 +37,7 @@ MEDIAN_WINDOW = 11
 
 RANDOMX_HALF_LIFE = 600
 RANDOMX_WINDOW = 60
+EASED_HEIGHT = 10300
 
 to_target = Blockchain.bits_to_target
 to_bits = Blockchain.target_to_bits
@@ -85,6 +86,8 @@ class HeaderRules:
         asert_height: int = 2100,
         hard_height: int = 10000,
         hard_limit_bits: int = 0x1A01AD7D,
+        eased_height: int | None = EASED_HEIGHT,
+        eased_limit_bits: int | None = 0x1B00A7C5,
         randomx_height: int = 10100,
         randomx_limit_bits: int = 0x1F080000,
         known_hashes: dict | None = None,
@@ -95,6 +98,8 @@ class HeaderRules:
         self.asert_height = asert_height
         self.hard_height = hard_height
         self.hard_limit_bits = hard_limit_bits
+        self.eased_height = eased_height
+        self.eased_limit_bits = eased_limit_bits
         self.randomx_height = randomx_height
         self.randomx_limit_bits = randomx_limit_bits
         self.known_hashes = {} if known_hashes is None else known_hashes
@@ -110,6 +115,17 @@ class HeaderRules:
         if self.is_randomx(header):
             return 0
         return 2**256 // (to_target(header["bits"]) + 1)
+
+    def sha_limit_bits(self, height: int) -> int:
+        if (
+            self.eased_height is not None
+            and self.eased_limit_bits is not None
+            and height >= self.eased_height
+        ):
+            return self.eased_limit_bits
+        if height >= self.hard_height:
+            return self.hard_limit_bits
+        return self.pow_limit_bits
 
     def next_bits(self, header_at, height: int, timestamp: int, randomx: bool) -> int:
         """Bits the block at height needs if it has this timestamp."""
@@ -128,9 +144,7 @@ class HeaderRules:
             return self._lwma_bits(get, height)
 
         parent = get(height - 1)
-        limit = self.pow_limit_bits
-        if height >= self.hard_height:
-            limit = self.hard_limit_bits
+        limit = self.sha_limit_bits(height)
         if height > self.hard_height:
             anchor_height = height - 2
             anchor_bits = parent["bits"]
@@ -178,7 +192,7 @@ class HeaderRules:
 
         parent_height, parent = last_sha256d(height - 1)
         _, before = last_sha256d(parent_height - 1)
-        limit = self.hard_limit_bits
+        limit = self.sha_limit_bits(height)
         late = parent["timestamp"] - before["timestamp"] - SPACING
         bits = aserti3_2d(parent["bits"], late, HALF_LIFE, limit)
         bits = capped(bits, parent["bits"], limit)
