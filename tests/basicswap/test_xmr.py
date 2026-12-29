@@ -34,6 +34,7 @@ from basicswap.basicswap import (
 )
 from basicswap.basicswap_util import (
     TxLockTypes,
+    TxTypes,
     EventLogTypes,
     MessageTypes,
     XmrSplitMsgTypes,
@@ -1801,11 +1802,9 @@ class Test(BaseTest):
 
         assert compare_bid_states(offerer_states, self.states_offerer[1]) is True
 
-    def test_03_follower_recover_a_lock_tx(self):
-        logging.info("---------- Test PART to XMR follower recovers coin a lock tx")
+    def test_03_follower_nothing_locked(self):
+        logging.info("---------- Test PART to XMR follower locks nothing")
         swap_clients = self.swap_clients
-
-        swap_clients[1].ci(Coins.PART)._altruistic = False
 
         offer_id = swap_clients[0].postOffer(
             Coins.PART,
@@ -1851,7 +1850,7 @@ class Test(BaseTest):
             test_delay_event,
             swap_clients[1],
             bid_id,
-            BidStates.XMR_SWAP_FAILED_SWIPED,
+            BidStates.XMR_SWAP_FAILED_NOTHING_TO_RECOVER,
             wait_for=80,
             sent=True,
         )
@@ -1859,26 +1858,8 @@ class Test(BaseTest):
         wait_for_none_active(test_delay_event, 1800)
         wait_for_none_active(test_delay_event, 1801)
 
-        bid_id_hex = bid_id.hex()
-        path = f"bids/{bid_id_hex}/states"
-        bidder_states = read_json_api(1801, path)
-
-        bidder_states = [s for s in bidder_states if s[1] != "Bid Stalled (debug)"]
-        states_bidder_no_lock_b = [
-            s for s in self.states_bidder[2] if s != "Bid Scriptless coin locked"
-        ]
-        states_bidder_stalled_first = [
-            s
-            for s in states_bidder_no_lock_b
-            if s != "Bid Script pre-refund tx in chain"
-        ]
-        assert any(
-            [
-                compare_bid_states(bidder_states, self.states_bidder[2]),
-                compare_bid_states(bidder_states, states_bidder_no_lock_b),
-                compare_bid_states(bidder_states, states_bidder_stalled_first),
-            ]
-        )
+        bid, _ = swap_clients[1].getXmrBid(bid_id)
+        assert TxTypes.XMR_SWAP_A_LOCK_REFUND_SWIPE not in bid.txns
 
     def test_03b_follower_recover_a_lock_tx_with_mercy(self):
         logging.info(

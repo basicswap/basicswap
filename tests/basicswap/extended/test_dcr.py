@@ -631,12 +631,16 @@ def run_test_ads_swipe_refund(
         test_delay_event, swap_clients[id_offerer], bid_id, BidStates.BID_RECEIVED
     )
 
-    swap_clients[id_follower].setBidDebugInd(
-        bid_id, DebugTypes.BID_STOP_AFTER_COIN_A_LOCK
-    )
     swap_clients[id_leader].setBidDebugInd(
         bid_id, DebugTypes.BID_DONT_SPEND_COIN_A_LOCK_REFUND
     )
+    swap_clients[id_leader].setBidDebugInd(
+        bid_id, DebugTypes.DONT_RELEASE_COIN_A_LOCK, False
+    )
+    for swap_client in (swap_clients[id_leader], swap_clients[id_follower]):
+        swap_client.setBidDebugInd(
+            bid_id, DebugTypes.WAIT_FOR_COIN_B_LOCK_BEFORE_PREREFUND, False
+        )
 
     swap_clients[id_offerer].acceptBid(bid_id)
 
