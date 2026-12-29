@@ -62,10 +62,10 @@ from basicswap import multibid
 from basicswap.network.util import getMsgPubkey
 from . import ProtocolInterface
 
-PROTOCOL_VERSION_EVM_XMR = 2
+PROTOCOL_VERSION_EVM_XMR = 3
 # Peers at this version or later read smsg 2.3
 PROTOCOL_VERSION_EVM_XMR_HEADER_SIGNED = 2
-MINPROTO_VERSION_EVM_XMR = 1
+MINPROTO_VERSION_EVM_XMR = 3
 MIN_LOCK_SECONDS = 4 * 60 * 60
 
 
