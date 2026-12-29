@@ -54,7 +54,7 @@ from .ui.util import (
 )
 from .ui.page_offers import postNewOffer
 from .protocols.xmr_swap_1 import recoverNoScriptTxnWithKey, getChainBSplitKey
-from .bidplanner import FILL_RECEIVE, FILL_SPEND
+from .bidplanner import AUTO_ACCEPT_KNOWN_ONLY, FILL_RECEIVE, FILL_SPEND
 from .multibid import (
     ANCHOR_MARKET,
     DEFAULT_BID_VALID_SECONDS,
@@ -65,6 +65,7 @@ from .multibid import (
     MIN_LEG_TIMEOUT_SECONDS,
     NEW_ADDRESS,
     describePlan,
+    knownToMakers,
     ownBidderLimits,
     placeMultiBid,
     planMultiBid,
@@ -526,9 +527,9 @@ def js_offers(self, url_split, post_string, is_json, sent=False) -> bytes:
     with swap_client.readDB() as cursor:
         offers = swap_client.listOffers(sent, filters)
         makers = {} if sent else active_makers_history(cursor, swap_client.getTime())
-        bidder_limits = ownBidderLimits(
-            swap_client, [o for o in offers if not o.was_sent]
-        )
+        received = [o for o in offers if not o.was_sent]
+        bidder_limits = ownBidderLimits(swap_client, received)
+        known_to_makers = knownToMakers(swap_client, received)
         for o in offers:
             ci_from = swap_client.ci(o.coin_from)
             ci_to = swap_client.ci(o.coin_to)
@@ -561,6 +562,11 @@ def js_offers(self, url_split, post_string, is_json, sent=False) -> bytes:
                 "message_nets": o.message_nets,
             }
             offer_data["auto_accept_type"] = getattr(o, "auto_accept_type", 0)
+            offer_data["needs_manual_accept"] = (
+                not o.was_sent
+                and offer_data["auto_accept_type"] == AUTO_ACCEPT_KNOWN_ONLY
+                and o.addr_from not in known_to_makers
+            )
             if not o.was_sent and o.addr_from in makers:
                 offer_data["maker_active_for"], offer_data["maker_days_active"] = (
                     makers[o.addr_from]
