@@ -33,6 +33,24 @@ DONATION_ADDRESSES = {
 }
 
 
+def can_offer_eth_bridge(swap_client, ci, wallet) -> bool:
+    # Mainnet instances can point to test chains. Check the actual chain and
+    # the current account after the cached deposit address has been refreshed.
+    address = wallet.get("deposit_address")
+    return (
+        ci.coin_type() == Coins.ETH
+        and swap_client.chain == "mainnet"
+        and not getattr(swap_client, "use_tor_proxy", False)
+        and wallet.get("locked") is False
+        and wallet.get("expected_seed") is True
+        and wallet.get("updating") is False
+        and ci.onMainnetChain()
+        and isinstance(address, str)
+        and ci.isValidAddress(address)
+        and ci.isAddressMine(address)
+    )
+
+
 def format_wallet_data(swap_client, ci, w):
     coin_id = ci.coin_type()
     connection_type = swap_client.coin_clients.get(coin_id, {}).get(
@@ -598,6 +616,9 @@ def page_wallet(self, url_split, post_string):
             wallet_data["utxo_groups"] = utxo_groups
 
         checkAddressesOwned(swap_client, ci, wallet_data)
+        wallet_data["offer_eth_bridge"] = can_offer_eth_bridge(
+            swap_client, ci, wallet_data
+        )
 
     donation_info = None
     ticker = wallet_data.get("ticker", "").upper()
