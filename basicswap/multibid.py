@@ -16,6 +16,7 @@ from typing import Callable, List, Optional
 from .basicswap_util import (
     AutomationOverrideOptions,
     BidStates,
+    bidderLimit,
     knownIdentityRefusal,
     PRICE_TRADING_MAX_AGE,
     SwapTypes,
@@ -23,6 +24,7 @@ from .basicswap_util import (
 )
 from .bidplanner import (
     apply_limit,
+    AUTO_ACCEPT_KNOWN_ONLY,
     classify_offers,
     compute_limit_rate,
     Excluded,
@@ -506,9 +508,11 @@ def getMarketRate(swap_client, coin_from, coin_to) -> Optional[int]:
 
 
 def knownToMakers(swap_client, offers) -> frozenset:
-    """Maker addresses that would treat this node as a known bidder."""
+    """Maker addresses whose known-bidders-only offers would auto-accept this node's bids."""
     rv = set()
-    for addr in {o.addr_from for o in offers}:
+    for addr in {
+        o.addr_from for o in offers if o.auto_accept_type == AUTO_ACCEPT_KNOWN_ONLY
+    }:
         identity = swap_client.getIdentity(addr)
         # The maker's sent counts for our bid address mirror our recv counts for it.
         if identity is not None and (
@@ -554,6 +558,14 @@ def makerRefusals(swap_client, offers, min_maker_age: int) -> dict:
         {o.offer_id: REASON_MAKER_FAILED for o in offers if o.addr_from in failed}
     )
     return rv
+
+
+def ownBidderLimits(swap_client, offers) -> dict:
+    """offer_id: the most of each offer the maker would auto-accept from this node."""
+    standings = {
+        addr: swap_client.getOwnStanding(addr) for addr in {o.addr_from for o in offers}
+    }
+    return {o.offer_id: bidderLimit(o, standings[o.addr_from]) for o in offers}
 
 
 def lockTooShort(swap_client, coin_from, coin_to, offers) -> frozenset:
@@ -620,6 +632,7 @@ def planMultiBid(
         offers,
         require_auto_accept=True,
         known_to_makers=knownToMakers(swap_client, offers),
+        bidder_limits=ownBidderLimits(swap_client, offers),
         lock_too_short=lockTooShort(swap_client, coin_from, coin_to, offers),
         maker_refusals=makerRefusals(
             swap_client,

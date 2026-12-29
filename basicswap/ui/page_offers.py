@@ -43,7 +43,7 @@ from basicswap.basicswap_util import (
 from basicswap.chainparams import (
     Coins,
 )
-from basicswap.multibid import knownToMakers
+from basicswap.multibid import ownBidderLimits
 from basicswap.protocols import evm_xmr_swap_1
 from basicswap.offer_tracking import (
     OfferTrackingModes,
@@ -1004,10 +1004,11 @@ def page_offer(self, url_split: list[str], post_string: str) -> bytes:
     amount_to: int = offer.amount_to
     if amount_to is None:
         amount_to = (offer.amount_from * offer.rate) // ci_from.COIN()
-    bidder_known: bool = offer.was_sent or offer.addr_from in knownToMakers(
-        swap_client, [offer]
+    bidder_max_amount: int = (
+        offer.amount_from
+        if offer.was_sent
+        else ownBidderLimits(swap_client, [offer])[offer.offer_id]
     )
-    bidder_max_amount: int = offer.amount_from if bidder_known else newcomerLimit(offer)
     now: int = swap_client.getTime()
     data = {
         "tla_from": ci_from.ticker(),
@@ -1028,7 +1029,6 @@ def page_offer(self, url_split: list[str], post_string: str) -> bytes:
         "bidder_max_to": ci_to.format_amount(
             (bidder_max_amount * offer.rate) // ci_from.COIN()
         ),
-        "bidder_known": bidder_known,
         "rate": ci_to.format_amount(offer.rate),
         "lock_type": getLockName(offer.lock_type),
         "lock_value": offer.lock_value,

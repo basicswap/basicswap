@@ -116,7 +116,7 @@
      {% endif %}
     </div>
     {% if not data.sent and data.bidder_max_from != data.amt_from %}
-    <div class="text-sm text-gray-500 dark:text-gray-300">Your limit as a new bidder with this maker, of {{ data.amt_from }} {{ data.tla_from }} offered.</div>
+    <div class="text-sm text-gray-500 dark:text-gray-300">Your limit with this maker, of {{ data.amt_from }} {{ data.tla_from }} offered.</div>
     {% endif %}
 
     <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -146,7 +146,7 @@
       <dt class="text-gray-500 dark:text-gray-300">Refund lock</dt><dd class="col-span-2 text-gray-900 dark:text-white">{{ data.lock_value }}{{ data.lock_value_hr }}{% if data.swap_type == 'Contract Escrow' %} per window, three windows{% endif %} <span class="text-gray-500 dark:text-gray-300">({{ data.lock_type }})</span></dd>
       <dt class="text-gray-500 dark:text-gray-300" title="Smallest amount a bid can take">Minimum</dt><dd class="col-span-2 text-gray-900 dark:text-white">{% if data.amount_negotiable %}{{ data.amt_bid_min }}{% else %}{{ data.amt_from }}{% endif %} {{ data.tla_from }}</dd>
       {% if data.public_max_limits %}
-      <dt class="text-gray-500 dark:text-gray-300" title="Most a bidder who hasn't completed a swap with this maker can take">New bidder limit</dt><dd class="col-span-2 text-gray-900 dark:text-white">{{ data.public_max }} {{ data.tla_from }} <span class="text-gray-500 dark:text-gray-300">(the whole amount once you've completed a swap with this maker)</span></dd>
+      <dt class="text-gray-500 dark:text-gray-300" title="Most a newcomer to this maker can take. Increases linearly with completed swaps and decreases with failed ones">Newcomer limit</dt><dd class="col-span-2 text-gray-900 dark:text-white">{{ data.public_max }} {{ data.tla_from }}</dd>
       {% endif %}
       <dt class="text-gray-500 dark:text-gray-300" title="If bids can be sent with a different rate">Rate</dt><dd class="col-span-2 text-gray-900 dark:text-white">{% if data.rate_negotiable %}Negotiable{% else %}Fixed by the offerer{% endif %}</dd>
       <dt class="text-gray-500 dark:text-gray-300">Bid acceptance</dt>
@@ -271,7 +271,7 @@
       <div class="absolute inset-y-0 right-3 flex items-center pointer-events-none text-sm font-semibold text-gray-500 dark:text-gray-300">{{ data.tla_from }}</div>
      </div>
      <div class="mt-1 text-xs text-gray-500 dark:text-gray-300">
-      Max {{ data.bidder_max_from }} {{ data.tla_from }}{% if data.bidder_max_from != data.amt_from %} (your new bidder limit){% endif %}{% if data.amount_negotiable == true %}, min {{ data.amt_bid_min }}{% endif %}.
+      Max {{ data.bidder_max_from }} {{ data.tla_from }}{% if data.bidder_max_from != data.amt_from %} (your limit with this maker){% endif %}{% if data.amount_negotiable == true %}, min {{ data.amt_bid_min }}{% endif %}.
       {% if data.xmr_type == true %}Excluding an estimated <span class="font-semibold">{{ data.amt_from_lock_spend_tx_fee }} {{ data.tla_from }}</span> in tx fees.{% else %}Excluding a tx fee.{% endif %}
      </div>
     </div>

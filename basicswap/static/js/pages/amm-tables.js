@@ -1578,6 +1578,7 @@ const AmmTablesManager = (function() {
                 ['Revoke on rate drift', revokeDrift === '' ? 'auto' : `${revokeDrift}%`],
                 ['Offer size increment', el('offer-amount-step').value.trim()],
                 ['Min swap amount', el('offer-min-swap-amount').value.trim()],
+                ['Newcomer limit', el('offer-public-max-amount').value.trim() || 'whole offer'],
                 ['Minimum balance', `${el('offer-min-coin-from-amt').value.trim() || '0'} ${coinFrom}`],
                 ['Valid for', `${el('offer-valid-seconds').value.trim()} seconds`],
                 ...(el('offer-lock-field').classList.contains('hidden')
@@ -1893,6 +1894,12 @@ const AmmTablesManager = (function() {
         }
 
         if (type === 'offer') {
+            const publicMaxAmount = value('offer-public-max-amount');
+            if (publicMaxAmount) {
+                item.public_max_amount = parseFloat(publicMaxAmount);
+            } else {
+                delete item.public_max_amount;
+            }
             item.minrate = parseFloat(value('amm-rate'));
             item.ratetweakpercent = parseFloat(value('offer-ratetweakpercent') || '0');
             const revokeDriftPercent = value('offer-revoke-drift-percent');
@@ -2195,6 +2202,7 @@ const AmmTablesManager = (function() {
                 const coinMin = window.AmmTemplateValidation.coinMinAmount(item.coin_from) || '';
                 document.getElementById('edit-offer-min-swap-amount').value = item.min_swap_amount || coinMin;
                 document.getElementById('edit-offer-amount-step').value = item.amount_step || coinMin;
+                document.getElementById('edit-offer-public-max-amount').value = item.public_max_amount || '';
                 document.getElementById('edit-offer-lock-hours').value = item.lock_hours || '4';
                 const editAutomationStrategyElement = document.getElementById('edit-offer-automation-strategy');
                 if (editAutomationStrategyElement) {

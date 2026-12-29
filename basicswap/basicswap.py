@@ -42,6 +42,7 @@ from .basicswap_util import (
     disableCoinSettings,
     enableCoinSettings,
     EventLogTypes,
+    failed_swap_states,
     get_api_key_setting,
     getLastBidState,
     getVoutByAddress,
@@ -49,6 +50,7 @@ from .basicswap_util import (
     inactive_states,
     isActiveBidState,
     KeyTypes,
+    bidderLimit,
     knownIdentityRefusal,
     MessageNetworks,
     MessageTypes,
@@ -63,7 +65,6 @@ from .basicswap_util import (
     TxTypes,
     VisibilityOverrideOptions,
     XmrSplitMsgTypes,
-    newcomerLimit,
 )
 from .chainparams import (
     electrum_coins,
@@ -3681,13 +3682,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 else:
                     old_value = zeroIfNone(identity_stats.num_sent_bids_successful)
                     identity_stats.num_sent_bids_successful = old_value + 1
-            elif bid.state in (
-                BidStates.BID_ERROR,
-                BidStates.XMR_SWAP_FAILED_REFUNDED,
-                BidStates.XMR_SWAP_FAILED_SWIPED,
-                BidStates.XMR_SWAP_FAILED,
-                BidStates.XMR_SWAP_FAILED_NOTHING_TO_RECOVER,
-            ):
+            elif bid.state in failed_swap_states:
                 if is_offer_creator:
                     old_value = zeroIfNone(identity_stats.num_recv_bids_failed)
                     identity_stats.num_recv_bids_failed = old_value + 1
@@ -3953,14 +3948,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 pass  # No prevouts are locked
 
             # Update identity stats
-            if bid.state in (
-                BidStates.BID_ERROR,
-                BidStates.XMR_SWAP_FAILED_REFUNDED,
-                BidStates.XMR_SWAP_FAILED_SWIPED,
-                BidStates.XMR_SWAP_FAILED,
-                BidStates.XMR_SWAP_FAILED_NOTHING_TO_RECOVER,
-                BidStates.SWAP_COMPLETED,
-            ):
+            if bid.state in failed_swap_states + (BidStates.SWAP_COMPLETED,):
                 self.updateIdentityBidState(use_cursor, bid)
 
         finally:
@@ -13291,38 +13279,84 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             reverse_bid=self.is_reverse_ads_bid(offer.coin_from, offer.coin_to),
         )
 
-    def knownIdentityRefusalReason(self, identity_stats) -> str | None:
-        if not identity_stats:
-            return "Unknown bidder"
-        if (
-            identity_stats.automation_override
-            == AutomationOverrideOptions.ALWAYS_ACCEPT
-        ):
-            return None
-        return knownIdentityRefusal(
-            zeroIfNone(identity_stats.num_sent_bids_successful)
-            + zeroIfNone(identity_stats.num_recv_bids_successful),
-            zeroIfNone(identity_stats.num_sent_bids_failed)
-            + zeroIfNone(identity_stats.num_recv_bids_failed),
-        )
+    def evaluateKnownIdentityForAutoAccept(self, strategy, identity_stats) -> bool:
+        if identity_stats:
+            if (
+                identity_stats.automation_override
+                == AutomationOverrideOptions.NEVER_ACCEPT
+            ):
+                raise AutomationConstraint("From address is marked never accept")
+            if (
+                identity_stats.automation_override
+                == AutomationOverrideOptions.ALWAYS_ACCEPT
+            ):
+                return True
 
-    def evaluateKnownIdentityForAutoAccept(
-        self, strategy, offer, bid_amount: int, identity_stats
-    ) -> bool:
-        if (
-            identity_stats
-            and identity_stats.automation_override
-            == AutomationOverrideOptions.NEVER_ACCEPT
-        ):
-            raise AutomationConstraint("From address is marked never accept")
-        refusal = self.knownIdentityRefusalReason(identity_stats)
-        if refusal and strategy.only_known_identities:
-            raise AutomationConstraint(refusal)
-        if refusal and bid_amount > newcomerLimit(offer):
-            raise AutomationConstraint(
-                f"Bid over the new bidder limit ({refusal.lower()})"
+        if strategy.only_known_identities:
+            if not identity_stats:
+                raise AutomationConstraint("Unknown bidder")
+
+            # TODO: More options
+            refusal = knownIdentityRefusal(
+                zeroIfNone(identity_stats.num_sent_bids_successful)
+                + zeroIfNone(identity_stats.num_recv_bids_successful),
+                zeroIfNone(identity_stats.num_sent_bids_failed)
+                + zeroIfNone(identity_stats.num_recv_bids_failed),
             )
+            if refusal:
+                raise AutomationConstraint(refusal)
         return True
+
+    def getStandingUnits(
+        self, cursor, key: str, where: str, params: dict
+    ) -> dict[str, tuple[float, float]]:
+        """Units completed and failed per key, each swap counted in units of its
+        offer's newcomer limit, one per swap for offers from before the limit existed.
+        """
+        rows = cursor.execute(
+            f"""SELECT {key}, CASE WHEN o.bid_reversed THEN b.amount_to ELSE b.amount END,
+                       o.public_max_amount, b.state
+                FROM bids AS b JOIN offers AS o ON o.offer_id = b.offer_id
+                WHERE {where}""",
+            params,
+        ).fetchall()
+        rv: dict[str, tuple[float, float]] = {}
+        for k, amount, public_max_amount, state in rows:
+            units: float = amount / public_max_amount if public_max_amount else 1.0
+            completed, failed = rv.get(k, (0.0, 0.0))
+            if state == BidStates.SWAP_COMPLETED:
+                completed += units
+            elif state in failed_swap_states:
+                failed += units
+            rv[k] = (completed, failed)
+        return rv
+
+    def getBidderStanding(self, cursor, bid_addr: str) -> float:
+        """The bidder's standing across all of our offer addresses."""
+        completed, failed = self.getStandingUnits(
+            cursor,
+            "b.bid_addr",
+            "o.was_sent = 1 AND b.bid_addr = :bid_addr",
+            {"bid_addr": bid_addr},
+        ).get(bid_addr, (0.0, 0.0))
+        return max(completed - failed, 0.0)
+
+    def getOwnStanding(self, offer_addr: str) -> float:
+        """Our standing with the maker at offer_addr, as its node counts it."""
+        bid_addr = self.getBidAddressForMaker(offer_addr)
+        if bid_addr is None:
+            return 0.0
+        cursor = self.openDB()
+        try:
+            completed, failed = self.getStandingUnits(
+                cursor,
+                "b.bid_addr",
+                "o.addr_from = :offer_addr AND b.bid_addr = :bid_addr",
+                {"offer_addr": offer_addr, "bid_addr": bid_addr},
+            ).get(bid_addr, (0.0, 0.0))
+            return max(completed - failed, 0.0)
+        finally:
+            self.closeDB(cursor, commit=False)
 
     def offerMarketDrift(
         self, offer, bid, max_age: int = PRICE_TRADING_MAX_AGE
@@ -13737,9 +13771,19 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             identity_stats = self.queryOne(
                 KnownIdentity, use_cursor, {"address": bid.bid_addr}
             )
-            self.evaluateKnownIdentityForAutoAccept(
-                strategy, offer, bid_amount, identity_stats
-            )
+            self.evaluateKnownIdentityForAutoAccept(strategy, identity_stats)
+            if not (
+                identity_stats
+                and identity_stats.automation_override
+                == AutomationOverrideOptions.ALWAYS_ACCEPT
+            ):
+                bidder_limit: int = bidderLimit(
+                    offer, self.getBidderStanding(use_cursor, bid.bid_addr)
+                )
+                if bid_amount > bidder_limit:
+                    raise AutomationConstraint(
+                        f"Bid over the bidder's limit of {self.ci(offer.coin_from).format_amount(bidder_limit)}"
+                    )
 
             try:
                 self.checkCoinsReady(offer.coin_from, offer.coin_to)

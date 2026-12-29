@@ -65,7 +65,7 @@ from .multibid import (
     MIN_LEG_TIMEOUT_SECONDS,
     NEW_ADDRESS,
     describePlan,
-    knownToMakers,
+    ownBidderLimits,
     placeMultiBid,
     planMultiBid,
     PLAN_ID_LENGTH,
@@ -526,17 +526,13 @@ def js_offers(self, url_split, post_string, is_json, sent=False) -> bytes:
     with swap_client.readDB() as cursor:
         offers = swap_client.listOffers(sent, filters)
         makers = {} if sent else active_makers_history(cursor, swap_client.getTime())
-        known_to_makers = knownToMakers(
+        bidder_limits = ownBidderLimits(
             swap_client, [o for o in offers if not o.was_sent]
         )
         for o in offers:
             ci_from = swap_client.ci(o.coin_from)
             ci_to = swap_client.ci(o.coin_to)
-            bidder_max_amount: int = (
-                o.amount_from
-                if o.was_sent or o.addr_from in known_to_makers
-                else newcomerLimit(o)
-            )
+            bidder_max_amount: int = bidder_limits.get(o.offer_id, o.amount_from)
             offer_data = {
                 "swap_type": o.swap_type,
                 "addr_from": o.addr_from,

@@ -44,7 +44,7 @@ Create offers
             "swap_type": Type of swap, defaults to "adaptor_sig"
             "lock_hours": Contract lock period in hours for EVM and secret hash swaps. One of 4, 8, 12 or 24 (default: 4). Adaptor-sig swaps use the standard lock for the coin pair.
             "min_swap_amount": Sets "amt_bid_min" on the offer, minimum purchase quantity when offer amount is variable.
-            "public_max_amount": Most a newcomer can take on auto-accept (default: the whole offer).
+            "public_max_amount": Most a newcomer can take on auto-accept, increasing linearly with completed swaps and decreasing with failed ones (default: the whole offer).
             "revoke_drift_percent": Revoke and repost a live offer when its rate differs from the current template rate by more than this percent (minimum 0.5), 0 disables (default: the larger of "ratetweakpercent" and 1, or 0 for "static", "only" and "minrate" rate modes).
         },
         ...

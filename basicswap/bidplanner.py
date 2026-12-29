@@ -107,6 +107,7 @@ def classify_offers(
     limit_rate: Optional[int] = None,
     require_auto_accept: bool = True,
     known_to_makers: frozenset = frozenset(),
+    bidder_limits: dict = {},
     lock_too_short: frozenset = frozenset(),
     maker_refusals: Optional[Dict[bytes, str]] = None,
     allow_own_offers: bool = False,
@@ -159,9 +160,10 @@ def classify_offers(
             drop(maker_refusals[offer.offer_id])
             continue
 
-        if require_auto_accept and offer.addr_from not in known_to_makers:
-            public_max_amount = int(getattr(offer, "public_max_amount", max_amount))
-            max_amount = min(max_amount, public_max_amount)
+        if require_auto_accept:
+            max_amount = min(
+                max_amount, int(bidder_limits.get(offer.offer_id, max_amount))
+            )
 
         if offer.offer_id in lock_too_short:
             drop(REASON_LOCK_TOO_SHORT)

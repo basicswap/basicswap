@@ -42,12 +42,8 @@ class FakeOffer:
         active_ind: int = 1,
         was_sent: bool = False,
         expire_at: int = 2_000_000_000,
-        public_max_amount: float = None,
     ):
         self.offer_id = offer_id
-        self.public_max_amount = coin(
-            amount_from if public_max_amount is None else public_max_amount
-        )
         self.addr_from = "maker"
         self.amount_from = coin(amount_from)
         self.rate = coin(rate)
@@ -238,13 +234,11 @@ class TestSelectCandidates(unittest.TestCase):
         candidates = classify_offers(offers, known_to_makers=frozenset({"maker"}))[0]
         self.assertEqual([c.offer_id for c in candidates], [b"known"])
 
-    def test_new_bidder_limit_caps_offers_from_makers_that_dont_know_us(self):
-        offers = [FakeOffer(b"capped", 10, 0.40, public_max_amount=2)]
+    def test_bidder_limit_caps_auto_accept_legs(self):
+        offers = [FakeOffer(b"capped", 10, 0.40)]
 
-        candidates = classify_offers(offers)[0]
+        candidates = classify_offers(offers, bidder_limits={b"capped": coin(2)})[0]
         self.assertEqual([c.max_amount for c in candidates], [coin(2)])
-        candidates = classify_offers(offers, known_to_makers=frozenset({"maker"}))[0]
-        self.assertEqual([c.max_amount for c in candidates], [coin(10)])
 
     def test_a_thin_auto_accept_book_yields_a_worse_plan(self):
         offers = [

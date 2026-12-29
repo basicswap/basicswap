@@ -370,6 +370,12 @@ def strAutomationOverrideOption(option):
     return "Unknown"
 
 
+def bidderLimit(offer, standing: float) -> int:
+    """Most of an offer a bidder with this standing can take: the newcomer
+    limit once, plus once more per unit of standing."""
+    return min(offer.amount_from, int(newcomerLimit(offer) * (1 + standing)))
+
+
 def knownIdentityRefusal(num_successful: int, num_failed: int) -> str | None:
     if num_successful < 1:
         return "Bidder has too few successful swaps"
@@ -867,6 +873,14 @@ inactive_states = [
     BidStates.XMR_SWAP_FAILED_SWIPED_MERCY_UNUSED,
     BidStates.XMR_SWAP_FAILED_NOTHING_TO_RECOVER,
 ]
+
+# Counted as a failed swap in a known identity's record
+failed_swap_states = (
+    BidStates.XMR_SWAP_FAILED_REFUNDED,
+    BidStates.XMR_SWAP_FAILED_SWIPED,
+    BidStates.XMR_SWAP_FAILED,
+    BidStates.XMR_SWAP_FAILED_NOTHING_TO_RECOVER,
+)
 
 
 def canAcceptBidState(state):
