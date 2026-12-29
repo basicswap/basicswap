@@ -157,6 +157,7 @@ class OfferMessage(NonProtobufClass):
         22: ("contract_address", NPBW_BYTES, NPBF_STR),  # EVM_XMR_SWAP only
         23: ("ticker_from", NPBW_BYTES, NPBF_STR),
         24: ("ticker_to", NPBW_BYTES, NPBF_STR),
+        25: ("public_max_amount", NPBW_INT, 0),
     }
 
 

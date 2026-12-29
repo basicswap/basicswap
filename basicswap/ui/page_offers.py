@@ -38,10 +38,12 @@ from basicswap.basicswap_util import (
     strSwapType,
     TxLockTypes,
     strOfferState,
+    newcomerLimit,
 )
 from basicswap.chainparams import (
     Coins,
 )
+from basicswap.multibid import knownToMakers
 from basicswap.protocols import evm_xmr_swap_1
 from basicswap.offer_tracking import (
     OfferTrackingModes,
@@ -143,6 +145,15 @@ def parseOfferFormData(swap_client, form_data, page_data, options={}):
                 errors.append("Minimum Purchase Quantity out of range")
     except Exception:
         errors.append("Minimum Purchase Quantity")
+
+    if get_data_entry_or(form_data, "amt_public_max", ""):
+        try:
+            page_data["amt_public_max"] = get_data_entry(form_data, "amt_public_max")
+            parsed_data["amt_public_max"] = inputAmount(
+                page_data["amt_public_max"], ci_from
+            )
+        except Exception:
+            errors.append("Newcomer limit")
 
     if have_data_entry(form_data, "offer_mode"):
         page_data["offer_mode"] = get_data_entry(form_data, "offer_mode")
@@ -433,6 +444,8 @@ def postNewOfferFromParsed(swap_client, parsed_data):
     if "addr_to" in parsed_data:
         extra_options["addr_send_to"] = parsed_data["addr_to"]
 
+    if "amt_public_max" in parsed_data:
+        extra_options["public_max_amount"] = parsed_data["amt_public_max"]
     if parsed_data.get("amt_var", False):
         extra_options["amount_negotiable"] = parsed_data["amt_var"]
     if parsed_data.get("rate_var", False):
@@ -512,6 +525,7 @@ def offer_to_post_string(self, swap_client, offer_id):
         # 'fee_to_conf'
         "amt_from": ci_from.format_amount(offer.amount_from),
         "amt_bid_min": ci_from.format_amount(offer.min_bid_amount),
+        "amt_public_max": ci_from.format_amount(newcomerLimit(offer)),
         "rate": ci_to.format_amount(offer.rate),
         "amt_to": ci_to.format_amount(amount_to),
         "validhrs": offer.time_valid // (60 * 60),
@@ -990,6 +1004,10 @@ def page_offer(self, url_split: list[str], post_string: str) -> bytes:
     amount_to: int = offer.amount_to
     if amount_to is None:
         amount_to = (offer.amount_from * offer.rate) // ci_from.COIN()
+    bidder_known: bool = offer.was_sent or offer.addr_from in knownToMakers(
+        swap_client, [offer]
+    )
+    bidder_max_amount: int = offer.amount_from if bidder_known else newcomerLimit(offer)
     now: int = swap_client.getTime()
     data = {
         "tla_from": ci_from.ticker(),
@@ -1004,6 +1022,13 @@ def page_offer(self, url_split: list[str], post_string: str) -> bytes:
         "amt_from": ci_from.format_amount(offer.amount_from),
         "amt_to": ci_to.format_amount(amount_to),
         "amt_bid_min": ci_from.format_amount(offer.min_bid_amount),
+        "public_max": ci_from.format_amount(newcomerLimit(offer)),
+        "public_max_limits": newcomerLimit(offer) < offer.amount_from,
+        "bidder_max_from": ci_from.format_amount(bidder_max_amount),
+        "bidder_max_to": ci_to.format_amount(
+            (bidder_max_amount * offer.rate) // ci_from.COIN()
+        ),
+        "bidder_known": bidder_known,
         "rate": ci_to.format_amount(offer.rate),
         "lock_type": getLockName(offer.lock_type),
         "lock_value": offer.lock_value,

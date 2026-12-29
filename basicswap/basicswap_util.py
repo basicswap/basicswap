@@ -378,6 +378,11 @@ def knownIdentityRefusal(num_successful: int, num_failed: int) -> str | None:
     return None
 
 
+def newcomerLimit(offer) -> int:
+    # Offers stored before 0.20 have no limit
+    return offer.public_max_amount or offer.amount_from
+
+
 class VisibilityOverrideOptions(IntEnum):
     DEFAULT = 0
     HIDE = 1

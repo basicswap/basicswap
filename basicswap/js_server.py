@@ -28,6 +28,7 @@ from .basicswap_util import (
     strTxState,
     SwapTypes,
     NotificationTypes as NT,
+    newcomerLimit,
 )
 from .chainparams import (
     electrum_coins,
@@ -64,6 +65,7 @@ from .multibid import (
     MIN_LEG_TIMEOUT_SECONDS,
     NEW_ADDRESS,
     describePlan,
+    knownToMakers,
     placeMultiBid,
     planMultiBid,
     PLAN_ID_LENGTH,
@@ -524,9 +526,17 @@ def js_offers(self, url_split, post_string, is_json, sent=False) -> bytes:
     with swap_client.readDB() as cursor:
         offers = swap_client.listOffers(sent, filters)
         makers = {} if sent else active_makers_history(cursor, swap_client.getTime())
+        known_to_makers = knownToMakers(
+            swap_client, [o for o in offers if not o.was_sent]
+        )
         for o in offers:
             ci_from = swap_client.ci(o.coin_from)
             ci_to = swap_client.ci(o.coin_to)
+            bidder_max_amount: int = (
+                o.amount_from
+                if o.was_sent or o.addr_from in known_to_makers
+                else newcomerLimit(o)
+            )
             offer_data = {
                 "swap_type": o.swap_type,
                 "addr_from": o.addr_from,
@@ -536,12 +546,17 @@ def js_offers(self, url_split, post_string, is_json, sent=False) -> bytes:
                 "expire_at": o.expire_at,
                 "coin_from": ci_from.coin_name(),
                 "coin_to": ci_to.coin_name(),
-                "amount_from": ci_from.format_amount(o.amount_from),
+                "amount_from": ci_from.format_amount(bidder_max_amount),
                 "amount_to": ci_to.format_amount(
+                    (bidder_max_amount * o.rate) // ci_from.COIN()
+                ),
+                "offer_amount_from": ci_from.format_amount(o.amount_from),
+                "offer_amount_to": ci_to.format_amount(
                     (o.amount_from * o.rate) // ci_from.COIN()
                 ),
                 "rate": ci_to.format_amount(o.rate),
                 "min_bid_amount": ci_from.format_amount(o.min_bid_amount),
+                "public_max_amount": ci_from.format_amount(newcomerLimit(o)),
                 "is_expired": o.expire_at <= swap_client.getTime(),
                 "is_own_offer": o.was_sent,
                 "is_revoked": True if o.active_ind == 2 else False,

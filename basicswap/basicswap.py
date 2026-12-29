@@ -63,6 +63,7 @@ from .basicswap_util import (
     TxTypes,
     VisibilityOverrideOptions,
     XmrSplitMsgTypes,
+    newcomerLimit,
 )
 from .chainparams import (
     electrum_coins,
@@ -4401,11 +4402,26 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             self.closeDB(cursor)
 
     def validateOfferAmounts(
-        self, coin_from, coin_to, amount: int, amount_to: int, min_bid_amount: int
+        self,
+        coin_from,
+        coin_to,
+        amount: int,
+        amount_to: int,
+        min_bid_amount: int,
+        public_max_amount: int,
+        amount_negotiable: bool,
     ) -> None:
         ci_from = self.ci(coin_from)
         ci_to = self.ci(coin_to)
         ensure(amount >= min_bid_amount, "amount < min_bid_amount")
+        ensure(
+            min_bid_amount <= public_max_amount <= amount and public_max_amount > 0,
+            "public_max_amount must be between min_bid_amount and amount",
+        )
+        ensure(
+            amount_negotiable or public_max_amount == amount,
+            "public_max_amount must equal amount when the amount isn't negotiable",
+        )
         ensure(amount >= ci_from.min_amount(), "From amount below min value for chain")
         ensure(amount <= ci_from.max_amount(), "From amount above max value for chain")
 
@@ -4646,8 +4662,15 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         amount_to: int = extra_options.get(
             "amount_to", int((amount * rate) // ci_from.COIN())
         )
+        public_max_amount: int = int(extra_options.get("public_max_amount", amount))
         self.validateOfferAmounts(
-            coin_from_t, coin_to_t, amount, amount_to, min_bid_amount
+            coin_from_t,
+            coin_to_t,
+            amount,
+            amount_to,
+            min_bid_amount,
+            public_max_amount,
+            extra_options.get("amount_negotiable", False),
         )
         # Recalculate the rate so it will match the bid rate
         rate: int = ci_from.make_int(amount_to / amount, r=1)
@@ -4698,6 +4721,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             msg_buf.amount_from = int(amount)
             msg_buf.amount_to = int(amount_to)
             msg_buf.min_bid_amount = int(min_bid_amount)
+            msg_buf.public_max_amount = public_max_amount
 
             msg_buf.time_valid = valid_for_seconds
             msg_buf.lock_type = lock_type
@@ -4847,6 +4871,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 amount_to=msg_buf.amount_to,
                 rate=rate,
                 min_bid_amount=msg_buf.min_bid_amount,
+                public_max_amount=msg_buf.public_max_amount,
                 time_valid=msg_buf.time_valid,
                 lock_type=int(msg_buf.lock_type),
                 lock_value=msg_buf.lock_value,
@@ -12943,6 +12968,8 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             offer_data.amount_from,
             offer_data.amount_to,
             offer_data.min_bid_amount,
+            offer_data.public_max_amount,
+            offer_data.amount_negotiable,
         )
         self.validateOfferLockValue(
             offer_data.swap_type,
@@ -13062,6 +13089,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     lock_value=offer_data.lock_value,
                     swap_type=offer_data.swap_type,
                     amount_negotiable=offer_data.amount_negotiable,
+                    public_max_amount=offer_data.public_max_amount,
                     rate_negotiable=offer_data.rate_negotiable,
                     addr_to=msg["to"],
                     addr_from=msg["from"],
@@ -13263,32 +13291,37 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             reverse_bid=self.is_reverse_ads_bid(offer.coin_from, offer.coin_to),
         )
 
-    def evaluateKnownIdentityForAutoAccept(self, strategy, identity_stats) -> bool:
-        if identity_stats:
-            if (
-                identity_stats.automation_override
-                == AutomationOverrideOptions.NEVER_ACCEPT
-            ):
-                raise AutomationConstraint("From address is marked never accept")
-            if (
-                identity_stats.automation_override
-                == AutomationOverrideOptions.ALWAYS_ACCEPT
-            ):
-                return True
+    def knownIdentityRefusalReason(self, identity_stats) -> str | None:
+        if not identity_stats:
+            return "Unknown bidder"
+        if (
+            identity_stats.automation_override
+            == AutomationOverrideOptions.ALWAYS_ACCEPT
+        ):
+            return None
+        return knownIdentityRefusal(
+            zeroIfNone(identity_stats.num_sent_bids_successful)
+            + zeroIfNone(identity_stats.num_recv_bids_successful),
+            zeroIfNone(identity_stats.num_sent_bids_failed)
+            + zeroIfNone(identity_stats.num_recv_bids_failed),
+        )
 
-        if strategy.only_known_identities:
-            if not identity_stats:
-                raise AutomationConstraint("Unknown bidder")
-
-            # TODO: More options
-            refusal = knownIdentityRefusal(
-                zeroIfNone(identity_stats.num_sent_bids_successful)
-                + zeroIfNone(identity_stats.num_recv_bids_successful),
-                zeroIfNone(identity_stats.num_sent_bids_failed)
-                + zeroIfNone(identity_stats.num_recv_bids_failed),
+    def evaluateKnownIdentityForAutoAccept(
+        self, strategy, offer, bid_amount: int, identity_stats
+    ) -> bool:
+        if (
+            identity_stats
+            and identity_stats.automation_override
+            == AutomationOverrideOptions.NEVER_ACCEPT
+        ):
+            raise AutomationConstraint("From address is marked never accept")
+        refusal = self.knownIdentityRefusalReason(identity_stats)
+        if refusal and strategy.only_known_identities:
+            raise AutomationConstraint(refusal)
+        if refusal and bid_amount > newcomerLimit(offer):
+            raise AutomationConstraint(
+                f"Bid over the new bidder limit ({refusal.lower()})"
             )
-            if refusal:
-                raise AutomationConstraint(refusal)
         return True
 
     def offerMarketDrift(
@@ -13704,7 +13737,9 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             identity_stats = self.queryOne(
                 KnownIdentity, use_cursor, {"address": bid.bid_addr}
             )
-            self.evaluateKnownIdentityForAutoAccept(strategy, identity_stats)
+            self.evaluateKnownIdentityForAutoAccept(
+                strategy, offer, bid_amount, identity_stats
+            )
 
             try:
                 self.checkCoinsReady(offer.coin_from, offer.coin_to)

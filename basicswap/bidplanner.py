@@ -159,6 +159,10 @@ def classify_offers(
             drop(maker_refusals[offer.offer_id])
             continue
 
+        if require_auto_accept and offer.addr_from not in known_to_makers:
+            public_max_amount = int(getattr(offer, "public_max_amount", max_amount))
+            max_amount = min(max_amount, public_max_amount)
+
         if offer.offer_id in lock_too_short:
             drop(REASON_LOCK_TOO_SHORT)
             continue

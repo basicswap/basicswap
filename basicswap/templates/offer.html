@@ -104,7 +104,7 @@
      {% if data.sent %}
      {{ coin_side("You send up to", data.amt_from, data.tla_from, data.coin_from) }}
      {% else %}
-     {{ coin_side("You send up to", data.amt_to, data.tla_to, data.coin_to) }}
+     {{ coin_side("You send up to", data.bidder_max_to, data.tla_to, data.coin_to) }}
      {% endif %}
      <span class="flex items-center justify-center w-10 h-10 rounded-full bg-coolGray-100 dark:bg-gray-600 border border-gray-200 dark:border-gray-400 text-gray-500 dark:text-gray-300" aria-hidden="true">
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"></path><path d="M13 6l6 6-6 6"></path></svg>
@@ -112,9 +112,12 @@
      {% if data.sent %}
      {{ coin_side("You receive up to", data.amt_to, data.tla_to, data.coin_to) }}
      {% else %}
-     {{ coin_side("You receive up to", data.amt_from, data.tla_from, data.coin_from) }}
+     {{ coin_side("You receive up to", data.bidder_max_from, data.tla_from, data.coin_from) }}
      {% endif %}
     </div>
+    {% if not data.sent and data.bidder_max_from != data.amt_from %}
+    <div class="text-sm text-gray-500 dark:text-gray-300">Your limit as a new bidder with this maker, of {{ data.amt_from }} {{ data.tla_from }} offered.</div>
+    {% endif %}
 
     <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
      <div class="{{ sub_cls }}">
@@ -142,6 +145,9 @@
       <dt class="text-gray-500 dark:text-gray-300">Swap type</dt><dd class="col-span-2 text-gray-900 dark:text-white">{{ data.swap_type }}{% if data.reverse == true %} (Transposed){% endif %}</dd>
       <dt class="text-gray-500 dark:text-gray-300">Refund lock</dt><dd class="col-span-2 text-gray-900 dark:text-white">{{ data.lock_value }}{{ data.lock_value_hr }}{% if data.swap_type == 'Contract Escrow' %} per window, three windows{% endif %} <span class="text-gray-500 dark:text-gray-300">({{ data.lock_type }})</span></dd>
       <dt class="text-gray-500 dark:text-gray-300" title="Smallest amount a bid can take">Minimum</dt><dd class="col-span-2 text-gray-900 dark:text-white">{% if data.amount_negotiable %}{{ data.amt_bid_min }}{% else %}{{ data.amt_from }}{% endif %} {{ data.tla_from }}</dd>
+      {% if data.public_max_limits %}
+      <dt class="text-gray-500 dark:text-gray-300" title="Most a bidder who hasn't completed a swap with this maker can take">New bidder limit</dt><dd class="col-span-2 text-gray-900 dark:text-white">{{ data.public_max }} {{ data.tla_from }} <span class="text-gray-500 dark:text-gray-300">(the whole amount once you've completed a swap with this maker)</span></dd>
+      {% endif %}
       <dt class="text-gray-500 dark:text-gray-300" title="If bids can be sent with a different rate">Rate</dt><dd class="col-span-2 text-gray-900 dark:text-white">{% if data.rate_negotiable %}Negotiable{% else %}Fixed by the offerer{% endif %}</dd>
       <dt class="text-gray-500 dark:text-gray-300">Bid acceptance</dt>
       <dd class="col-span-2 text-gray-900 dark:text-white">
@@ -242,12 +248,12 @@
       <input type="text" class="{{ field_cls }} pr-20{% if data.amount_negotiable != true %} cursor-not-allowed{% endif %}"
              id="bid_amount_send" autocomplete="off" name="bid_amount_send" inputmode="decimal"
              {% if data.amount_negotiable == true %}value=""{% else %}value="{{ data.amt_to }}"{% endif %}
-             max="{{ data.amt_to }}"
-             {% if data.amount_negotiable == true %}haveamount="{{ data.coin_to_balance }}" exp="{{ data.coin_to_exp }}" onchange="validateMaxAmount(this, parseFloat('{{ data.amt_to }}')); updateBidParams('sending');"{% else %}disabled{% endif %}>
+             max="{{ data.bidder_max_to }}"
+             {% if data.amount_negotiable == true %}haveamount="{{ data.coin_to_balance }}" exp="{{ data.coin_to_exp }}" onchange="validateMaxAmount(this, parseFloat('{{ data.bidder_max_to }}')); updateBidParams('sending');"{% else %}disabled{% endif %}>
       <div class="absolute inset-y-0 right-3 flex items-center pointer-events-none text-sm font-semibold text-gray-500 dark:text-gray-300">{{ data.tla_to }}</div>
      </div>
      <div class="mt-1 flex flex-wrap items-center justify-between gap-2 text-xs text-gray-500 dark:text-gray-300">
-      <span>{% if data.amount_negotiable == true %}Max {{ data.amt_to }} {{ data.tla_to }} · balance {{ data.coin_to_balance }}{% else %}Amount not variable{% endif %}</span>
+      <span>{% if data.amount_negotiable == true %}Max {{ data.bidder_max_to }} {{ data.tla_to }} · balance {{ data.coin_to_balance }}{% else %}Amount not variable{% endif %}</span>
       {% if data.bid_can_subfee == true %}
       <label class="inline-flex items-center gap-2 text-sm text-gray-700 dark:text-gray-100"><input type="checkbox" name="subfee_bid" id="subfee_bid" value="sfb" onchange="updateBidParams('subfee');"><span>Subtract fee</span></label>
       {% endif %}
@@ -260,12 +266,12 @@
       <input type="text" class="{{ field_cls }} pr-20{% if data.amount_negotiable != true %} cursor-not-allowed{% endif %}"
              id="bid_amount" autocomplete="off" name="bid_amount" inputmode="decimal"
              {% if data.amount_negotiable == true %}value=""{% else %}value="{{ data.bid_amount }}"{% endif %}
-             max="{{ data.amt_from }}"
-             {% if data.amount_negotiable == true %}onchange="validateMaxAmount(this, parseFloat('{{ data.amt_from }}')); updateBidParams('receiving');"{% else %}disabled{% endif %}>
+             max="{{ data.bidder_max_from }}"
+             {% if data.amount_negotiable == true %}onchange="validateMaxAmount(this, parseFloat('{{ data.bidder_max_from }}')); updateBidParams('receiving');"{% else %}disabled{% endif %}>
       <div class="absolute inset-y-0 right-3 flex items-center pointer-events-none text-sm font-semibold text-gray-500 dark:text-gray-300">{{ data.tla_from }}</div>
      </div>
      <div class="mt-1 text-xs text-gray-500 dark:text-gray-300">
-      Max {{ data.amt_from }} {{ data.tla_from }}{% if data.amount_negotiable == true %}, min {{ data.amt_bid_min }}{% endif %}.
+      Max {{ data.bidder_max_from }} {{ data.tla_from }}{% if data.bidder_max_from != data.amt_from %} (your new bidder limit){% endif %}{% if data.amount_negotiable == true %}, min {{ data.amt_bid_min }}{% endif %}.
       {% if data.xmr_type == true %}Excluding an estimated <span class="font-semibold">{{ data.amt_from_lock_spend_tx_fee }} {{ data.tla_from }}</span> in tx fees.{% else %}Excluding a tx fee.{% endif %}
      </div>
     </div>
@@ -385,6 +391,10 @@
      <dt class="text-gray-500 dark:text-gray-300" title="Offer is revoked when the wallet balance would reach this floor">Wallet Reserve</dt>
      <dd class="col-span-2 text-gray-900 dark:text-white">{{ data.tracking_min_wallet_reserve }} {{ data.tracking_ticker }}</dd>
      {% endif %}
+     {% endif %}
+     {% if data.public_max_limits %}
+     <dt class="text-gray-500 dark:text-gray-300" title="Most a newcomer can take on auto-accept">Newcomer limit</dt>
+     <dd class="col-span-2 text-gray-900 dark:text-white">{{ data.public_max }} {{ data.tla_from }}</dd>
      {% endif %}
      <dt class="text-gray-500 dark:text-gray-300">Automation</dt>
      <dd class="col-span-2 text-gray-900 dark:text-white">{{ data.automation_strat_label or 'None' }}</dd>

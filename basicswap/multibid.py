@@ -23,7 +23,6 @@ from .basicswap_util import (
 )
 from .bidplanner import (
     apply_limit,
-    AUTO_ACCEPT_KNOWN_ONLY,
     classify_offers,
     compute_limit_rate,
     Excluded,
@@ -507,11 +506,9 @@ def getMarketRate(swap_client, coin_from, coin_to) -> Optional[int]:
 
 
 def knownToMakers(swap_client, offers) -> frozenset:
-    """Maker addresses whose known-bidders-only offers would auto-accept this node's bids."""
+    """Maker addresses that would treat this node as a known bidder."""
     rv = set()
-    for addr in {
-        o.addr_from for o in offers if o.auto_accept_type == AUTO_ACCEPT_KNOWN_ONLY
-    }:
+    for addr in {o.addr_from for o in offers}:
         identity = swap_client.getIdentity(addr)
         # The maker's sent counts for our bid address mirror our recv counts for it.
         if identity is not None and (
