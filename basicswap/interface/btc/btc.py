@@ -404,6 +404,7 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
         self.setConfTarget(coin_settings["conf_target"])
         self._use_segwit = coin_settings["use_segwit"]
         self._connection_type = coin_settings["connection_type"]
+        self._is_knots: bool = False
         self._expect_seedid_hex = None
         self._use_descriptors = coin_settings.get("use_descriptors", False)
         # Use hardened account indices to match existing wallet keys, only applies when use_descriptors is True
@@ -569,12 +570,37 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
             )
         return len(wallets)
 
+    def checkSwapChain(self) -> None:
+        # Upgrading an older Knots node moves it to the Blake2b chain while basicswap runs
+        if self._is_knots:
+            self.checkRPCChain(self.rpc)
+
+    def checkRPCChain(self, rpc) -> None:
+        # Knots from 29.4.1 follows the Blake2b fork, where Bitcoin's addresses and signatures stay valid
+        if self.coin_type() != Coins.BTC:
+            return
+        try:
+            info = rpc("getdeploymentinfo")
+        except RPCError as e:
+            # Not in Bitcoin Core before 23, which can't follow the fork
+            if e.message == "Method not found":
+                return
+            raise
+        ensure(
+            "blake2b" not in info,
+            "The Bitcoin node follows the Bitcoin Blake2b chain, not Bitcoin",
+        )
+
     def testDaemonRPC(self, with_wallet=True) -> None:
         if self._connection_type == "electrum":
             if self.useBackend():
                 self._backend.getBlockHeight()
                 return
             raise ValueError(f"No electrum backend available for {self.coin_name()}")
+        if not with_wallet and self.coin_type() == Coins.BTC:
+            self.checkRPCChain(self.rpc)
+            subversion: str = self.rpc("getnetworkinfo")["subversion"]
+            self._is_knots = "knots" in subversion.lower()
         self.rpc_wallet("getwalletinfo" if with_wallet else "getblockchaininfo")
 
     def getDaemonVersion(self):
