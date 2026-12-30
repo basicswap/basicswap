@@ -328,21 +328,17 @@ def fetchXbtLiveRates(
     swap_client, coins_list, currency_to, oldest_valid_update: int
 ) -> dict:
     ensure(currency_to == Fiat.USD, "xbt.live rates are USD only")
+    listed = [c for c in coins_list if getExchangeName(c, "xbt.live")]
+    if not listed:
+        return {}
     headers = {"User-Agent": "Mozilla/5.0", "Connection": "close"}
     data = json.loads(readPriceURL(swap_client, "https://xbt.live/api/price", headers))
     if not oldest_valid_update <= data["updated"] / 1000 <= time.time() + 60:
         swap_client.log.debug(f"Ignoring stale xbt.live rate: {data['updated']}")
         return {}
 
-    rates = {}
-    for coin_id in coins_list:
-        if getExchangeName(coin_id, "xbt.live"):
-            rates[coin_id] = (
-                data["price"],
-                data.get("stats24", {}).get("volUsd"),
-                None,
-            )
-    return rates
+    volume_24h = data.get("stats24", {}).get("volUsd")
+    return {coin_id: (data["price"], volume_24h, None) for coin_id in listed}
 
 
 oracle_fetchers = {

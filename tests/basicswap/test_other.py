@@ -11,6 +11,7 @@ import base64
 import collections
 import hashlib
 import itertools
+import json
 import logging
 import os
 import random
@@ -18,6 +19,7 @@ import secrets
 import tarfile
 import tempfile
 import threading
+import time
 import unittest
 
 from coincurve.ed25519 import ed25519_get_pubkey
@@ -357,6 +359,28 @@ class Test(unittest.TestCase):
         ltc.checkSwapChain()
         ltc.checkRPCChain(ltc.rpc)
         self.assertNotIn("getdeploymentinfo", asked)
+
+    def test_xbt_live_is_asked_only_for_its_coin(self):
+        from unittest import mock
+
+        from basicswap.chainparams import Fiat
+        from basicswap.oracles import fetchXbtLiveRates
+
+        now = int(time.time())
+        reply = {"price": 312.5, "updated": now * 1000, "stats24": {"volUsd": 9}}
+
+        def fetch(coins) -> dict:
+            return fetchXbtLiveRates(_FakeSwapClient(), coins, Fiat.USD, now - 900)
+
+        with mock.patch(
+            "basicswap.oracles.readPriceURL", return_value=json.dumps(reply)
+        ) as read_url:
+            self.assertEqual(fetch([Coins.BTC, Coins.XMR]), {})
+            read_url.assert_not_called()
+            self.assertEqual(
+                fetch([Coins.BTC, Coins.BTCB2]), {Coins.BTCB2: (312.5, 9, None)}
+            )
+            read_url.assert_called_once()
 
     def test_ltc_hogex(self):
         from basicswap.interface.ltc.ltc import LTCInterface
