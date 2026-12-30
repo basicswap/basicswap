@@ -130,6 +130,7 @@ from .util import (
     h2b,
     i2b,
     make_int,
+    toBool,
     zeroIfNone,
 )
 from .util.address import (
@@ -698,6 +699,9 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         )  # Seconds
         self._check_electrum_legacy_funds = self.settings.get(
             "check_electrum_legacy_funds", False
+        )
+        self._swipe_only_with_lock_b = toBool(
+            self.settings.get("swipe_only_with_lock_b", True)
         )
         self._expire_db_records = self.settings.get("expire_db_records", False)
         self._expire_db_records_after = self.get_int_setting(
@@ -9590,9 +9594,14 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 and bid.xmr_b_lock_tx is None
                 and TxTypes.XMR_SWAP_A_LOCK_REFUND_SWIPE not in bid.txns
                 and (
-                    a_lock_refundable
-                    or TxTypes.XMR_SWAP_A_LOCK_REFUND in bid.txns
-                    or state == BidStates.XMR_SWAP_FAILED
+                    state == BidStates.XMR_SWAP_FAILED
+                    or (
+                        (
+                            a_lock_refundable
+                            or TxTypes.XMR_SWAP_A_LOCK_REFUND in bid.txns
+                        )
+                        and self._swipe_only_with_lock_b
+                    )
                 )
                 and not self.haveDebugInd(
                     bid_id, DebugTypes.WAIT_FOR_COIN_B_LOCK_BEFORE_PREREFUND
