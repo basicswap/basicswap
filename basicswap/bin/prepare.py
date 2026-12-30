@@ -77,6 +77,10 @@ from basicswap.interface.wow.core import (
     DEFAULT_WOW_RESTORE_HEIGHT,
     prepare_module as wow_prepare,
 )
+from basicswap.interface.vey.core import (
+    DEFAULT_VEY_RESTORE_HEIGHT,
+    prepare_module as vey_prepare,
+)
 from basicswap.interface.pivx.core import prepare_module as pivx_prepare
 from basicswap.interface.firo.core import prepare_module as firo_prepare
 from basicswap.interface.doge.core import prepare_module as doge_prepare
@@ -95,6 +99,7 @@ coin_prepare_modules = {
     "namecoin": nmc_prepare,
     "monero": xmr_prepare,
     "wownero": wow_prepare,
+    "veylorah": vey_prepare,
     "pivx": pivx_prepare,
     "firo": firo_prepare,
 }
@@ -138,6 +143,11 @@ known_coins = {
         wow_prepare.version,
         wow_prepare.version_tag,
         wow_prepare.signers.keys(),
+    ),
+    "veylorah": (
+        vey_prepare.version,
+        vey_prepare.version_tag,
+        vey_prepare.signers.keys(),
     ),
     "pivx": (
         pivx_prepare.version,
@@ -849,12 +859,17 @@ def printHelp():
         )
     )
     print(
+        "--veyrestoreheight=n     Block height to restore Veylorah wallet from, default:{}.".format(
+            DEFAULT_VEY_RESTORE_HEIGHT
+        )
+    )
+    print(
         "--walletrestoretime=n     Time to restore wallets from, default:{}, -1 for now.".format(
             DEFAULT_RESTORE_TIME
         )
     )
     print(
-        '--trustremotenode        Set trusted-daemon for XMR and WOW, default:true, =false for untrusted. "trusted_daemon": "auto" in basicswap.json: true when daemon rpchost value is a private ip address else false'
+        '--trustremotenode        Set trusted-daemon for XMR, WOW and VEY, default:true, =false for untrusted. "trusted_daemon": "auto" in basicswap.json: true when daemon rpchost value is a private ip address else false'
     )
     print(
         "--noextractover          Prevent extracting cores if files exist.  Speeds up tests"
@@ -1409,6 +1424,7 @@ def main():
     htmlhost = "127.0.0.1"
     xmr_restore_height = DEFAULT_XMR_RESTORE_HEIGHT
     wow_restore_height = DEFAULT_WOW_RESTORE_HEIGHT
+    vey_restore_height = DEFAULT_VEY_RESTORE_HEIGHT
     print_versions = False
     prepare_bin_only = False
     upgrade_cores = False
@@ -1577,6 +1593,9 @@ def main():
                 continue
             if name == "wowrestoreheight":
                 wow_restore_height = int(s[1])
+                continue
+            if name == "veyrestoreheight":
+                vey_restore_height = int(s[1])
                 continue
             if name == "walletrestoretime":
                 extra_opts["walletrestoretime"] = int(s[1])
@@ -1783,6 +1802,7 @@ def main():
         "namecoin": nmc_prepare.getConfigSegment(prepare_ctx),
         "monero": xmr_prepare.getConfigSegment(prepare_ctx),
         "wownero": wow_prepare.getConfigSegment(prepare_ctx),
+        "veylorah": vey_prepare.getConfigSegment(prepare_ctx),
         "pivx": pivx_prepare.getConfigSegment(prepare_ctx),
         "dash": dash_prepare.getConfigSegment(prepare_ctx),
         "firo": firo_prepare.getConfigSegment(prepare_ctx),
@@ -1854,6 +1874,10 @@ def main():
     chainclients["monero"]["trusted_daemon"] = extra_opts.get("trust_remote_node", True)
     chainclients["wownero"]["restore_height"] = wow_restore_height
     chainclients["wownero"]["trusted_daemon"] = extra_opts.get(
+        "trust_remote_node", True
+    )
+    chainclients["veylorah"]["restore_height"] = vey_restore_height
+    chainclients["veylorah"]["trusted_daemon"] = extra_opts.get(
         "trust_remote_node", True
     )
 

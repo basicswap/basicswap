@@ -221,13 +221,24 @@ def startDaemon(node_dir, bin_dir, daemon_bin, opts=[], extra_config={}):
     )
 
 
+def xmrDaemonConfFilename(daemon_bin: str) -> str:
+    # monerod.conf, wownerod.conf, veylorahd.conf
+    return os.path.splitext(os.path.basename(daemon_bin))[0] + ".conf"
+
+
+def xmrWalletConfFilename(wallet_bin: str) -> str:
+    # monero_wallet.conf, wownero-wallet-rpc.conf, veylorah-wallet-rpc.conf
+    name: str = os.path.splitext(os.path.basename(wallet_bin))[0]
+    if name.startswith("monero"):
+        return "monero_wallet.conf"
+    return name + ".conf"
+
+
 def startXmrDaemon(node_dir, bin_dir, daemon_bin, opts=[]):
     daemon_path = os.path.expanduser(os.path.join(bin_dir, daemon_bin))
 
     datadir_path = os.path.expanduser(node_dir)
-    config_filename = (
-        "wownerod.conf" if daemon_bin.startswith("wow") else "monerod.conf"
-    )
+    config_filename = xmrDaemonConfFilename(daemon_bin)
     args = [
         daemon_path,
         "--non-interactive",
@@ -266,11 +277,7 @@ def startXmrWalletDaemon(node_dir, bin_dir, wallet_bin, opts=[]):
 
     data_dir = os.path.expanduser(node_dir)
 
-    wallet_config_filename = (
-        "wownero-wallet-rpc.conf"
-        if wallet_bin.startswith("wow")
-        else "monero_wallet.conf"
-    )
+    wallet_config_filename = xmrWalletConfFilename(wallet_bin)
     config_path = os.path.join(data_dir, wallet_config_filename)
     if path_exists(config_path):
         args += ["--config-file=" + config_path]
