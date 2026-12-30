@@ -285,6 +285,7 @@ def prepare_balance(
         balance_type: str = "balance"
         address_type: str = "deposit_address"
     wallet = read_json_api(port_target_node, f"wallets/{coin_ticker.lower()}")
+    assert "error" not in wallet, wallet
     current_balance: float = float(wallet[balance_type])
 
     if test_balance and current_balance >= amount:
