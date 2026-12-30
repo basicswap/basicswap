@@ -956,6 +956,11 @@ class XMRInterface(CoinInterface):
             # The non-strict balance includes incoming txs still in the pool
             return self.rpc_wallet("get_balance")["balance"] >= cb_swap_value
 
+    def isLockTransferAccepted(self, transfer: dict) -> bool:
+        """False for an incoming transfer, as incoming_transfers lists it, that
+        can't fund a coin B lock however much it pays."""
+        return True
+
     def findTxB(
         self,
         kbv,
@@ -984,6 +989,9 @@ class XMRInterface(CoinInterface):
             rv = None
             if "transfers" in transfers:
                 for transfer in transfers["transfers"]:
+                    if not self.isLockTransferAccepted(transfer):
+                        rv = -1
+                        continue
                     # unlocked <- wallet->is_transfer_unlocked() checks unlock_time and CRYPTONOTE_DEFAULT_TX_SPENDABLE_AGE
                     if not transfer["unlocked"]:
                         full_tx = self.rpc_wallet(
