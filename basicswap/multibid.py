@@ -298,7 +298,7 @@ def spendable_balance(swap_client, ci) -> int:
     return ci.getSpendableBalance()
 
 
-def plan_fee_reserve(swap_client, ci, offer_ids, splits: bool) -> FeeReserve:
+def plan_fee_reserve(swap_client, ci, offer_ids, splits: bool, outputs) -> FeeReserve:
     """Adaptor-sig locks pay the offer's to-rate and secret-hash locks the live
     rate. Only legs given their own inputs (splits) can need a split. Extra
     inputs are priced at the highest of those rates. An EVM coin pays each
@@ -323,18 +323,16 @@ def plan_fee_reserve(swap_client, ci, offer_ids, splits: bool) -> FeeReserve:
             rate = live_rate
         rates[offer_id] = rate
         lock[offer_id] = ci.feeForVSize(rate, lock_vsize)
-    outputs = tuple(
-        sorted((o["value"] for o in ci.getSpendableOutputs() or ()), reverse=True)
-    )
+    values = tuple(sorted((o["value"] for o in outputs or ()), reverse=True))
     input_fee: int = ci.feeForVSize(max(rates.values(), default=0), input_vsize)
     if not splits:
-        return FeeReserve(lock, outputs=outputs, input_fee=input_fee)
+        return FeeReserve(lock, outputs=values, input_fee=input_fee)
     split_fixed, split_per_output, split_per_input = ci.getSplitTxFees()
     return FeeReserve(
         lock,
         split_fixed,
         split_per_output,
-        outputs,
+        values,
         max(input_fee, split_per_input),
     )
 
@@ -449,10 +447,9 @@ def assign_prevouts(outputs, needs, extra_input_costs=None):
     return [[{"txid": o["txid"], "vout": o["vout"]} for o in leg] for leg in assigned]
 
 
-def leg_prevouts(swap_client, ci_from, ci_to, offers, legs):
+def leg_prevouts(swap_client, ci_from, ci_to, offers, legs, outputs):
     """Inputs for each leg's coin A lock, or None when the coin cannot preselect
     them. Raises when the wallet's outputs cannot fund every leg separately."""
-    outputs = ci_to.getSpendableOutputs()
     if outputs is None:
         return None
 
@@ -642,6 +639,7 @@ def planMultiBid(
                 ci_to,
                 [c.offer_id for c in candidates],
                 swap_client.is_reverse_ads_bid(coin_from, coin_to),
+                ci_to.getSpendableOutputs(),
             ),
             max_bids,
         )
@@ -727,7 +725,8 @@ def placeMultiBid(
     # up front. The bidder funds coin_to in both directions.
     balance = spendable_balance(swap_client, ci_to)
     reverse_bid: bool = swap_client.is_reverse_ads_bid(coin_from, coin_to)
-    reserve = plan_fee_reserve(swap_client, ci_to, offers, reverse_bid)
+    outputs = ci_to.getSpendableOutputs()
+    reserve = plan_fee_reserve(swap_client, ci_to, offers, reverse_bid, outputs)
     total_need = total_spend + reserve.for_offers(offers, total_spend)
     ensure(
         balance >= total_need,
@@ -741,7 +740,9 @@ def placeMultiBid(
     # Every leg is funded before any is broadcast, so an unbroadcast leg's
     # change cannot fund the next. Each leg gets its own inputs instead.
     assigned = (
-        leg_prevouts(swap_client, ci_from, ci_to, offers, legs) if reverse_bid else None
+        leg_prevouts(swap_client, ci_from, ci_to, offers, legs, outputs)
+        if reverse_bid
+        else None
     )
 
     placed: List[dict] = []
