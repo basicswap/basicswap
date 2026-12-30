@@ -2019,6 +2019,121 @@ class Test(unittest.TestCase):
             ):
                 self.assertRaises(ValueError, verify, unsigned)
 
+    def test_vey_release_pinned_hash(self):
+        from types import SimpleNamespace
+        from basicswap.interface.prepare_util import getFileHash
+        from unittest import mock
+        from basicswap.interface.vey import core as vey_core
+
+        vey_prepare = vey_core.prepare_module
+        ctx = SimpleNamespace(logger=logging.getLogger())
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            filename = f"veylorah-v{vey_prepare.version}-linux-x86_64.tar.gz"
+            release_path = os.path.join(tmp_dir, filename)
+            with open(release_path, "wb") as fp:
+                fp.write(b"release")
+            release_hash = getFileHash(release_path)
+            assert_path = release_path + ".sha256"
+
+            def verify(published: str) -> None:
+                with open(assert_path, "w") as fp:
+                    fp.write(published)
+                vey_prepare.verifyCoreHash(ctx, release_path, assert_path)
+
+            # The real pinned hash doesn't match the test file
+            self.assertRaises(ValueError, verify, f"{release_hash}  {filename}\n")
+
+            pinned = vey_core.veylorah_release_hashes[vey_prepare.version]
+            with mock.patch.dict(pinned, {filename: release_hash}):
+                verify(f"{release_hash}  {filename}\n")
+                # The published hash must agree with the pinned hash
+                self.assertRaises(
+                    ValueError, verify, f"{sha256(b'other').hex()}  {filename}\n"
+                )
+                self.assertRaises(ValueError, verify, "")
+
+            with mock.patch.object(vey_prepare, "version", "0.0.0.1"):
+                self.assertRaises(ValueError, vey_prepare.getPinnedHash, filename)
+
+    def test_vey_release_extract(self):
+        import io
+        import tarfile
+        from types import SimpleNamespace
+        from basicswap.interface.vey.core import prepare_module as vey_prepare
+
+        ctx = SimpleNamespace(logger=logging.getLogger(), bin_arch="x86_64-linux-gnu")
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            release_path = os.path.join(tmp_dir, "veylorah-linux-x86_64.tar.gz")
+            top = "veylorah-v0.20.0.0-linux-x86_64"
+            members = {
+                f"{top}/bin/veylorahd": (b"wrapper", 0o755),
+                f"{top}/libexec/veylorahd": (b"daemon", 0o755),
+                f"{top}/lib/libsodium.so.23": (b"lib", 0o644),
+                f"{top}/tools/release-check.py": (b"tool", 0o644),
+                f"{top}/README.md": (b"readme", 0o644),
+                f"{top}/bin/../../escape": (b"bad", 0o755),
+            }
+            with tarfile.open(release_path, "w:gz") as ft:
+                for name, (data, mode) in members.items():
+                    info = tarfile.TarInfo(name)
+                    info.size = len(data)
+                    info.mode = mode
+                    ft.addfile(info, io.BytesIO(data))
+            bin_dir = os.path.join(tmp_dir, "veylorah")
+            os.makedirs(bin_dir)
+            vey_prepare.extractCore(ctx, bin_dir, release_path, {})
+
+            found = sorted(
+                os.path.relpath(os.path.join(root, f), bin_dir)
+                for root, _, files in os.walk(bin_dir)
+                for f in files
+            )
+            assert found == [
+                os.path.join("bin", "veylorahd"),
+                os.path.join("lib", "libsodium.so.23"),
+                os.path.join("libexec", "veylorahd"),
+            ]
+            assert not os.path.exists(os.path.join(tmp_dir, "escape"))
+            assert os.access(os.path.join(bin_dir, "bin", "veylorahd"), os.X_OK)
+
+    def test_vey_keys_and_address(self):
+        from basicswap.interface.vey.vey import VEYInterface
+        from basicswap.chainparams import xmr_based_coins
+        from basicswap.interface.vey.chainparams import params as vey_params
+        from basicswap.util_xmr import decode_address, encode_address
+
+        ci = VEYInterface.__new__(VEYInterface)
+        assert ci.coin_type() == Coins.VEY
+        assert ci.COIN() == 10**12 and ci.exp() == 12
+        assert ci.coin_type() in xmr_based_coins
+
+        # A shared lock address from two spend key shares and a view key
+        kbsl, kbsf, kbv = (ci.getNewRandomKey() for _ in range(3))
+        Kbs = ci.sumPubkeys(ci.getPubkey(kbsl), ci.getPubkey(kbsf))
+        assert Kbs == ci.getPubkey(ci.sumKeys(kbsl, kbsf))
+        prefix = vey_params["mainnet"]["address_prefix"]
+        addr = encode_address(ci.getPubkey(kbv), Kbs, prefix)
+        assert addr.startswith("M") and len(addr) == 95
+        assert decode_address(addr, prefix) == (Kbs, ci.getPubkey(kbv))
+        self.assertRaises(ValueError, decode_address, addr, 18)
+
+        proof = ci.proveDLEAG(kbsl)
+        assert len(proof) == ci.lengthDLEAG()
+        assert ci.verifyDLEAG(proof)
+
+    def test_xmr_based_conf_filenames(self):
+        from basicswap.bin.run import xmrDaemonConfFilename, xmrWalletConfFilename
+
+        assert xmrDaemonConfFilename("monerod") == "monerod.conf"
+        assert xmrDaemonConfFilename("wownerod.exe") == "wownerod.conf"
+        assert xmrDaemonConfFilename("bin/veylorahd") == "veylorahd.conf"
+        assert xmrWalletConfFilename("monero-wallet-rpc") == "monero_wallet.conf"
+        assert xmrWalletConfFilename("wownero-wallet-rpc") == "wownero-wallet-rpc.conf"
+        assert (
+            xmrWalletConfFilename("bin/veylorah-wallet-rpc.exe")
+            == "veylorah-wallet-rpc.conf"
+        )
+
     def test_a_signer_key_without_a_listed_subkey_is_imported_again(self):
         from types import SimpleNamespace
         from basicswap.interface.prepare_util import ensurePubkey, havePubkey

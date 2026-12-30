@@ -138,6 +138,15 @@ const CoinManager = (function() {
             priceKey: 'wownero',
             historicalDays: 30,
             icon: 'Wownero.png'
+        },
+        {
+            symbol: 'VEY',
+            name: 'veylorah',
+            displayName: 'Veylorah',
+            aliases: ['vey', 'veylorah'],
+            priceKey: 'veylorah',
+            historicalDays: 30,
+            icon: 'Veylorah.png'
         }
     ];
     const symbolToInfo = {};

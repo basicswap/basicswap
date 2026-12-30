@@ -588,6 +588,8 @@ const AmmTablesManager = (function() {
             'nmc': 'NMC',
             'wownero': 'WOW',
             'wow': 'WOW',
+            'veylorah': 'VEY',
+            'vey': 'VEY',
             'dash': 'DASH',
             'pivx': 'PIVX',
             'firo': 'FIRO',
@@ -605,6 +607,7 @@ const AmmTablesManager = (function() {
             'USDC_ARC': 'USDC_ARC',
             'PART': 'PART',
             'WOW': 'WOW',
+            'VEY': 'VEY',
             'FIRO': 'FIRO',
             'DASH': 'DASH',
             'PIVX': 'PIVX'

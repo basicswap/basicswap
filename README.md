@@ -107,6 +107,12 @@ BasicSwap is compatible with the following digital assets.
    </td>
   </tr>
   <tr>
+   <td>Veylorah
+   </td>
+   <td>VEY
+   </td>
+  </tr>
+  <tr>
    <td>Particl
    </td>
    <td>PART
