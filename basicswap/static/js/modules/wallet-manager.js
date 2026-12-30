@@ -145,9 +145,8 @@ const WalletManager = (function() {
       const value = el.textContent?.trim() || '';
 
       if (coinName) {
-        const amount = value ? parseFloat(value.replace(/[^0-9.-]+/g, '')) : 0;
+        const amount = parseFloat(value) || 0;
         const coinSymbol = window.CoinManager.getSymbol(coinName);
-        const shortName = getShortName(coinName);
 
         if (coinSymbol) {
           if (coinName === 'Particl') {
@@ -184,8 +183,7 @@ const WalletManager = (function() {
             localStorage.setItem(`${coinSymbol.toLowerCase()}-amount`, amount.toString());
           }
 
-          const displaySymbol = window.CoinManager.getDisplaySymbol(coinName) || shortName;
-          el.setAttribute('data-original-value', `${amount} ${displaySymbol}`);
+          el.setAttribute('data-original-value', value);
         }
       }
     });

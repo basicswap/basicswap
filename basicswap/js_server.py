@@ -43,6 +43,7 @@ from .ui.util import (
     getCoinType,
     inputAmount,
     describeBid,
+    displayBalance,
     setCoinFilter,
     get_data_entry,
     get_data_entry_or,
@@ -187,13 +188,7 @@ def js_walletbalances(self, url_split, post_string, is_json) -> bytes:
                 if k in wallets:
                     w = wallets[k]
                     if "balance" in w and "error" not in w and "no_data" not in w:
-                        raw_balance = w["balance"]
-                        if isinstance(raw_balance, float):
-                            balance = f"{raw_balance:.8f}".rstrip("0").rstrip(".")
-                        elif isinstance(raw_balance, int):
-                            balance = str(raw_balance)
-                        else:
-                            balance = raw_balance
+                        balance = displayBalance(swap_client.ci(k), w)
 
                 pending = "0.0"
                 if k in wallets:
@@ -247,18 +242,14 @@ def js_walletbalances(self, url_split, post_string, is_json) -> bytes:
                         if k == Coins.PART:
                             for field in ("blind_balance", "anon_balance"):
                                 if field in w:
-                                    raw = w[field]
-                                    if isinstance(raw, float):
-                                        coin_entry[field] = f"{raw:.8f}".rstrip(
-                                            "0"
-                                        ).rstrip(".")
-                                    elif isinstance(raw, int):
-                                        coin_entry[field] = str(raw)
-                                    else:
-                                        coin_entry[field] = raw
+                                    coin_entry[field] = ci.format_amount(
+                                        w[field], conv_int=True, r=1
+                                    )
                         elif k == Coins.LTC:
                             if "mweb_balance" in w:
-                                coin_entry["mweb_balance"] = w["mweb_balance"]
+                                coin_entry["mweb_balance"] = ci.format_amount(
+                                    w["mweb_balance"], conv_int=True, r=1
+                                )
                         elif k == Coins.FIRO:
                             if "spark_balance" in w:
                                 coin_entry["spark_balance"] = w["spark_balance"]
@@ -287,22 +278,20 @@ def js_walletbalances(self, url_split, post_string, is_json) -> bytes:
                             w = wallets[k]
                             if "error" not in w and "no_data" not in w:
                                 if variant_info["balance_field"] in w:
-                                    raw_balance = w[variant_info["balance_field"]]
-                                    if isinstance(raw_balance, float):
-                                        variant_balance = f"{raw_balance:.8f}".rstrip(
-                                            "0"
-                                        ).rstrip(".")
-                                    elif isinstance(raw_balance, int):
-                                        variant_balance = str(raw_balance)
-                                    else:
-                                        variant_balance = raw_balance
+                                    variant_balance = ci.format_amount(
+                                        w[variant_info["balance_field"]],
+                                        conv_int=True,
+                                        r=1,
+                                    )
 
                                 if (
                                     variant_info["pending_field"] in w
                                     and float(w[variant_info["pending_field"]]) > 0.0
                                 ):
-                                    variant_pending = str(
-                                        w[variant_info["pending_field"]]
+                                    variant_pending = ci.format_amount(
+                                        w[variant_info["pending_field"]],
+                                        conv_int=True,
+                                        r=1,
                                     )
 
                         variant_entry = {
@@ -323,20 +312,14 @@ def js_walletbalances(self, url_split, post_string, is_json) -> bytes:
                         w = wallets[k]
                         if "error" not in w and "no_data" not in w:
                             if "mweb_balance" in w:
-                                variant_balance = w["mweb_balance"]
+                                variant_balance = ci.format_amount(
+                                    w["mweb_balance"], conv_int=True, r=1
+                                )
 
-                            pending_amount = 0
-                            if (
-                                "mweb_unconfirmed" in w
-                                and float(w["mweb_unconfirmed"]) > 0.0
-                            ):
-                                pending_amount += float(w["mweb_unconfirmed"])
-                            if "mweb_immature" in w and float(w["mweb_immature"]) > 0.0:
-                                pending_amount += float(w["mweb_immature"])
-                            if pending_amount > 0:
-                                variant_pending = f"{pending_amount:.8f}".rstrip(
-                                    "0"
-                                ).rstrip(".")
+                            if "mweb_pending" in w and float(w["mweb_pending"]) > 0.0:
+                                variant_pending = ci.format_amount(
+                                    w["mweb_pending"], conv_int=True, r=1
+                                )
 
                     variant_entry = {
                         "id": int(Coins.LTC_MWEB),

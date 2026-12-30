@@ -61,26 +61,15 @@
     },
 
     updateWalletDisplay: function(coinData) {
-      if (coinData.name === 'Particl') {
-        this.updateSpecificBalance('Particl', 'Balance:', coinData.balance, coinData.ticker || 'PART');
-      } else if (coinData.name === 'Particl Anon') {
+      if (coinData.name === 'Particl Anon') {
         this.updateSpecificBalance('Particl', 'Anon Balance:', coinData.balance, coinData.ticker || 'PART');
-        this.removePendingBalance('Particl', 'Anon Balance:');
-        if (coinData.pending && parseFloat(coinData.pending) > 0) {
-          this.updatePendingBalance('Particl', 'Anon Balance:', coinData.pending, coinData.ticker || 'PART', 'Anon Pending:', coinData);
-        }
+        this.updatePendingBalance('Particl', 'Anon Balance:', coinData.pending, coinData.ticker || 'PART', 'Anon Pending:');
       } else if (coinData.name === 'Particl Blind') {
         this.updateSpecificBalance('Particl', 'Blind Balance:', coinData.balance, coinData.ticker || 'PART');
-        this.removePendingBalance('Particl', 'Blind Balance:');
-        if (coinData.pending && parseFloat(coinData.pending) > 0) {
-          this.updatePendingBalance('Particl', 'Blind Balance:', coinData.pending, coinData.ticker || 'PART', 'Blind Unconfirmed:', coinData);
-        }
+        this.updatePendingBalance('Particl', 'Blind Balance:', coinData.pending, coinData.ticker || 'PART', 'Blind Unconfirmed:');
       } else if (coinData.name === 'Litecoin MWEB') {
         this.updateSpecificBalance('Litecoin', 'MWEB Balance:', coinData.balance, coinData.ticker || 'LTC');
-        this.removePendingBalance('Litecoin', 'MWEB Balance:');
-        if (coinData.pending && parseFloat(coinData.pending) > 0) {
-          this.updatePendingBalance('Litecoin', 'MWEB Balance:', coinData.pending, coinData.ticker || 'LTC', 'MWEB Pending:', coinData);
-        }
+        this.updatePendingBalance('Litecoin', 'MWEB Balance:', coinData.pending, coinData.ticker || 'LTC', 'MWEB Pending:');
       } else {
         this.updateSpecificBalance(coinData.name, 'Balance:', coinData.balance, coinData.symbol || coinData.ticker || coinData.name);
 
@@ -97,13 +86,7 @@
           this.updateSpecificBalance(coinData.name, 'Anon Balance:', coinData.anon_balance, coinData.symbol || coinData.ticker || coinData.name);
         }
 
-        if (coinData.name !== 'Particl Anon' && coinData.name !== 'Particl Blind' && coinData.name !== 'Litecoin MWEB') {
-          if (coinData.pending && parseFloat(coinData.pending) > 0) {
-            this.updatePendingDisplay(coinData);
-          } else {
-            this.removePendingDisplay(coinData.name);
-          }
-        }
+        this.updatePendingBalance(coinData.name, 'Balance:', coinData.pending, coinData.symbol || coinData.ticker || coinData.name, 'Pending:');
       }
 
       if (coinData.scan_status || coinData.electrum_synced !== undefined) {
@@ -200,118 +183,7 @@
       });
     },
 
-    updatePendingDisplay: function(coinData) {
-      const walletContainer = this.findWalletContainer(coinData.name);
-      if (!walletContainer) return;
-
-      const existingPendingElements = walletContainer.querySelectorAll('.flex.mb-2.justify-between.items-center');
-      let staticPendingElement = null;
-      let staticUsdElement = null;
-
-      existingPendingElements.forEach(element => {
-        const labelElement = element.querySelector('h4');
-        if (labelElement) {
-          const labelText = labelElement.textContent;
-          if (labelText.includes('Pending:') && !labelText.includes('USD')) {
-            staticPendingElement = element;
-          } else if (labelText.includes('Pending USD value:')) {
-            staticUsdElement = element;
-          }
-        }
-      });
-
-      if (staticPendingElement && staticUsdElement) {
-        const pendingSpan = staticPendingElement.querySelector('.coinname-value');
-        if (pendingSpan) {
-          const cleanPending = coinData.pending.toString().replace(/^\+/, '');
-          pendingSpan.textContent = `+${cleanPending} ${coinData.symbol || coinData.ticker || coinData.name}`;
-          pendingSpan.setAttribute('data-original-value', `+${cleanPending} ${coinData.symbol || coinData.ticker || coinData.name}`);
-        }
-
-        let initialUSD = '$0.00';
-        if (window.WalletManager && window.WalletManager.coinPrices) {
-          const coinId = coinData.name.toLowerCase().replace(' ', '-');
-          const price = window.WalletManager.coinPrices[coinId];
-          if (price && price.usd) {
-            const cleanPending = coinData.pending.toString().replace(/^\+/, '');
-            const usdValue = (parseFloat(cleanPending) * price.usd).toFixed(2);
-            initialUSD = `$${usdValue}`;
-          }
-        }
-
-        const usdDiv = staticUsdElement.querySelector('.usd-value');
-        if (usdDiv) {
-          usdDiv.textContent = initialUSD;
-        }
-        return;
-      }
-
-      let pendingContainer = walletContainer.querySelector('.pending-container');
-
-      if (!pendingContainer) {
-        const balanceContainer = walletContainer.querySelector('.flex.mb-2.justify-between.items-center');
-        if (!balanceContainer) return;
-
-        pendingContainer = document.createElement('div');
-        pendingContainer.className = 'pending-container';
-        balanceContainer.parentNode.insertBefore(pendingContainer, balanceContainer.nextSibling);
-      }
-
-      pendingContainer.innerHTML = '';
-
-      const pendingDiv = document.createElement('div');
-      pendingDiv.className = 'flex mb-2 justify-between items-center';
-
-      const cleanPending = coinData.pending.toString().replace(/^\+/, '');
-
-      pendingDiv.innerHTML = `
-        <h4 class="text-sm font-semibold text-gray-700 dark:text-gray-300">Pending:</h4>
-        <span class="coinname-value text-sm font-medium text-green-600 dark:text-green-400" data-coinname="${coinData.name}">+${cleanPending} ${coinData.symbol || coinData.ticker || coinData.name}</span>
-      `;
-
-      pendingContainer.appendChild(pendingDiv);
-
-      let initialUSD = '$0.00';
-      if (window.WalletManager && window.WalletManager.coinPrices) {
-        const coinId = coinData.name.toLowerCase().replace(' ', '-');
-        const price = window.WalletManager.coinPrices[coinId];
-        if (price && price.usd) {
-          const usdValue = (parseFloat(cleanPending) * price.usd).toFixed(2);
-          initialUSD = `$${usdValue}`;
-        }
-      }
-
-      const usdDiv = document.createElement('div');
-      usdDiv.className = 'flex mb-2 justify-between items-center';
-      usdDiv.innerHTML = `
-        <h4 class="text-sm font-semibold text-gray-700 dark:text-gray-300">Pending USD value:</h4>
-        <div class="usd-value text-sm font-medium text-green-600 dark:text-green-400">${initialUSD}</div>
-      `;
-
-      pendingContainer.appendChild(usdDiv);
-    },
-
-    removePendingDisplay: function(coinName) {
-      const walletContainer = this.findWalletContainer(coinName);
-      if (!walletContainer) return;
-
-      const pendingContainer = walletContainer.querySelector('.pending-container');
-      if (pendingContainer) {
-        pendingContainer.remove();
-      }
-    },
-
-    findWalletContainer: function(coinName) {
-      const balanceElements = document.querySelectorAll('.coinname-value[data-coinname]');
-      for (const element of balanceElements) {
-        if (element.getAttribute('data-coinname') === coinName) {
-          return element.closest('.bg-gray-50, .dark\\:bg-gray-500');
-        }
-      }
-      return null;
-    },
-
-    removePendingBalance: function(coinName, balanceType) {
+    removePendingBalance: function(coinName, pendingLabel) {
       const balanceElements = document.querySelectorAll('.coinname-value[data-coinname]');
 
       balanceElements.forEach(element => {
@@ -322,9 +194,7 @@
           const labelElement = parentDiv ? parentDiv.querySelector('h4') : null;
 
           if (labelElement) {
-            const currentLabel = labelElement.textContent.trim();
-
-            if (currentLabel.includes('Pending:') || currentLabel.includes('Unconfirmed:')) {
+            if (labelElement.textContent.trim() === pendingLabel) {
               const nextElement = parentDiv.nextElementSibling;
               if (nextElement && nextElement.querySelector('h4')?.textContent.includes('USD value:')) {
                 nextElement.remove();
@@ -336,7 +206,12 @@
       });
     },
 
-    updatePendingBalance: function(coinName, balanceType, pendingAmount, ticker, pendingLabel, coinData) {
+    updatePendingBalance: function(coinName, balanceType, pendingAmount, ticker, pendingLabel) {
+      if (!(parseFloat(pendingAmount) > 0)) {
+        this.removePendingBalance(coinName, pendingLabel);
+        return;
+      }
+
       const balanceElements = document.querySelectorAll('.coinname-value[data-coinname]');
       let targetElement = null;
 
@@ -346,7 +221,7 @@
           const parentElement = element.closest('.flex.mb-2.justify-between.items-center');
           if (parentElement) {
             const labelElement = parentElement.querySelector('h4');
-            if (labelElement && labelElement.textContent.includes(balanceType)) {
+            if (labelElement && labelElement.textContent.trim() === balanceType) {
               targetElement = parentElement;
             }
           }
@@ -373,7 +248,7 @@
       }
 
       let pendingElement = insertAfterElement.nextElementSibling;
-      while (pendingElement && !pendingElement.querySelector('h4')?.textContent.includes(pendingLabel)) {
+      while (pendingElement && pendingElement.querySelector('h4')?.textContent.trim() !== pendingLabel) {
         pendingElement = pendingElement.nextElementSibling;
         if (pendingElement && pendingElement.querySelector('h4')?.textContent.includes('Balance:')) {
           pendingElement = null;
@@ -382,44 +257,30 @@
       }
 
       if (!pendingElement) {
-        const newPendingDiv = document.createElement('div');
-        newPendingDiv.className = 'flex mb-2 justify-between items-center';
+        const pillClass = 'bold inline-block py-1 px-2 rounded-full bg-green-100 text-xs text-green-500 dark:bg-gray-500 dark:text-green-500';
+        const labelClass = 'text-xs font-bold text-green-500 dark:text-green-500';
 
-        const cleanPending = pendingAmount.toString().replace(/^\+/, '');
-
-        newPendingDiv.innerHTML = `
-          <h4 class="text-sm font-semibold text-gray-700 dark:text-gray-300">${pendingLabel}</h4>
-          <span class="coinname-value text-sm font-medium text-green-600 dark:text-green-400" data-coinname="${coinName}">+${cleanPending} ${ticker}</span>
+        pendingElement = document.createElement('div');
+        pendingElement.className = 'flex mb-2 justify-between items-center';
+        pendingElement.innerHTML = `
+          <h4 class="${labelClass}">${pendingLabel}</h4>
+          <span class="${pillClass} coinname-value" data-coinname="${coinName}"></span>
         `;
-
-        insertAfterElement.parentNode.insertBefore(newPendingDiv, insertAfterElement.nextSibling);
-
-        let initialUSD = '$0.00';
-        if (window.WalletManager && window.WalletManager.coinPrices) {
-          const coinId = coinName.toLowerCase().replace(' ', '-');
-          const price = window.WalletManager.coinPrices[coinId];
-          if (price && price.usd) {
-            const usdValue = (parseFloat(cleanPending) * price.usd).toFixed(2);
-            initialUSD = `$${usdValue}`;
-          }
-        }
 
         const usdDiv = document.createElement('div');
         usdDiv.className = 'flex mb-2 justify-between items-center';
         usdDiv.innerHTML = `
-          <h4 class="text-sm font-semibold text-gray-700 dark:text-gray-300">${pendingLabel.replace(':', '')} USD value:</h4>
-          <div class="usd-value text-sm font-medium text-green-600 dark:text-green-400">${initialUSD}</div>
+          <h4 class="${labelClass}">${pendingLabel.replace(':', '')} USD value:</h4>
+          <div class="${pillClass} usd-value"></div>
         `;
 
-        newPendingDiv.parentNode.insertBefore(usdDiv, newPendingDiv.nextSibling);
-      } else {
-        const pendingSpan = pendingElement.querySelector('.coinname-value');
-        if (pendingSpan) {
-          const cleanPending = pendingAmount.toString().replace(/^\+/, '');
-          pendingSpan.textContent = `+${cleanPending} ${ticker}`;
-          pendingSpan.setAttribute('data-original-value', `+${cleanPending} ${ticker}`);
-        }
+        insertAfterElement.after(pendingElement, usdDiv);
       }
+
+      const pendingSpan = pendingElement.querySelector('.coinname-value');
+      const pendingText = `+${pendingAmount} ${ticker}`;
+      pendingSpan.textContent = pendingText;
+      pendingSpan.setAttribute('data-original-value', pendingText);
     }
   };
 

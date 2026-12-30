@@ -895,6 +895,12 @@ def getCoinName(c):
     return coin_chainparams["name"].capitalize()
 
 
+def displayBalance(ci, w) -> str:
+    # Electrum keeps a send in the balance, with a negative unconfirmed, until mined
+    outgoing: int = min(0, ci.make_int(w.get("unconfirmed", 0)))
+    return ci.format_amount(ci.make_int(w["balance"]) + outgoing)
+
+
 def listAvailableCoins(swap_client, with_variants=True, split_from=False):
     coins_from = []
     coins = []

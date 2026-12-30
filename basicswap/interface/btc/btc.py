@@ -3674,7 +3674,11 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
             return [], 0
 
         wm = self.getWalletManager()
-        addresses = wm.getAllAddresses(self.coin_type()) if wm is not None else []
+        addresses = (
+            wm.getAllAddresses(self.coin_type(), watch_only_require_key=True)
+            if wm is not None
+            else []
+        )
         if not addresses:
             return [], 0
         address_set = set(addresses)

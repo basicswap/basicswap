@@ -366,6 +366,7 @@
             if (value !== undefined) {
               const symbol = coinData.symbol || coinData.ticker || coinId.toUpperCase();
               const newBalance = balanceType === 'est_fee' ? value : `${value} ${symbol}`;
+              element.setAttribute('data-original-value', newBalance);
               if (element.textContent !== newBalance) {
                 element.textContent = newBalance;
                 console.log(`Updated ${balanceType}: ${coinData.name} -> ${newBalance}`);
