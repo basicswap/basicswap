@@ -950,6 +950,7 @@ class HttpHandler(BaseHTTPRequestHandler):
         coin_available = listAvailableCoins(swap_client, with_variants=False)
         with_xmr: bool = any(c[0] == Coins.XMR for c in coin_available)
         with_wow: bool = any(c[0] == Coins.WOW for c in coin_available)
+        with_vey: bool = any(c[0] == Coins.VEY for c in coin_available)
         coins = [
             (str(c[0]) + ",0", c[1])
             for c in coin_available
@@ -968,6 +969,10 @@ class HttpHandler(BaseHTTPRequestHandler):
             coins.append((str(int(Coins.WOW)) + ",0", "Wownero"))
             coins.append((str(int(Coins.WOW)) + ",1", "Wownero JSON"))
             coins.append((str(int(Coins.WOW)) + ",2", "Wownero Wallet"))
+        if with_vey:
+            coins.append((str(int(Coins.VEY)) + ",0", "Veylorah"))
+            coins.append((str(int(Coins.VEY)) + ",1", "Veylorah JSON"))
+            coins.append((str(int(Coins.VEY)) + ",2", "Veylorah Wallet"))
 
         return self.render_template(
             template,
