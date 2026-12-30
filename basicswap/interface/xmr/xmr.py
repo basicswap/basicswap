@@ -395,7 +395,7 @@ class XMRInterface(CoinInterface):
         try:
             # get_block_count.block_count is how many blocks are in the longest chain known to the node.
             # get_block_count returns "Internal error" if bootstrap-daemon is active
-            if get_height["untrusted"] is True:
+            if get_height.get("untrusted", False) is True:
                 rv["bootstrapping"] = True
                 get_info = self.rpc2("get_info", timeout=self._rpctimeout)
                 if "height_without_bootstrap" in get_info:
