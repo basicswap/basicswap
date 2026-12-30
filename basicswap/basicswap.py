@@ -245,8 +245,6 @@ MINPROTO_VERSION_SECRET_HASH = 4
 
 PROTOCOL_VERSION_ADAPTOR_SIG = 9
 MINPROTO_VERSION_ADAPTOR_SIG = 8
-# Split messages to a peer at this version or later carry parent_msg_id
-PROTOCOL_VERSION_SPLIT_PARENT = 7
 # secp256k1 coin B key share proofs and kal_sig at this version or later sign a hash that includes the key
 PROTOCOL_VERSION_KEY_PROOFS = 8
 # Peers at these versions or later read smsg 2.3
@@ -7125,11 +7123,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 bid_msg_ids,
                 cursor,
                 message_nets=bid.message_nets,
-                parent_msg_id=(
-                    bid_id
-                    if offer.protocol_version >= PROTOCOL_VERSION_SPLIT_PARENT
-                    else b""
-                ),
+                parent_msg_id=bid_id,
                 header_signed=self.headerSignedForPeers(offer, bid),
             )
         for k, msg_id in bid_msg_ids.items():
@@ -8046,12 +8040,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 bid_msg_ids,
                 cursor,
                 bid.message_nets,
-                parent_msg_id=(
-                    bid_msg_ids[0]
-                    if (offer if reverse_bid else bid).protocol_version
-                    >= PROTOCOL_VERSION_SPLIT_PARENT
-                    else b""
-                ),
+                parent_msg_id=bid_msg_ids[0],
                 header_signed=self.headerSignedForPeers(offer, bid),
             )
 
@@ -8246,11 +8235,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 bid_msg_ids,
                 cursor,
                 message_nets=bid.message_nets,
-                parent_msg_id=(
-                    bid_msg_ids[0]
-                    if bid.protocol_version >= PROTOCOL_VERSION_SPLIT_PARENT
-                    else b""
-                ),
+                parent_msg_id=bid_msg_ids[0],
                 header_signed=self.headerSignedForPeers(offer, bid),
             )
 
@@ -14536,11 +14521,10 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             f"Invalid state for bid {bid.state}, {strBidState(bid.state)}",
         )
 
-        replace_unlinked: bool = False
-        if bid.state == BidStates.BID_RECEIVING_ACC:
-            replace_unlinked = self.laterAcceptReplaces(bid, offer, xmr_swap, msg)
-            if replace_unlinked is None:
-                return
+        if bid.state == BidStates.BID_RECEIVING_ACC and not self.laterAcceptReplaces(
+            bid, xmr_swap, msg
+        ):
+            return
 
         ensure(bid.expire_at > self.getTime() + self._bid_expired_leeway, "Bid expired")
 
@@ -14710,16 +14694,6 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             bid.setState(BidStates.BID_RECEIVING_ACC)
             cursor = self.openDB()
             try:
-                if replace_unlinked:
-                    cursor.execute(
-                        "DELETE FROM xmr_split_data WHERE bid_id = :bid_id AND msg_type = :msg_type AND addr_from = :addr_from AND parent_msg_id IS NULL AND created_at < :sent",
-                        {
-                            "bid_id": bid.bid_id,
-                            "msg_type": int(XmrSplitMsgTypes.BID_ACCEPT),
-                            "addr_from": addr_from,
-                            "sent": msg["sent"],
-                        },
-                    )
                 self.saveBid(bid.bid_id, bid, xmr_swap=xmr_swap, cursor=cursor)
             finally:
                 self.closeDB(cursor)
@@ -16690,46 +16664,35 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         )
 
     def splitDataBelongs(self, row, xmr_swap) -> bool:
-        # Chunks from a peer before PROTOCOL_VERSION_SPLIT_PARENT carry no parent
+        # Chunks from peers before v0.19.0 carry no parent
         return (
             xmr_swap.split_parent_msg_id is None
             or row.parent_msg_id is None
             or row.parent_msg_id == xmr_swap.split_parent_msg_id
         )
 
-    def laterAcceptReplaces(self, bid, offer, xmr_swap, msg) -> bool | None:
-        """None to ignore the accept, else whether the replaced parts carry no parent."""
+    def laterAcceptReplaces(self, bid, xmr_swap, msg) -> bool:
         current_id: bytes = xmr_swap.split_parent_msg_id
         if current_id is None:
             self.log.info(
                 f"Ignoring an adaptor-sig bid accept for bid {self.log.id(bid.bid_id)}, the one being received was stored without its message id."
             )
-            return None
+            return False
         current_sent: int = int.from_bytes(current_id[:8], byteorder="big")
         if current_id == bytes.fromhex(msg["msgid"]):
             self.log.info(
                 f"Ignoring a repeat adaptor-sig bid accept for bid {self.log.id(bid.bid_id)}."
             )
-            return None
+            return False
         if msg["sent"] < current_sent:
             self.log.info(
                 f"Ignoring an adaptor-sig bid accept for bid {self.log.id(bid.bid_id)} sent before the one being received."
             )
-            return None
-        linked: bool = (
-            min(offer.protocol_version, bid.protocol_version)
-            >= PROTOCOL_VERSION_SPLIT_PARENT
-        )
-        # Unlinked parts are told apart by send time alone
-        if not linked and msg["sent"] == current_sent:
-            self.log.info(
-                f"Ignoring an adaptor-sig bid accept for bid {self.log.id(bid.bid_id)} sent in the same second as the one being received."
-            )
-            return None
+            return False
         self.log.info(
             f"Replacing the adaptor-sig bid accept for bid {self.log.id(bid.bid_id)} with a later one."
         )
-        return not linked
+        return True
 
     def getSplitChunkRefusal(
         self, cursor, msg, msg_type: int, bid_id: bytes, now: int
@@ -17136,11 +17099,8 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         )
 
         replacing: bool = bid.state == BidStates.BID_RECEIVING
-        replace_unlinked: bool = False
-        if replacing:
-            replace_unlinked = self.laterAcceptReplaces(bid, offer, xmr_swap, msg)
-            if replace_unlinked is None:
-                return
+        if replacing and not self.laterAcceptReplaces(bid, xmr_swap, msg):
+            return
 
         ensure(bid.expire_at > self.getTime() + self._bid_expired_leeway, "Bid expired")
 
@@ -17176,16 +17136,6 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
 
         try:
             cursor = self.openDB()
-            if replace_unlinked:
-                cursor.execute(
-                    "DELETE FROM xmr_split_data WHERE bid_id = :bid_id AND msg_type = :msg_type AND addr_from = :addr_from AND parent_msg_id IS NULL AND created_at < :sent",
-                    {
-                        "bid_id": bid_id,
-                        "msg_type": int(XmrSplitMsgTypes.BID),
-                        "addr_from": offer.addr_from,
-                        "sent": msg["sent"],
-                    },
-                )
             self.saveBid(bid_id, bid, xmr_swap=xmr_swap, cursor=cursor)
             if not replacing:
                 self.notify(NT.BID_ACCEPTED, {"bid_id": bid_id.hex()}, cursor)
