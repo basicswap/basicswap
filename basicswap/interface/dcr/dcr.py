@@ -288,10 +288,6 @@ class DCRInterface(FeeValidator, Secp256k1Interface):
         return vout.value
 
     @staticmethod
-    def setVoutValue(vout, value) -> None:
-        vout.value = value
-
-    @staticmethod
     def getVoutScriptPubKey(vout) -> bytes:
         return vout.script_pubkey
 

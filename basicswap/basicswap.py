@@ -6196,20 +6196,13 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             amount_to_out: int = ci_to.getVoutValue(tx_obj.vout[lock_vout])
 
         amount_from_out: int = (amount_to_out * (10 ** ci_from.exp())) // rate
-        extra_options = {"bid_rate": rate}
-        amount_adjusted, amount_to_adjusted, bid_rate = self.setBidAmounts(
-            amount_from_out, offer, extra_options, ci_from
-        )
-        if amount_to_adjusted < amount_to_out:
-            ci_to.setVoutValue(tx_obj.vout[lock_vout], amount_to_adjusted)
-
         self.log.debug(
-            f"Amounts after subfee: to {ci_to.format_amount(amount_to_adjusted)} {ci_to.ticker()}, from {ci_from.format_amount(amount_adjusted)} {ci_from.ticker()}"
+            f"Amounts after subfee: to {ci_to.format_amount(amount_to_out)} {ci_to.ticker()}, from {ci_from.format_amount(amount_from_out)} {ci_from.ticker()}"
         )
         tx_data: bytes = tx_obj.serialize_without_witness()
         return {
-            "amount_from": amount_adjusted,
-            "amount_to": amount_to_adjusted,
+            "amount_from": amount_from_out,
+            "amount_to": amount_to_out,
             "bid_tx": tx_data,
         }
 
