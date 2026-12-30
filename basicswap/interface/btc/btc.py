@@ -4788,10 +4788,11 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
                 output["value"]
                 for output in self._getSpendableOutputsElectrum(include_locked)
             )
+        except TemporaryError:
+            raise
         except Exception as e:
             raise TemporaryError(
-                f"Could not check the spendable {self.coin_name()} balance. "
-                "Try again once the Electrum wallet is synced."
+                f"Could not check the spendable {self.coin_name()} balance: {e}"
             ) from e
 
     def getSpendableBalance(self) -> int:
