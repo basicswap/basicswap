@@ -1049,6 +1049,24 @@ class TestBLockTxRetry(unittest.TestCase):
         self.assertEqual(c.unlocked, [])
         self.assertNotIn(EventLogTypes.LOCK_TX_B_ABANDONED_LOCK_CLOSE, c.events)
 
+    def test_waits_while_the_lock_time_left_is_unknown(self):
+        from basicswap.basicswap import BasicSwap
+        from basicswap.basicswap_util import TxLockTypes
+        from basicswap.interface.base import TemporaryError
+
+        c = self.make_client()
+        offer, xmr_offer = c.sc.getXmrOfferFromSession(None, None)
+        offer.lock_type = TxLockTypes.SEQUENCE_LOCK_TIME
+        xmr_offer.lock_time_1 = c.ci.getExpectedSequence(offer.lock_type, 4 * 60 * 60)
+        c.sc.queryOne = lambda *args: xmr_offer
+        c.ci.getChainMedianTime = lambda: None
+        c.sc.getLegLockRemaining = lambda *args: BasicSwap.getLegLockRemaining(
+            c.sc, *args
+        )
+
+        self.assertRaises(TemporaryError, c.sc.sendXmrBidCoinBLockTx, c.bid_id, None)
+        self.assertEqual(c.published, [])
+
     def record_shared_tx(self, c) -> bytes:
         locks = [
             (swap.vkbv, swap.pkbs, leg.amount_to)
