@@ -1130,6 +1130,16 @@ class DBMethods:
             raise
         cursor.execute(f"RELEASE SAVEPOINT {name}")
 
+    @contextmanager
+    def readDB(self):
+        cursor = self.openDB()
+        try:
+            if not self._db_con.in_transaction:
+                cursor.execute("BEGIN")
+            yield cursor
+        finally:
+            self.closeDB(cursor, commit=False)
+
     def _onDBCommitted(self) -> None:
         pass
 
