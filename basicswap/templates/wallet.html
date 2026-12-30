@@ -2,7 +2,7 @@
 {% from 'style.html' import select_box_arrow_svg, select_box_class, circular_arrows_svg, circular_error_svg, circular_info_svg, cross_close_svg, withdraw_svg, utxo_groups_svg, create_utxo_svg, red_cross_close_svg, blue_cross_close_svg, circular_update_messages_svg, circular_error_messages_svg, love_svg %}
 {% from 'macros.html' import page_header %}
 <script src="/static/js/libs//qrcode.js"></script>
-<script src="/static/js/modules/qrcode-manager.js"></script>
+<script src="/static/js/modules/qrcode-manager.js?v={{ static_v }}"></script>
 
 {{ page_header((w.name if w.name.startswith(w.symbol) else '(' ~ w.symbol ~ ') ' ~ w.name) ~ ' Wallet', icon=w.name, title_size='text-3xl', title_extra_class='', dots_style='all') }}
 
@@ -1002,7 +1002,7 @@
   </div>
 </div>
 
-<script src="/static/js/pages/wallet-page.js"></script>
+<script src="/static/js/pages/wallet-page.js?v={{ static_v }}"></script>
 
 {% include 'footer.html' %}
 </body>
