@@ -535,9 +535,9 @@ def js_offers(self, url_split, post_string, is_json, sent=False) -> bytes:
         if have_data_entry(post_data, "with_extra_info"):
             with_extra_info = toBool(get_data_entry(post_data, "with_extra_info"))
 
-    offers = swap_client.listOffers(sent, filters)
     rv = []
     with swap_client.readDB():
+        offers = swap_client.listOffers(sent, filters)
         for o in offers:
             ci_from = swap_client.ci(o.coin_from)
             ci_to = swap_client.ci(o.coin_to)
