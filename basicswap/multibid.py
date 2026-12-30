@@ -17,7 +17,6 @@ from .basicswap_util import (
     AutomationOverrideOptions,
     BidStates,
     bidderLimit,
-    knownIdentityRefusal,
     PRICE_TRADING_MAX_AGE,
     SwapTypes,
     TxLockTypes,
@@ -43,7 +42,7 @@ from .bidplanner import (
 )
 from .db_util import active_makers_history
 from .protocols import evm_xmr_swap_1
-from .util import ensure, zeroIfNone
+from .util import ensure
 
 ANCHOR_MARKET: str = "market"
 ANCHOR_BEST: str = "best"
@@ -513,15 +512,7 @@ def knownToMakers(swap_client, offers) -> frozenset:
     for addr in {
         o.addr_from for o in offers if o.auto_accept_type == AUTO_ACCEPT_KNOWN_ONLY
     }:
-        identity = swap_client.getIdentity(addr)
-        # The maker's sent counts for our bid address mirror our recv counts for it.
-        if identity is not None and (
-            knownIdentityRefusal(
-                zeroIfNone(identity.num_recv_bids_successful),
-                zeroIfNone(identity.num_recv_bids_failed),
-            )
-            is None
-        ):
+        if swap_client.getOwnStanding(addr) >= 1.0:
             rv.add(addr)
     return frozenset(rv)
 
@@ -532,15 +523,12 @@ def makerRefusals(swap_client, offers, min_maker_age: int) -> dict:
     for addr in {o.addr_from for o in offers}:
         identity = swap_client.getIdentity(addr)
         if (
-            identity is None
-            or identity.automation_override == AutomationOverrideOptions.ALWAYS_ACCEPT
+            identity is not None
+            and identity.automation_override == AutomationOverrideOptions.ALWAYS_ACCEPT
         ):
             continue
-        record = (
-            zeroIfNone(identity.num_recv_bids_successful),
-            zeroIfNone(identity.num_recv_bids_failed),
-        )
-        if any(record) and knownIdentityRefusal(*record):
+        completed, failed_units = swap_client.getOwnUnits(addr)
+        if failed_units > 0 and completed <= failed_units:
             failed.add(addr)
 
     too_new = set()

@@ -376,14 +376,6 @@ def bidderLimit(offer, standing: float) -> int:
     return min(offer.amount_from, int(newcomerLimit(offer) * (1 + standing)))
 
 
-def knownIdentityRefusal(num_successful: int, num_failed: int) -> str | None:
-    if num_successful < 1:
-        return "Bidder has too few successful swaps"
-    if num_successful <= num_failed:
-        return "Bidder has too many failed swaps"
-    return None
-
-
 def newcomerLimit(offer) -> int:
     # Offers stored before 0.20 have no limit
     return offer.public_max_amount or offer.amount_from

@@ -53,7 +53,6 @@ from .basicswap_util import (
     newcomer_slot_states_following,
     newcomer_slot_states_leading,
     bidderLimit,
-    knownIdentityRefusal,
     MessageNetworks,
     MessageTypes,
     NotificationTypes as NT,
@@ -13290,7 +13289,9 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             reverse_bid=self.is_reverse_ads_bid(offer.coin_from, offer.coin_to),
         )
 
-    def evaluateKnownIdentityForAutoAccept(self, strategy, identity_stats) -> bool:
+    def evaluateKnownIdentityForAutoAccept(
+        self, strategy, identity_stats, standing: float
+    ) -> bool:
         if identity_stats:
             if (
                 identity_stats.automation_override
@@ -13303,20 +13304,9 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             ):
                 return True
 
-        if strategy.only_known_identities:
-            if not identity_stats:
-                raise AutomationConstraint("Unknown bidder")
-
-            # TODO: More options
-            refusal = knownIdentityRefusal(
-                zeroIfNone(identity_stats.num_sent_bids_successful)
-                + zeroIfNone(identity_stats.num_recv_bids_successful),
-                zeroIfNone(identity_stats.num_sent_bids_failed)
-                + zeroIfNone(identity_stats.num_recv_bids_failed),
-            )
-            if refusal:
-                raise AutomationConstraint(refusal)
-        return True
+        if strategy.only_known_identities and standing < 1.0:
+            raise AutomationConstraint(f"Bidder not known, standing {standing:.2f}")
+        return False
 
     def getStandingUnits(
         self, cursor, key: str, where: str, params: dict
@@ -13352,22 +13342,54 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         ).get(bid_addr, (0.0, 0.0))
         return max(completed - failed, 0.0)
 
-    def getOwnStanding(self, offer_addr: str) -> float:
-        """Our standing with the maker at offer_addr, as its node counts it."""
+    def getOwnUnits(self, offer_addr: str) -> tuple[float, float]:
+        """Units completed and failed on our bids to the maker at offer_addr."""
         bid_addr = self.getBidAddressForMaker(offer_addr)
         if bid_addr is None:
-            return 0.0
+            return 0.0, 0.0
         cursor = self.openDB()
         try:
-            completed, failed = self.getStandingUnits(
+            return self.getStandingUnits(
                 cursor,
                 "b.bid_addr",
                 "o.addr_from = :offer_addr AND b.bid_addr = :bid_addr",
                 {"offer_addr": offer_addr, "bid_addr": bid_addr},
             ).get(bid_addr, (0.0, 0.0))
-            return max(completed - failed, 0.0)
         finally:
             self.closeDB(cursor, commit=False)
+
+    def getOwnStanding(self, offer_addr: str) -> float:
+        """Our standing with the maker at offer_addr, as its node counts it."""
+        completed, failed = self.getOwnUnits(offer_addr)
+        return max(completed - failed, 0.0)
+
+    def getIdentityStanding(self, address: str) -> dict:
+        """Both directions of standing with address, in total and per address of ours."""
+        cursor = self.openDB()
+        try:
+            their_by_addr = self.getStandingUnits(
+                cursor,
+                "o.addr_from",
+                "o.was_sent = 1 AND b.bid_addr = :address",
+                {"address": address},
+            )
+            your_by_addr = self.getStandingUnits(
+                cursor,
+                "b.bid_addr",
+                "b.was_sent = 1 AND o.addr_from = :address",
+                {"address": address},
+            )
+        finally:
+            self.closeDB(cursor, commit=False)
+        return {
+            "their_completed": sum((c for c, _ in their_by_addr.values()), 0.0),
+            "their_failed": sum((f for _, f in their_by_addr.values()), 0.0),
+            "their_by_addr": {
+                k: max(c - f, 0.0) for k, (c, f) in their_by_addr.items()
+            },
+            "your": self.getOwnStanding(address),
+            "your_by_addr": {k: max(c - f, 0.0) for k, (c, f) in your_by_addr.items()},
+        }
 
     def getBidderStandings(self, addresses, cursor=None) -> dict[str, float]:
         if not addresses:
@@ -13831,13 +13853,11 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             identity_stats = self.queryOne(
                 KnownIdentity, use_cursor, {"address": bid.bid_addr}
             )
-            self.evaluateKnownIdentityForAutoAccept(strategy, identity_stats)
-            if not (
-                identity_stats
-                and identity_stats.automation_override
-                == AutomationOverrideOptions.ALWAYS_ACCEPT
-            ):
-                standing: float = self.getBidderStanding(use_cursor, bid.bid_addr)
+            standing: float = self.getBidderStanding(use_cursor, bid.bid_addr)
+            always_accept: bool = self.evaluateKnownIdentityForAutoAccept(
+                strategy, identity_stats, standing
+            )
+            if not always_accept:
                 bidder_limit: int = bidderLimit(offer, standing)
                 if bid_amount > bidder_limit:
                     raise AutomationConstraint(
@@ -13972,13 +13992,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             VisibilityOverrideOptions.BLOCK,
         ):
             return False
-        return (
-            knownIdentityRefusal(
-                zeroIfNone(identity.num_sent_bids_successful),
-                zeroIfNone(identity.num_sent_bids_failed),
-            )
-            is None
-        )
+        return self.getBidderStanding(cursor, bid_addr) >= 1.0
 
     def evictReceivingBid(self, offer_id: bytes, cursor) -> bool:
         rows = cursor.execute(
