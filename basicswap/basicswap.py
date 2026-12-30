@@ -245,8 +245,6 @@ MINPROTO_VERSION_SECRET_HASH = 4
 
 PROTOCOL_VERSION_ADAPTOR_SIG = 9
 MINPROTO_VERSION_ADAPTOR_SIG = 8
-# secp256k1 coin B key share proofs and kal_sig at this version or later sign a hash that includes the key
-PROTOCOL_VERSION_KEY_PROOFS = 8
 # Peers at these versions or later read smsg 2.3
 PROTOCOL_VERSION_SECRET_HASH_HEADER_SIGNED = 6
 PROTOCOL_VERSION_ADAPTOR_SIG_HEADER_SIGNED = 9
@@ -14196,14 +14194,9 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             if not ci_to.verifyPubkey(xmr_swap.pkbsf):
                 raise ValueError("Invalid coin b pubkey.")
         elif ci_to.curve_type() == Curves.secp256k1:
-            if bid.protocol_version >= PROTOCOL_VERSION_KEY_PROOFS:
-                xmr_swap.pkasf = ci_to.verifyKeyProof(
-                    xmr_swap.kbsf_dleag, "proof kbsf owned for swap", bid.offer_id
-                )
-            else:
-                xmr_swap.pkasf = ci_to.verifySigAndRecover(
-                    xmr_swap.kbsf_dleag, "proof kbsf owned for swap"
-                )
+            xmr_swap.pkasf = ci_to.verifyKeyProof(
+                xmr_swap.kbsf_dleag, "proof kbsf owned for swap", bid.offer_id
+            )
             if not ci_from.verifyPubkey(xmr_swap.pkasf):
                 raise ValueError("Invalid coin a pubkey.")
             xmr_swap.pkbsf = xmr_swap.pkasf
@@ -14282,14 +14275,9 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             xmr_swap.pkasl = xmr_swap.kbsl_dleag[0:33]
             xmr_swap.pkbsl = xmr_swap.kbsl_dleag[33 : 33 + 32]
         elif ci_to.curve_type() == Curves.secp256k1:
-            if bid.protocol_version >= PROTOCOL_VERSION_KEY_PROOFS:
-                xmr_swap.pkasl = ci_to.verifyKeyProof(
-                    xmr_swap.kbsl_dleag, "proof kbsl owned for swap", bid.bid_id
-                )
-            else:
-                xmr_swap.pkasl = ci_to.verifySigAndRecover(
-                    xmr_swap.kbsl_dleag, "proof kbsl owned for swap"
-                )
+            xmr_swap.pkasl = ci_to.verifyKeyProof(
+                xmr_swap.kbsl_dleag, "proof kbsl owned for swap", bid.bid_id
+            )
             xmr_swap.pkbsl = xmr_swap.pkasl
         else:
             raise ValueError("Unknown curve")
@@ -14931,12 +14919,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         )
 
         # Prove leader can sign for kal, sent in MSG4F
-        if bid.protocol_version >= PROTOCOL_VERSION_KEY_PROOFS:
-            xmr_swap.kal_sig = ci_from.signKeyProof(
-                kal, "proof key owned for swap", bid_id
-            )
-        else:
-            xmr_swap.kal_sig = ci_from.signCompact(kal, "proof key owned for swap")
+        xmr_swap.kal_sig = ci_from.signKeyProof(kal, "proof key owned for swap", bid_id)
 
         # Create Script lock spend tx
         xmr_swap.a_lock_spend_tx = ci_from.createSCLockSpendTx(
@@ -16611,15 +16594,10 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 tx_lock_refund_bytes=xmr_swap.a_lock_refund_tx,
             )
 
-            if bid.protocol_version >= PROTOCOL_VERSION_KEY_PROOFS:
-                pk_proven = ci_from.verifyKeyProof(
-                    xmr_swap.kal_sig, "proof key owned for swap", bid_id
-                )
-                ensure(pk_proven == xmr_swap.pkal, "kal proof pubkey mismatch")
-            else:
-                ci_from.verifyCompactSig(
-                    xmr_swap.pkal, "proof key owned for swap", xmr_swap.kal_sig
-                )
+            pk_proven = ci_from.verifyKeyProof(
+                xmr_swap.kal_sig, "proof key owned for swap", bid_id
+            )
+            ensure(pk_proven == xmr_swap.pkal, "kal proof pubkey mismatch")
 
             bid.setState(BidStates.XMR_SWAP_HAVE_SCRIPT_COIN_SPEND_TX)
             bid.setState(BidStates.XMR_SWAP_MSG_SCRIPT_LOCK_SPEND_TX)

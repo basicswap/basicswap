@@ -778,7 +778,10 @@ class Test(unittest.TestCase):
         for recid in range(4):
             candidate = b32(r) + b32(s) + bytes([recid])
             try:
-                if ci.verifySigAndRecover(candidate, message) == rogue:
+                recovered = PublicKey.from_signature_and_message(
+                    candidate, sha256(message.encode("utf-8")), hasher=None
+                ).format()
+                if recovered == rogue:
                     sig = candidate
                     break
             except Exception:
@@ -1346,33 +1349,6 @@ class Test(unittest.TestCase):
         sig = eck.sign(message.encode("utf-8"))
 
         ci.verifySig(pk, message_hash, sig)
-
-    def test_sign_compact(self):
-        ci = self.ci_btc()
-
-        vk = ci.getNewRandomKey()
-        pk = ci.getPubkey(vk)
-        sig = ci.signCompact(vk, "test signing message")
-        assert len(sig) == 64
-        ci.verifyCompactSig(pk, "test signing message", sig)
-
-        # Nonce is set deterministically (using default libsecp256k1 method rfc6979)
-        sig2 = ci.signCompact(vk, "test signing message")
-        assert sig == sig2
-
-    def test_sign_recoverable(self):
-        ci = self.ci_btc()
-
-        vk = ci.getNewRandomKey()
-        pk = ci.getPubkey(vk)
-        sig = ci.signRecoverable(vk, "test signing message")
-        assert len(sig) == 65
-        pk_rec = ci.verifySigAndRecover(sig, "test signing message")
-        assert pk == pk_rec
-
-        # Nonce is set deterministically (using default libsecp256k1 method rfc6979)
-        sig2 = ci.signRecoverable(vk, "test signing message")
-        assert sig == sig2
 
     def test_pubkey_to_address(self):
         ci = self.ci_btc()
