@@ -157,3 +157,39 @@ class Test(TestNostr2):
             sent=True,
             wait_for=320,
         )
+
+    def test_03_secret_hash_swap(self):
+        logger.info("---------- Test secret-hash swap over Nostr")
+
+        swap_clients = self.swap_clients
+        ci_from = swap_clients[0].ci(Coins.PART)
+        ci_to = swap_clients[1].ci(Coins.BTC)
+        swap_value = ci_from.make_int(random.uniform(0.2, 2.0), r=1)
+        rate_swap = ci_to.make_int(random.uniform(0.01, 0.1), r=1)
+        offer_id = swap_clients[0].postOffer(
+            Coins.PART,
+            Coins.BTC,
+            swap_value,
+            rate_swap,
+            swap_value,
+            SwapTypes.SELLER_FIRST,
+        )
+        wait_for_offer(test_delay_event, swap_clients[1], offer_id)
+        bid_id = swap_clients[1].postBid(offer_id, swap_value)
+        wait_for_bid(test_delay_event, swap_clients[0], bid_id, BidStates.BID_RECEIVED)
+        swap_clients[0].acceptBid(bid_id)
+        wait_for_bid(
+            test_delay_event,
+            swap_clients[0],
+            bid_id,
+            BidStates.SWAP_COMPLETED,
+            wait_for=320,
+        )
+        wait_for_bid(
+            test_delay_event,
+            swap_clients[1],
+            bid_id,
+            BidStates.SWAP_COMPLETED,
+            sent=True,
+            wait_for=320,
+        )
