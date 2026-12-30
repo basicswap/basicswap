@@ -417,7 +417,7 @@ class EVMInterface(CoinInterface):
 
         else:
             if subfee:
-                value_wei -= self.withdrawFeeWei()
+                value_wei -= self.withdrawFeeWei(addr_to)
                 if value_wei <= 0:
                     raise ValueError("Amount too small to pay the fee")
             sent["wei"] = value_wei
@@ -499,6 +499,8 @@ class EVMInterface(CoinInterface):
     RECEIPT_WAIT = 1
     # Gas used by a plain value transfer (the withdraw path).
     WITHDRAW_GAS = 21000
+    # Gas used by a gas drip that creates the claimer's account
+    DRIP_GAS = 210000
     # Design of the swaps this coin starts; gas constants come from it
     SWAP_CONTRACT = SwapCreator
     # The claim comes ~2 minutes after the drip; on Ethereum (~10 blocks) 4 full
@@ -537,9 +539,12 @@ class EVMInterface(CoinInterface):
             gas_price_wei = 0
         return gas_price_wei / (self.COIN() * self.WEI_PER_UNIT), "gas_price"
 
-    def withdrawFeeWei(self) -> int:
-        """Most a plain transfer can cost at the capped fee."""
-        return self.WITHDRAW_GAS * self.rpc.fee_params()["maxFeePerGas"]
+    def withdrawFeeWei(self, addr_to: str) -> int:
+        """Most a plain transfer to addr_to can cost at the capped fee."""
+        gas: int = self.rpc.estimate_gas(
+            {"from": self.account.address, "to": addr_to, "value": 1}
+        )
+        return gas * self.rpc.fee_params()["maxFeePerGas"]
 
     def dripGasCost(self, base_fee: int = None) -> int:
         """Wei a claim must hold for the node to accept it, once the base fee has
@@ -583,7 +588,7 @@ class EVMInterface(CoinInterface):
         )
         wei: int = gas * gas_price
         if drip:
-            wei += self.WITHDRAW_GAS * gas_price + self.dripGasCost(gas_price)
+            wei += self.DRIP_GAS * gas_price + self.dripGasCost(gas_price)
         return self.fromWei(wei, round_up=True)
 
     def toWei(self, amount: int) -> int:

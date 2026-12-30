@@ -110,7 +110,7 @@ class Anvil:
                 "nonce": rpc.get_transaction_count(owner.address),
                 "maxPriorityFeePerGas": gas_price,
                 "maxFeePerGas": gas_price * 2,
-                "gas": 6_000_000,
+                "gas": 12_000_000,
                 "value": 0,
                 "data": load_bytecode(self.design),
             },
