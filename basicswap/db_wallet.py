@@ -104,24 +104,5 @@ class WalletTxCache(Table):
     __index_tx_cache__ = Index("idx_tx_cache", "coin_type", "txid")
 
 
-class WalletPendingTx(Table):
-
-    __tablename__ = "wallet_pending_txs"
-
-    record_id = Column("integer", primary_key=True, autoincrement=True)
-    coin_type = Column("integer")
-    txid = Column("string")
-    tx_type = Column("string")
-    amount = Column("integer")
-    fee = Column("integer")
-    addresses = Column("string")
-    bid_id = Column("blob")
-    first_seen = Column("integer")
-    confirmed_at = Column("integer")
-
-    __unique_1__ = UniqueConstraint("coin_type", "txid")
-    __index_pending_coin__ = Index("idx_pending_coin", "coin_type", "confirmed_at")
-
-
 def extract_wallet_schema() -> dict:
     return extract_schema(input_globals=globals())
