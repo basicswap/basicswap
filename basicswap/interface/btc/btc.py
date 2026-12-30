@@ -3135,38 +3135,41 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
             outputs.append({"txid": txid, "vout": n, "value": tx_obj.vout[n].nValue})
         return outputs
 
+    def _getSpendableOutputsElectrum(self, include_locked: bool = False) -> list:
+        wm = self.getWalletManager()
+        backend = self.getBackend()
+        if not wm or not backend:
+            raise TemporaryError("Waiting for the Electrum wallet to be ready")
+        rv = []
+        addr_to_sh = wm.getSignableAddresses(self.coin_type())
+        if not addr_to_sh:
+            raise TemporaryError("Waiting for Electrum wallet addresses")
+        internal_shs = {
+            addr_to_sh[a]
+            for a in wm.getInternalAddresses(self.coin_type())
+            if a in addr_to_sh
+        }
+        batch_utxos = backend.getBatchUnspent(list(addr_to_sh.values()))
+        for sh, sh_utxos in batch_utxos.items():
+            for utxo in sh_utxos:
+                if utxo.get("confirmations", 0) < 1 and sh not in internal_shs:
+                    continue
+                if not include_locked and wm.isUTXOLocked(
+                    self.coin_type(), utxo.get("txid", ""), utxo.get("vout", 0)
+                ):
+                    continue
+                rv.append(
+                    {
+                        "txid": utxo["txid"],
+                        "vout": utxo["vout"],
+                        "value": utxo["value"],
+                    }
+                )
+        return rv
+
     def getSpendableOutputs(self):
         if self._connection_type == "electrum":
-            wm = self.getWalletManager()
-            backend = self.getBackend()
-            if not wm or not backend:
-                raise TemporaryError("Waiting for the Electrum wallet to be ready")
-            rv = []
-            addr_to_sh = wm.getSignableAddresses(self.coin_type())
-            if not addr_to_sh:
-                raise TemporaryError("Waiting for Electrum wallet addresses")
-            internal_shs = {
-                addr_to_sh[a]
-                for a in wm.getInternalAddresses(self.coin_type())
-                if a in addr_to_sh
-            }
-            batch_utxos = backend.getBatchUnspent(list(addr_to_sh.values()))
-            for sh, sh_utxos in batch_utxos.items():
-                for utxo in sh_utxos:
-                    if utxo.get("confirmations", 0) < 1 and sh not in internal_shs:
-                        continue
-                    if wm.isUTXOLocked(
-                        self.coin_type(), utxo.get("txid", ""), utxo.get("vout", 0)
-                    ):
-                        continue
-                    rv.append(
-                        {
-                            "txid": utxo["txid"],
-                            "vout": utxo["vout"],
-                            "value": utxo["value"],
-                        }
-                    )
-            return rv
+            return self._getSpendableOutputsElectrum()
 
         return [
             {
@@ -4779,17 +4782,29 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
             return self._describeTxLocal(tx_hex)
         return self.rpc("decoderawtransaction", [tx_hex])
 
+    def _getBalanceElectrum(self, include_locked: bool) -> int:
+        try:
+            return sum(
+                output["value"]
+                for output in self._getSpendableOutputsElectrum(include_locked)
+            )
+        except Exception as e:
+            raise TemporaryError(
+                f"Could not check the spendable {self.coin_name()} balance. "
+                "Try again once the Electrum wallet is synced."
+            ) from e
+
     def getSpendableBalance(self) -> int:
         if self._connection_type == "electrum":
-            try:
-                return sum(output["value"] for output in self.getSpendableOutputs())
-            except Exception as e:
-                raise TemporaryError(
-                    f"Could not check the spendable {self.coin_name()} balance. "
-                    "Try again once the Electrum wallet is synced."
-                ) from e
+            return self._getBalanceElectrum(include_locked=False)
 
         return self.make_int(self.rpc_wallet("getbalances")["mine"]["trusted"])
+
+    def getTrustedBalance(self) -> int:
+        if self._connection_type == "electrum":
+            return self._getBalanceElectrum(include_locked=True)
+
+        return self.getSpendableBalance()
 
     def getBalances(self) -> tuple[int, int]:
         """(spendable, total) wallet balance."""
