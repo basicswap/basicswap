@@ -814,7 +814,7 @@ async function fetchOffers() {
 
         CacheManager.set('offers_cached', jsonData, 'offers');
 
-        applyFilters();
+        applyFilters({ preservePage: true });
         updatePaginationInfo();
 
         fetchPricesAsync().then(prices => {
@@ -834,7 +834,7 @@ async function fetchOffers() {
         if (cachedOffers?.value) {
             jsonData = cachedOffers.value;
             originalJsonData = [...jsonData];
-            applyFilters();
+            applyFilters({ preservePage: true });
         }
         ui.displayErrorMessage('Failed to fetch offers. Please try again later.');
     } finally {
@@ -961,11 +961,6 @@ function updatePaginationInfo() {
     const validOffers = getValidOffers();
     const totalItems = validOffers.length;
     const totalPages = Math.max(1, Math.ceil(totalItems / itemsPerPage));
-    const previousPage = currentPage;
-
-    if (previousPage !== currentPage) {
-        debugPaginationChange('updatePaginationInfo', previousPage, currentPage);
-    }
 
     if (currentPageSpan) currentPageSpan.textContent = totalPages > 0 ? currentPage : 0;
     if (totalPagesSpan) totalPagesSpan.textContent = totalPages;
@@ -1150,16 +1145,6 @@ async function updateOffersTable(options = {}) {
         if (validOffers.length === 0) {
             handleNoOffersScenario();
             return;
-        }
-
-        const totalPages = Math.ceil(validOffers.length / itemsPerPage);
-
-        if (!options.fromPaginationClick) {
-            const oldPage = currentPage;
-            currentPage = Math.max(1, Math.min(currentPage, totalPages));
-            if (oldPage !== currentPage) {
-                debugPaginationChange('updateOffersTable auto-adjust', oldPage, currentPage);
-            }
         }
 
         const startIndex = (currentPage - 1) * itemsPerPage;
@@ -2009,10 +1994,16 @@ function applyFilters(options = {}) {
         window.filterTimeout = null;
     }
 
+    if (!options.preservePage) {
+        currentPage = 1;
+    }
+
     try {
         window.filterTimeout = CleanupManager.setTimeout(() => {
-            currentPage = 1;
             jsonData = filterAndSortData();
+            const totalPages = Math.max(1, Math.ceil(jsonData.length / itemsPerPage));
+            currentPage = Math.min(currentPage, totalPages);
+            updatePaginationInfo();
             updateOffersTable(options);
             updateClearFiltersButton();
             window.filterTimeout = null;
@@ -2292,10 +2283,10 @@ function initializeTableEvents() {
                 if (!priceData && previousPrices) {
                     console.log('Using previous price data after failed refresh');
                     latestPrices = previousPrices;
-                    applyFilters({ incremental: false });
+                    applyFilters({ incremental: false, preservePage: true });
                 } else if (priceData) {
                     latestPrices = priceData;
-                    applyFilters({ incremental: false });
+                    applyFilters({ incremental: false, preservePage: true });
                 } else {
                     throw new Error('Unable to fetch price data');
                 }
@@ -2311,7 +2302,7 @@ function initializeTableEvents() {
                 const cachedData = CacheManager.get('prices_oracle');
                 if (cachedData?.value) {
                     latestPrices = cachedData.value;
-                    applyFilters();
+                    applyFilters({ preservePage: true });
                 }
             } finally {
                 window.isManualRefresh = false;
@@ -2625,7 +2616,7 @@ document.addEventListener('DOMContentLoaded', async function() {
                             latestPrices = previousPrices;
                         }
 
-                        applyFilters({ incremental: true, skipSkeleton: true });
+                        applyFilters({ incremental: true, skipSkeleton: true, preservePage: true });
                         updateProfitLossDisplays();
 
                         document.querySelectorAll('.usd-value').forEach(usdValue => {
