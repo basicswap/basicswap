@@ -203,7 +203,7 @@ class ElectrumBackend(WalletBackend):
         self._tx_detail_cache = {}
         self._tx_detail_cache_max = 10000
 
-        self._max_batch_size = 5
+        self._max_batch_size = 50
         self._background_mode = False
         self._txid_fn = None
 
