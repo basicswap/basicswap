@@ -165,6 +165,10 @@ class CoinInterface:
         # Trusted, unlocked outputs, or None when the coin cannot preselect inputs.
         return None
 
+    def getTrustedBalance(self) -> int:
+        """The spendable balance, with outputs reserved for swaps counted."""
+        return self.getSpendableBalance()
+
     @staticmethod
     def est_tx_input_vsize() -> int:
         return 0

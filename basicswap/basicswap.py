@@ -5049,7 +5049,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         balances = {}
         for coin_from in dict.fromkeys(row[1] for row in to_check):
             try:
-                balances[coin_from] = self.ci(Coins(coin_from)).getSpendableBalance()
+                balances[coin_from] = self.ci(Coins(coin_from)).getTrustedBalance()
             except Exception as e:
                 self.log.debug(
                     f"Standing offer floor check failed for {Coins(coin_from).name}: {e}"
@@ -5116,7 +5116,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             return
         try:
             ci = self.ci(Coins(offer.coin_from))
-            balance: int = ci.getSpendableBalance()
+            balance: int = ci.getTrustedBalance()
         except TemporaryError:
             raise
         except Exception as e:
