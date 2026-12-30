@@ -458,13 +458,7 @@ function coinMatches(offerCoin, filterCoin) {
         const filterFirstWord = filterCoin.split(' ')[0];
         const offerFirstWord = offerCoin.split(' ')[0];
 
-        if (filterFirstWord === 'bitcoin' && offerFirstWord === 'bitcoin') {
-            const filterHasCash = filterCoin.includes('cash');
-            const offerHasCash = offerCoin.includes('cash');
-            return filterHasCash === offerHasCash;
-        }
-
-        if (filterFirstWord === offerFirstWord && filterFirstWord.length > 4) {
+        if (filterFirstWord !== 'bitcoin' && filterFirstWord === offerFirstWord && filterFirstWord.length > 4) {
             return true;
         }
     }

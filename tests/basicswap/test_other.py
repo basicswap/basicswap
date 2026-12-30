@@ -11,6 +11,7 @@ import base64
 import collections
 import hashlib
 import itertools
+import json
 import logging
 import os
 import random
@@ -18,6 +19,7 @@ import secrets
 import tarfile
 import tempfile
 import threading
+import time
 import unittest
 
 from coincurve.ed25519 import ed25519_get_pubkey
@@ -267,6 +269,118 @@ class Test(unittest.TestCase):
         assert wallet_info["unconfirmed_balance"] == 0.5
         assert wallet_info["immature_balance"] == 0.25
         assert calls.count("getbalances") == 1
+
+    def test_btcb2_refuses_bitcoin_rpc(self):
+        from basicswap.interface.btcb2.btcb2 import BTCB2Interface
+
+        ci = BTCB2Interface(
+            {"rpcport": 0, "rpcauth": "none", **REQUIRED_SETTINGS},
+            "mainnet",
+            swap_client=_FakeSwapClient(),
+        )
+
+        def bitcoin_rpc(method, params=None):
+            self.assertEqual(method, "getdeploymentinfo")
+            return {"height": 1000000, "deployments": {}}
+
+        ci.rpc = bitcoin_rpc
+        with self.assertRaisesRegex(
+            ValueError, "Missing Bitcoin Blake2b deployment height"
+        ):
+            ci.publishTx(b"")
+
+    def test_btcb2_starts_while_syncing_to_the_fork(self):
+        from basicswap.interface.btcb2.btcb2 import BTCB2Interface
+
+        ci = BTCB2Interface(
+            {"rpcport": 0, "rpcauth": "none", **REQUIRED_SETTINGS},
+            "mainnet",
+            swap_client=_FakeSwapClient(),
+        )
+        syncing = {"height": 1000, "blake2b": {"height": 961640, "active": False}}
+        ci.rpc = lambda method, params=None: syncing
+        ci.rpc_wallet = lambda method, params=None: {}
+        ci.testDaemonRPC(with_wallet=False)
+        ci.testDaemonRPC()
+
+    def test_btc_refuses_btcb2_rpc(self):
+        from basicswap.interface.ltc.ltc import LTCInterface
+        from basicswap.rpc import RPCError
+
+        core = {"height": 1000000, "deployments": {}}
+        forked = dict(core, blake2b={"height": 961640, "active": True})
+        asked = []
+
+        def connect(ci, answer, subversion="/Satoshi:31.3.0/") -> None:
+            def rpc(method, params=None):
+                asked.append(method)
+                if method == "getnetworkinfo":
+                    return {"subversion": subversion}
+                if method == "getdeploymentinfo" and isinstance(answer, Exception):
+                    raise answer
+                return answer if method == "getdeploymentinfo" else {}
+
+            asked.clear()
+            ci.rpc = ci.rpc_wallet = rpc
+
+        def start(ci, answer, *args) -> int:
+            connect(ci, answer, *args)
+            ci.testDaemonRPC(with_wallet=False)
+            checks: int = asked.count("getdeploymentinfo")
+            ci.testDaemonRPC()
+            self.assertEqual(asked.count("getdeploymentinfo"), checks)
+            return checks
+
+        ci = self.ci_btc()
+        no_method = RPCError({"code": -32601, "message": "Method not found"})
+        for answer in (core, no_method):
+            self.assertEqual(start(ci, answer), 1)
+            asked.clear()
+            ci.checkSwapChain()
+            self.assertEqual(asked, [])
+        for active in (False, True):
+            with self.assertRaisesRegex(ValueError, "follows the Bitcoin Blake2b"):
+                start(ci, dict(core, blake2b={"height": 961640, "active": active}))
+        with self.assertRaisesRegex(RPCError, "Loading block index"):
+            start(ci, RPCError({"code": -28, "message": "Loading block index…"}))
+
+        # An older Knots node is Bitcoin until it is upgraded
+        self.assertEqual(start(ci, core, "/Satoshi:29.3.0/Knots:20260508/"), 1)
+        ci.checkSwapChain()
+        connect(ci, forked)
+        with self.assertRaisesRegex(ValueError, "follows the Bitcoin Blake2b"):
+            ci.checkSwapChain()
+
+        # Only Bitcoin shares its chain with the fork
+        ltc = LTCInterface(
+            {"rpcport": 0, "rpcauth": "none", **REQUIRED_SETTINGS}, "regtest"
+        )
+        self.assertEqual(start(ltc, forked, "/Satoshi:0.21/Knots:1/"), 0)
+        ltc.checkSwapChain()
+        ltc.checkRPCChain(ltc.rpc)
+        self.assertNotIn("getdeploymentinfo", asked)
+
+    def test_xbt_live_is_asked_only_for_its_coin(self):
+        from unittest import mock
+
+        from basicswap.chainparams import Fiat
+        from basicswap.oracles import fetchXbtLiveRates
+
+        now = int(time.time())
+        reply = {"price": 312.5, "updated": now * 1000, "stats24": {"volUsd": 9}}
+
+        def fetch(coins) -> dict:
+            return fetchXbtLiveRates(_FakeSwapClient(), coins, Fiat.USD, now - 900)
+
+        with mock.patch(
+            "basicswap.oracles.readPriceURL", return_value=json.dumps(reply)
+        ) as read_url:
+            self.assertEqual(fetch([Coins.BTC, Coins.XMR]), {})
+            read_url.assert_not_called()
+            self.assertEqual(
+                fetch([Coins.BTC, Coins.BTCB2]), {Coins.BTCB2: (312.5, 9, None)}
+            )
+            read_url.assert_called_once()
 
     def test_ltc_hogex(self):
         from basicswap.interface.ltc.ltc import LTCInterface

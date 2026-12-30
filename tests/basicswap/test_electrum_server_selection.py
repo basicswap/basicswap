@@ -13,6 +13,22 @@ CLEARNET = "electrum.example.com:50002:true"
 
 
 class TestElectrumServerSelection(unittest.TestCase):
+    def test_mainnet_defaults_not_used_on_other_networks(self):
+        for coin in ("bitcoin", "litecoin", "bitcoinblake2b"):
+            with self.subTest(coin=coin):
+                self.assertTrue(ElectrumServer(coin)._servers)
+                self.assertFalse(ElectrumServer(coin, network="testnet")._servers)
+                server = ElectrumServer(
+                    coin,
+                    [CLEARNET],
+                    network="regtest",
+                    proxy_host="127.0.0.1",
+                    proxy_port=9050,
+                )
+                self.assertEqual(
+                    [s["host"] for s in server._servers], ["electrum.example.com"]
+                )
+
     def test_tor_with_onion_only_uses_onion(self):
         server = ElectrumServer(
             "bitcoin",

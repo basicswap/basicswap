@@ -162,6 +162,11 @@ DEFAULT_ELECTRUM_SERVERS = {
         {"host": "electrum.acinq.co", "port": 50002, "ssl": True},
         {"host": "btc.lastingcoin.net", "port": 50002, "ssl": True},
     ],
+    "bitcoinblake2b": [
+        {"host": "electrum.lazarus-xbt.xyz", "port": 50002, "ssl": True},
+        {"host": "pool.paperclip-xbt.xyz", "port": 50002, "ssl": True},
+        {"host": "electrum.bitcoinxor.org", "port": 50002, "ssl": True},
+    ],
     "litecoin": [
         {"host": "litecoin.stackwallet.com", "port": 20063, "ssl": True},
         {"host": "electrum-ltc.bysh.me", "port": 50002, "ssl": True},
@@ -194,12 +199,14 @@ class ElectrumConnection:
         cert_pins=None,
         coin_name="",
         public_only=False,
+        network="mainnet",
     ):
         self._host = host
         self._port = port
         self._use_ssl = use_ssl
         self._timeout = timeout
         self._coin_name = coin_name
+        self._network = network
         self._cert_pins = cert_pins if cert_pins is not None else CertPinStore()
         self._public_only = public_only
         self._misbehaving_callback = None
@@ -800,8 +807,12 @@ class ElectrumServer:
         proxy_port=None,
         cert_pins=None,
         max_servers: int = 1,
+        connection_class=ElectrumConnection,
+        network="mainnet",
     ):
         self._coin_name = coin_name
+        self._network = network
+        self._connection_class = connection_class
         self._log = log
         self._max_servers = max(1, int(max_servers))
         self._extra_connections = {}
@@ -862,21 +873,20 @@ class ElectrumServer:
         user_clearnet = self._parse_servers(clearnet_servers)
         user_onion = self._parse_servers(onion_servers)
 
-        final_onion = (
-            user_onion if user_onion else DEFAULT_ONION_SERVERS.get(coin_name, [])
+        self._using_default_servers = (
+            network == "mainnet" and not user_clearnet and not user_onion
         )
-
-        self._using_default_servers = not user_clearnet and not user_onion
+        final_clearnet = user_clearnet
+        final_onion = user_onion
+        if network == "mainnet":
+            final_clearnet = user_clearnet or DEFAULT_ELECTRUM_SERVERS.get(
+                coin_name, []
+            )
+            final_onion = user_onion or DEFAULT_ONION_SERVERS.get(coin_name, [])
 
         if use_tor:
             if user_onion:
                 final_clearnet = []
-            else:
-                final_clearnet = (
-                    user_clearnet
-                    if user_clearnet
-                    else DEFAULT_ELECTRUM_SERVERS.get(coin_name, [])
-                )
             self._servers = list(final_onion) + list(final_clearnet)
             if self._log:
                 self._log.info(
@@ -884,18 +894,14 @@ class ElectrumServer:
                     f"{len(final_onion)} .onion + {len(final_clearnet)} clearnet servers"
                 )
         else:
-            final_clearnet = (
-                user_clearnet
-                if user_clearnet
-                else DEFAULT_ELECTRUM_SERVERS.get(coin_name, [])
-            )
             self._servers = list(final_clearnet)
             if self._log:
                 self._log.info(
                     f"ElectrumServer {coin_name}: {len(final_clearnet)} clearnet servers"
                 )
 
-    def _parse_servers(self, servers) -> list:
+    @staticmethod
+    def _parse_servers(servers) -> list:
         parsed = []
         errors = []
         for srv in servers if servers else []:
@@ -921,7 +927,7 @@ class ElectrumServer:
     def _try_connect_server(self, server) -> bool:
         try:
             start_time = time.time()
-            conn = ElectrumConnection(
+            conn = self._connection_class(
                 server["host"],
                 server["port"],
                 server.get("ssl", True),
@@ -930,6 +936,7 @@ class ElectrumServer:
                 proxy_port=self._proxy_port,
                 cert_pins=self._cert_pins,
                 coin_name=self._coin_name,
+                network=self._network,
             )
             conn.register_misbehaving_callback(
                 lambda reason: self._blacklist_server(server, reason)
@@ -1121,7 +1128,7 @@ class ElectrumServer:
 
     def _open_extra(self, server):
         key = self._get_server_key(server)
-        conn = ElectrumConnection(
+        conn = self._connection_class(
             server["host"],
             server["port"],
             server.get("ssl", True),
@@ -1130,6 +1137,7 @@ class ElectrumServer:
             proxy_port=self._proxy_port,
             cert_pins=self._cert_pins,
             coin_name=self._coin_name,
+            network=self._network,
         )
         conn.connect()
         try:
@@ -1757,7 +1765,7 @@ class ElectrumServer:
 
     def ping_server(self, host, port, ssl=True, timeout=5):
         try:
-            test_conn = ElectrumConnection(
+            test_conn = self._connection_class(
                 host,
                 port,
                 ssl,
@@ -1767,6 +1775,7 @@ class ElectrumServer:
                 # Pins only come from servers the operator connects to
                 cert_pins=CertPinStore(),
                 coin_name=self._coin_name,
+                network=self._network,
                 public_only=True,
             )
             test_conn.connect()

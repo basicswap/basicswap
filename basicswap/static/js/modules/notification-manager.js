@@ -283,7 +283,8 @@ function ensureToastContainer() {
       13: 'FIRO',
       15: 'LTC (MWEB)',
       17: 'BCH',
-      18: 'DOGE'
+      18: 'DOGE',
+      22: 'BTCB2'
     };
     return coinMap[coinId] || `Coin ${coinId}`;
   }

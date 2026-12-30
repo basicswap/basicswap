@@ -1040,6 +1040,7 @@ def sendEvmLock(self, bid_id: bytes, cursor) -> None:
     def sign(tx_nonce):
         # Checked when a lock is signed: one already mined has left the balance
         if not sent:
+            _xmrInterface(self, offer).checkSwapChain()
             if _anyBlocked(self, ci_evm, (contract.address, evm_swap.evm_addr)):
                 raise TemporaryError("EVM lock not sent, an address is blocked")
             # Its reserve was checked on accept; a gas price rise since mustn't fail the swap

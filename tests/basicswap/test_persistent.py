@@ -75,6 +75,7 @@ from tests.basicswap.util.harness import (
     prepare_nodes,
 )
 from basicswap.interface.dcr.rpc import callrpc as callrpc_dcr
+from basicswap.interface.btcb2.core import BTCB2_RPC_PORT
 import basicswap.bin.run as runSystem
 
 test_path = os.path.expanduser(TEST_PATH)
@@ -163,6 +164,8 @@ def updateThread(cls):
                 cls.callbchrpc(0, "generatetoaddress", [1, cls.bch_addr])
             if cls.doge_addr is not None:
                 cls.calldogerpc(0, "generatetoaddress", [1, cls.doge_addr])
+            if cls.btcb2_addr is not None:
+                cls.callbtcb2rpc(0, "generatetoaddress", [1, cls.btcb2_addr])
         except Exception as e:
             print(f"updateThread error: {e}")
         cls.delay_event.wait(random.uniform(cls.update_min, cls.update_max))
@@ -504,6 +507,24 @@ def start_processes(self):
                 0, "generatetoaddress", [num_blocks - have_blocks, self.nmc_addr]
             )
 
+    if "bitcoinblake2b" in self.test_coins_list:
+        self.callbtcb2rpc = make_rpc_func(
+            BTCB2_RPC_PORT + PORT_OFS,
+            "test_btcb2_{0}:test_btcb2_pwd_{0}",
+            default_wallet="bsx_wallet",
+        )
+        self.btcb2_addr = self.callbtcb2rpc(
+            0, "getnewaddress", ["mining_addr", "bech32"]
+        )
+        have_blocks = self.callbtcb2rpc(0, "getblockcount")
+        if have_blocks < 150:
+            self.callbtcb2rpc(
+                0,
+                "generatetoaddress",
+                [150 - have_blocks, self.btcb2_addr],
+                timeout=120,
+            )
+
     if RESET_TEST:
         # Lower output split threshold for more stakeable outputs
         for i in range(NUM_NODES):
@@ -639,6 +660,7 @@ class BaseTestWithPrepare(unittest.TestCase):
     firo_addr = None
     bch_addr = None
     doge_addr = None
+    btcb2_addr = None
     test_coins_list = TEST_COINS_LIST.split(",")
 
     def setUp(self):
