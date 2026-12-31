@@ -11,7 +11,7 @@
   const DEFAULT_MAX_BIDS = 15;
   const SAVED_FIELDS = [
     'coin_from', 'coin_to', 'anchor', 'slip_percent', 'max_bids',
-    'leg_timeout_mins', 'allow_self_bids', 'manual_offers'
+    'leg_timeout_mins', 'min_maker_age_hours', 'allow_self_bids', 'manual_offers'
   ].filter((id) => document.getElementById(id));
 
   const FAILED_STATES = new Set([
@@ -281,6 +281,13 @@
     input.value = Math.min(10, Math.max(5, n));
   };
 
+  // Unused offers are pruned after 7 days by default, so few makers look older than that.
+  const clampMakerAge = () => {
+    const input = el('min_maker_age_hours');
+    const n = parseInt(input.value.trim(), 10);
+    input.value = Number.isNaN(n) ? input.defaultValue : Math.min(144, Math.max(0, n));
+  };
+
   const saveSettings = () => {
     const saved = {};
     SAVED_FIELDS.forEach((id) => {
@@ -490,6 +497,7 @@
       anchor: el('anchor').value,
       slip_percent: el('slip_percent').value,
       max_bids: el('max_bids').value,
+      min_maker_age_hours: el('min_maker_age_hours').value,
       allow_self_bids: checked('allow_self_bids')
     };
     if (spending && spendMax) {
@@ -758,6 +766,7 @@
     CoinPicker.init();
     restoreSettings();
     clampTimeout();
+    clampMakerAge();
     syncCoins();
     setupLiveOffers();
 
@@ -775,6 +784,9 @@
       el(id).addEventListener('change', () => {
         if (id === 'leg_timeout_mins') {
           clampTimeout();
+        }
+        if (id === 'min_maker_age_hours') {
+          clampMakerAge();
         }
         syncCoins();
         saveSettings();
@@ -805,7 +817,7 @@
       el('pay_amount').value = '';
     });
 
-    ['pay_amount', 'receive_amount', 'slip_percent', 'max_bids'].forEach((id) => {
+    ['pay_amount', 'receive_amount', 'slip_percent', 'max_bids', 'min_maker_age_hours'].forEach((id) => {
       el(id).addEventListener('keydown', (event) => {
         if (event.key === 'Enter') {
           event.preventDefault();
