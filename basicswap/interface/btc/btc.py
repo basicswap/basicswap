@@ -788,6 +788,8 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
             max_rate = agreed_rate * CPFP_MAX_RATE_MULTIPLIER
         if max_rate > 0:
             target = min(target, max_rate)
+        if parent_fee * 1000 >= target * parent_vsize:
+            return None
         child = CTransaction()
         child.nVersion = self.txVersion()
         child.vin.append(
