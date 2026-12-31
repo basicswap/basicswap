@@ -277,6 +277,18 @@
                   </div>
                 </div>
 
+                {% if not sent_offers %}
+                <div class="w-full md:w-auto p-1.5">
+                  <div class="relative">
+                    {{ input_arrow_down_svg | safe }}
+                    <select name="maker_age" id="maker_age" class="bg-gray-50 text-gray-900 appearance-none pr-10 pl-5 dark:bg-gray-500 dark:text-white border border-gray-300 dark:border-gray-400 dark:text-gray-50 dark:placeholder-gray-50 text-sm rounded-lg outline-none block w-full p-2.5 focus:ring-0">
+                      <option value="any" selected>All Makers</option>
+                      <option value="seen">Hide New Makers</option>
+                    </select>
+                  </div>
+                </div>
+                {% endif %}
+
                 <div class="w-full md:w-auto p-1.5">
                   <div class="relative">
                     <button type="button" id="clearFilters" class="transition-opacity duration-200 flex justify-center w-full px-4 py-2.5 font-medium text-sm hover:text-white dark:text-white dark:bg-gray-500 bg-coolGray-200 hover:bg-green-600 hover:border-green-600 rounded-lg transition duration-200 border border-coolGray-200 dark:border-gray-400 rounded-md shadow-button focus:ring-0 focus:outline-none" disabled>

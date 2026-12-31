@@ -58,6 +58,7 @@ from .multibid import (
     ANCHOR_MARKET,
     DEFAULT_BID_VALID_SECONDS,
     DEFAULT_MAX_BIDS,
+    DEFAULT_MIN_MAKER_AGE_HOURS,
     DEFAULT_SLIP_PERCENT,
     MAX_CONFIRM_WAIT_SECONDS,
     MIN_LEG_TIMEOUT_SECONDS,
@@ -68,6 +69,7 @@ from .multibid import (
     PLAN_ID_LENGTH,
 )
 from .db import Concepts
+from .db_util import active_makers_history
 
 
 def getFormData(post_string: str, is_json: bool):
@@ -519,8 +521,9 @@ def js_offers(self, url_split, post_string, is_json, sent=False) -> bytes:
             with_extra_info = toBool(get_data_entry(post_data, "with_extra_info"))
 
     rv = []
-    with swap_client.readDB():
+    with swap_client.readDB() as cursor:
         offers = swap_client.listOffers(sent, filters)
+        makers = {} if sent else active_makers_history(cursor, swap_client.getTime())
         for o in offers:
             ci_from = swap_client.ci(o.coin_from)
             ci_to = swap_client.ci(o.coin_to)
@@ -547,6 +550,10 @@ def js_offers(self, url_split, post_string, is_json, sent=False) -> bytes:
                 "message_nets": o.message_nets,
             }
             offer_data["auto_accept_type"] = getattr(o, "auto_accept_type", 0)
+            if not o.was_sent and o.addr_from in makers:
+                offer_data["maker_active_for"], offer_data["maker_days_active"] = (
+                    makers[o.addr_from]
+                )
 
             try:
                 tracking = swap_client.getOfferTrackingSummary(o)
@@ -746,6 +753,11 @@ def parseMultiBidRequest(swap_client, post_data):
     if batch_cap is not None:
         max_bids = min(max_bids, batch_cap)
 
+    min_maker_age_hours = int(
+        get_data_entry_or(post_data, "min_maker_age_hours", DEFAULT_MIN_MAKER_AGE_HOURS)
+    )
+    ensure(min_maker_age_hours >= 0, "min_maker_age_hours must not be negative")
+
     return {
         "coin_from": coin_from,
         "coin_to": coin_to,
@@ -757,6 +769,7 @@ def parseMultiBidRequest(swap_client, post_data):
             get_data_entry_or(post_data, "slip_percent", DEFAULT_SLIP_PERCENT)
         ),
         "max_bids": max_bids,
+        "min_maker_age": min_maker_age_hours * 3600,
         "allow_self_bids": toBool(
             get_data_entry_or(post_data, "allow_self_bids", "false")
         ),

@@ -251,6 +251,9 @@ class FakeSwapClient:
     def getTime(self) -> int:
         return 1000
 
+    def getIdentity(self, address: str):
+        return None
+
     def getLiveMinLock(self, coin_from, coin_to) -> int:
         return 5 * 60 * 60
 
