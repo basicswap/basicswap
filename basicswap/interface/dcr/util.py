@@ -23,11 +23,16 @@ def createDCRWallet(args, hex_seed, password, logging, delay_event):
     else:
         p = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=pipe_w, stderr=pipe_w)
 
+    created = False
+
     def readOutput():
+        nonlocal created
         buf = os.read(pipe_r, 1024).decode("utf-8")
         response = None
-        if "Opened wallet" in buf:
+        if created:
             pass
+        elif "Opened wallet" in buf:
+            created = True
         elif (
             "Enter the private passphrase for your new wallet" in buf
             or "Confirm passphrase" in buf
