@@ -695,7 +695,7 @@ def formatBids(swap_client, bids, filters) -> bytes:
                 "amount_to": amount_to,
                 "bid_rate": swap_client.ci(b[14]).format_amount(bid_rate),
                 "bid_state": strBidState(b[5]),
-                "addr_from": b[11],
+                "addr_from": b[11] if b[6] else (offer.addr_from if offer else None),
                 "addr_to": offer.addr_to if offer else None,
                 "plan_id": b[15].hex() if b[15] else None,
             }

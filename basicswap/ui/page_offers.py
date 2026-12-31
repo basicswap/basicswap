@@ -1127,7 +1127,7 @@ def page_offer(self, url_split: list[str], post_string: str) -> bytes:
                 ci_from.format_amount(amount_from),
                 strBidState(b[5]),
                 ci_to.format_amount(rate),
-                b[11],
+                b[11] if b[6] else offer.addr_from,
             )
         )
     data["amt_swapped"] = ci_from.format_amount(amt_swapped)
