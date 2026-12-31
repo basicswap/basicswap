@@ -76,6 +76,17 @@ def page_settings(self, url_split, post_string):
                     ),
                 }
                 swap_client.editGeneralSettings(data)
+            elif have_data_entry(form_data, "apply_swaps"):
+                active_tab = "swaps"
+                data = {
+                    "newcomer_slots_per_coin": int(
+                        get_data_entry_or(form_data, "newcomer_slots_per_coin", "3")
+                    ),
+                    "newcomer_slots_total": int(
+                        get_data_entry_or(form_data, "newcomer_slots_total", "5")
+                    ),
+                }
+                swap_client.editGeneralSettings(data)
             elif have_data_entry(
                 form_data, "preview_swap_wallets_prune"
             ) or have_data_entry(form_data, "prune_swap_wallets"):
@@ -626,6 +637,8 @@ def page_settings(self, url_split, post_string):
         "log_level": "debug" if swap_client.debug_logs else "info",
         "expire_unused_offers": swap_client._expire_unused_offers,
         "expire_db_records": swap_client._expire_db_records,
+        "newcomer_slots_per_coin": swap_client._newcomer_slots_per_coin,
+        "newcomer_slots_total": swap_client._newcomer_slots_total,
         "check_updates": swap_client.settings.get("check_updates", True),
     }
 

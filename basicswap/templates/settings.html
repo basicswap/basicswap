@@ -48,6 +48,9 @@
       <button class="{{ tab_on if current_tab == 'general' else tab_off }}" data-tab="general" id="general-tab">
        General
       </button>
+      <button class="{{ tab_on if current_tab == 'swaps' else tab_off }}" data-tab="swaps" id="swaps-tab">
+       Swaps
+      </button>
       <button class="{{ tab_on if current_tab == 'security' else tab_off }}" data-tab="security" id="security-tab">
        Security
       </button>
@@ -1002,6 +1005,42 @@
     <input type="hidden" name="prune_swap_wallets_days" value="{{ swap_wallets_prune.days }}">
    </form>
    {% endif %}
+  </div>
+
+  <div class="tab-content{% if current_tab != 'swaps' %} hidden{% endif %}" id="swaps" role="tabpanel" aria-labelledby="swaps-tab">
+   <form method="post" id="swaps-form">
+    <div class="space-y-6">
+
+     <div class="bg-coolGray-100 dark:bg-gray-500 rounded-xl  ">
+      <div class="px-6 py-4 ">
+       <h3 class="text-lg font-semibold text-gray-900 dark:text-white">
+        Newcomer Swaps
+       </h3>
+       <div class="mt-4">
+        <div class="flex items-center gap-3">
+          <div class="relative max-w-xs">
+           <input type="number" name="newcomer_slots_per_coin" autocomplete="off" min="0" max="1000" value="{{ general_settings.newcomer_slots_per_coin }}" class="hover:border-blue-500 bg-gray-50 text-gray-900 appearance-none dark:bg-gray-700 dark:text-white border border-gray-300 dark:border-gray-600 dark:placeholder-gray-400 text-sm rounded-lg outline-none focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 focus:ring-1 focus:outline-none">
+          </div>
+          <span class="text-sm text-gray-500 dark:text-gray-400">per coin</span>
+          <div class="relative max-w-xs">
+           <input type="number" name="newcomer_slots_total" autocomplete="off" min="0" max="1000" value="{{ general_settings.newcomer_slots_total }}" class="hover:border-blue-500 bg-gray-50 text-gray-900 appearance-none dark:bg-gray-700 dark:text-white border border-gray-300 dark:border-gray-600 dark:placeholder-gray-400 text-sm rounded-lg outline-none focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 focus:ring-1 focus:outline-none">
+          </div>
+          <span class="text-sm text-gray-500 dark:text-gray-400">in total</span>
+         </div>
+        <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">How many auto-accepted swaps can run at once with newcomers: bidders whose completed swaps with you, less failed ones, don't yet add up to one newcomer limit. Further bids wait for a slot. 0 for no limit</p>
+       </div>
+
+       <div class="flex justify-end pt-6  mt-6">
+        <button name="apply_swaps" value="Apply" type="submit" class="bg-blue-600 hover:bg-blue-700 text-white font-medium py-2 px-4 rounded-lg transition-colors focus:outline-none">
+         Apply Changes
+        </button>
+       </div>
+      </div>
+     </div>
+
+    </div>
+    <input type="hidden" name="formid" value="{{ form_id }}">
+   </form>
   </div>
 
   <div class="tab-content{% if current_tab != 'security' %} hidden{% endif %}" id="security" role="tabpanel" aria-labelledby="security-tab">

@@ -882,6 +882,28 @@ failed_swap_states = (
     BidStates.XMR_SWAP_FAILED_NOTHING_TO_RECOVER,
 )
 
+# A newcomer's accepted bid holds a newcomer slot in these states
+newcomer_slot_states_leading = (
+    BidStates.BID_ACCEPTED,
+    BidStates.BID_REQUEST_ACCEPTED,
+    BidStates.XMR_SWAP_MSG_SCRIPT_LOCK_TX_SIGS,
+    BidStates.XMR_SWAP_MSG_SCRIPT_LOCK_SPEND_TX,
+    BidStates.XMR_SWAP_HAVE_SCRIPT_COIN_SPEND_TX,
+    BidStates.XMR_SWAP_SCRIPT_COIN_LOCKED,
+    BidStates.XMR_SWAP_NOSCRIPT_COIN_LOCKED,
+)
+newcomer_slot_states_following = (
+    BidStates.BID_ACCEPTED,
+    BidStates.SWAP_INITIATED,
+    BidStates.SWAP_PARTICIPATING,
+    BidStates.XMR_SWAP_MSG_SCRIPT_LOCK_TX_SIGS,
+    BidStates.XMR_SWAP_MSG_SCRIPT_LOCK_SPEND_TX,
+    BidStates.XMR_SWAP_HAVE_SCRIPT_COIN_SPEND_TX,
+    BidStates.XMR_SWAP_SCRIPT_COIN_LOCKED,
+    BidStates.XMR_SWAP_NOSCRIPT_COIN_LOCKED,
+    BidStates.XMR_SWAP_LOCK_RELEASED,
+)
+
 
 def canAcceptBidState(state):
     return state in (

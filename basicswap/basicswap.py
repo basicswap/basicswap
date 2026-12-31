@@ -50,6 +50,8 @@ from .basicswap_util import (
     inactive_states,
     isActiveBidState,
     KeyTypes,
+    newcomer_slot_states_following,
+    newcomer_slot_states_leading,
     bidderLimit,
     knownIdentityRefusal,
     MessageNetworks,
@@ -707,6 +709,12 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         self._expire_db_records_after = self.get_int_setting(
             "expire_db_records_after", 7 * 86400, 0, 315600000
         )  # Seconds
+        self._newcomer_slots_per_coin = self.get_int_setting(
+            "newcomer_slots_per_coin", 3, 0, 1000
+        )
+        self._newcomer_slots_total = self.get_int_setting(
+            "newcomer_slots_total", 5, 0, 1000
+        )
         self._expire_message_events_after = self.get_int_setting(
             "expire_message_events_after", 7 * 86400, 0, 315600000
         )  # Seconds
@@ -4791,7 +4799,10 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 )
                 if strategy:
                     msg_buf.auto_accept_type = (
-                        2 if strategy.only_known_identities else 1
+                        2
+                        if strategy.only_known_identities
+                        or self.newcomerSlotsFull(cursor, coin_from_t)
+                        else 1
                     )
             else:
                 msg_buf.auto_accept_type = 0
@@ -13358,6 +13369,55 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         finally:
             self.closeDB(cursor, commit=False)
 
+    def getBidderStandings(self, addresses, cursor=None) -> dict[str, float]:
+        if not addresses:
+            return {}
+        use_cursor = self.openDB(cursor)
+        try:
+            params = {f"a{i}": a for i, a in enumerate(addresses)}
+            units = self.getStandingUnits(
+                use_cursor,
+                "b.bid_addr",
+                f"o.was_sent = 1 AND b.bid_addr IN ({', '.join(':' + k for k in params)})",
+                params,
+            )
+        finally:
+            if cursor is None:
+                self.closeDB(use_cursor, commit=False)
+        return {k: max(c - f, 0.0) for k, (c, f) in units.items()}
+
+    def newcomerSlotsFull(self, cursor, coin_from: int, exclude_bid_id=None) -> bool:
+        per_coin: int = self._newcomer_slots_per_coin
+        total: int = self._newcomer_slots_total
+        if per_coin == 0 and total == 0:
+            return False
+        leading = ", ".join(str(int(s)) for s in newcomer_slot_states_leading)
+        following = ", ".join(str(int(s)) for s in newcomer_slot_states_following)
+        query = (
+            "SELECT b.bid_addr, o.coin_from FROM bids b"
+            " JOIN offers o ON o.offer_id = b.offer_id"
+            " LEFT JOIN knownidentities k ON k.address = b.bid_addr AND k.active_ind = 1"
+            " WHERE o.was_sent = 1 AND b.bid_id != :exclude_bid_id"
+            " AND COALESCE(k.automation_override, 0) != :always_accept"
+            f" AND ((o.bid_reversed = 1 AND b.state IN ({leading}))"
+            f" OR (COALESCE(o.bid_reversed, 0) = 0 AND b.state IN ({following}))"
+            " OR EXISTS (SELECT 1 FROM actions a WHERE a.active_ind = 1"
+            " AND a.linked_id = b.bid_id AND a.action_type = :accept_bid))"
+        )
+        rows = cursor.execute(
+            query,
+            {
+                "exclude_bid_id": exclude_bid_id or b"",
+                "always_accept": int(AutomationOverrideOptions.ALWAYS_ACCEPT),
+                "accept_bid": int(ActionTypes.ACCEPT_BID),
+            },
+        ).fetchall()
+        standings = self.getBidderStandings({r[0] for r in rows}, cursor)
+        held = [r[1] for r in rows if standings.get(r[0], 0.0) < 1.0]
+        if per_coin > 0 and held.count(int(coin_from)) >= per_coin:
+            return True
+        return total > 0 and len(held) >= total
+
     def offerMarketDrift(
         self, offer, bid, max_age: int = PRICE_TRADING_MAX_AGE
     ) -> float | None:
@@ -13777,13 +13837,16 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 and identity_stats.automation_override
                 == AutomationOverrideOptions.ALWAYS_ACCEPT
             ):
-                bidder_limit: int = bidderLimit(
-                    offer, self.getBidderStanding(use_cursor, bid.bid_addr)
-                )
+                standing: float = self.getBidderStanding(use_cursor, bid.bid_addr)
+                bidder_limit: int = bidderLimit(offer, standing)
                 if bid_amount > bidder_limit:
                     raise AutomationConstraint(
                         f"Bid over the bidder's limit of {self.ci(offer.coin_from).format_amount(bidder_limit)}"
                     )
+                if standing < 1.0 and self.newcomerSlotsFull(
+                    use_cursor, offer.coin_from, bid.bid_id
+                ):
+                    raise AutomationConstraintTemporary("Newcomer slots full")
 
             try:
                 self.checkCoinsReady(offer.coin_from, offer.coin_to)
@@ -17951,6 +18014,22 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 if settings_copy.get("expire_unused_offers", True) != new_value:
                     self._expire_unused_offers = new_value
                     settings_copy["expire_unused_offers"] = new_value
+                    settings_changed = True
+
+            for key, default in (
+                ("newcomer_slots_per_coin", 3),
+                ("newcomer_slots_total", 5),
+            ):
+                if key not in data:
+                    continue
+                new_value = data[key]
+                ensure(
+                    isinstance(new_value, int) and 0 <= new_value <= 1000,
+                    f"{key} must be an integer from 0 to 1000",
+                )
+                if settings_copy.get(key, default) != new_value:
+                    setattr(self, f"_{key}", new_value)
+                    settings_copy[key] = new_value
                     settings_changed = True
 
             if "expire_db_records" in data:
