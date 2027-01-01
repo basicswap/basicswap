@@ -1323,22 +1323,24 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
             if cached is not None:
                 return cached
 
-            db_balance = 0
             wm = self.getWalletManager()
-            if wm:
-                try:
-                    db_balance = wm.getCachedTotalBalance(self.coin_type())
-                except Exception:
-                    pass
+            if wm is None:
+                return {
+                    "no_data": True,
+                    "name": self.coin_name(),
+                    "encrypted": True,
+                    "locked": True,
+                    "balance": 0,
+                    "unconfirmed_balance": 0,
+                }
 
             return {
-                "balance": db_balance / self.COIN() if db_balance else 0,
+                "balance": wm.getCachedTotalBalance(self.coin_type()) / self.COIN(),
                 "unconfirmed_balance": 0,
                 "immature_balance": 0,
                 "encrypted": True,
                 "locked": False,
                 "locked_utxos": 0,
-                "syncing": True,
             }
 
         rv = self.rpc_wallet("getwalletinfo")
