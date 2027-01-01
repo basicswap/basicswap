@@ -732,10 +732,7 @@ def describeBid(
             if TxTypes.XMR_SWAP_A_LOCK_REFUND in bid.txns:
                 refund_tx = bid.txns[TxTypes.XMR_SWAP_A_LOCK_REFUND]
                 if refund_tx.block_time is not None:
-                    raw_sequence = ci_leader.getExpectedSequence(
-                        offer.lock_type, offer.lock_value
-                    )
-                    seconds_locked = ci_leader.decodeSequence(raw_sequence)
+                    seconds_locked = ci_leader.decodeSequence(xmr_offer.lock_time_2)
                     refund_mtp = ci_leader.getMedianTimePastAtHeight(
                         max(refund_tx.block_height - 1, 0)
                     )

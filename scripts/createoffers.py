@@ -42,8 +42,9 @@ Create offers
             # Optional
             "enabled": Set to false to ignore offer template.
             "swap_type": Type of swap, defaults to "adaptor_sig"
-            "lock_hours": Contract lock period in hours. One of 4, 8, 12 or 24 (default: 4).
+            "lock_hours": Contract lock period in hours for EVM and secret hash swaps. One of 4, 8, 12 or 24 (default: 4). Adaptor-sig swaps use the standard lock for the coin pair.
             "min_swap_amount": Sets "amt_bid_min" on the offer, minimum purchase quantity when offer amount is variable.
+            "public_max_amount": Most a newcomer can take on auto-accept, increasing linearly with completed swaps and decreasing with failed ones (default: the whole offer).
             "revoke_drift_percent": Revoke and repost a live offer when its rate differs from the current template rate by more than this percent (minimum 0.5), 0 disables (default: the larger of "ratetweakpercent" and 1, or 0 for "static", "only" and "minrate" rate modes).
         },
         ...
@@ -1560,6 +1561,11 @@ def process_offers(args, config, script_state) -> None:
 
         if "min_swap_amount" in offer_template:
             offer_data["amt_bid_min"] = min_swap_amount
+        if "public_max_amount" in offer_template and offer_template["amount_variable"]:
+            offer_data["amt_public_max"] = max(
+                min_swap_amount,
+                min(float(offer_template["public_max_amount"]), offer_amount),
+            )
 
         if oracle_priced and revoke_drift_percent > 0:
             offer_data["rate_check_tweak"] = offer_template["ratetweakpercent"]

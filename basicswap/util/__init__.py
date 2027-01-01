@@ -60,7 +60,7 @@ class RevokedOffer(Exception):
     pass
 
 
-class LockTooShort(ValueError):
+class NonStandardLock(ValueError):
     pass
 
 

@@ -778,7 +778,10 @@ class Test(unittest.TestCase):
         for recid in range(4):
             candidate = b32(r) + b32(s) + bytes([recid])
             try:
-                if ci.verifySigAndRecover(candidate, message) == rogue:
+                recovered = PublicKey.from_signature_and_message(
+                    candidate, sha256(message.encode("utf-8")), hasher=None
+                ).format()
+                if recovered == rogue:
                     sig = candidate
                     break
             except Exception:
@@ -1346,33 +1349,6 @@ class Test(unittest.TestCase):
         sig = eck.sign(message.encode("utf-8"))
 
         ci.verifySig(pk, message_hash, sig)
-
-    def test_sign_compact(self):
-        ci = self.ci_btc()
-
-        vk = ci.getNewRandomKey()
-        pk = ci.getPubkey(vk)
-        sig = ci.signCompact(vk, "test signing message")
-        assert len(sig) == 64
-        ci.verifyCompactSig(pk, "test signing message", sig)
-
-        # Nonce is set deterministically (using default libsecp256k1 method rfc6979)
-        sig2 = ci.signCompact(vk, "test signing message")
-        assert sig == sig2
-
-    def test_sign_recoverable(self):
-        ci = self.ci_btc()
-
-        vk = ci.getNewRandomKey()
-        pk = ci.getPubkey(vk)
-        sig = ci.signRecoverable(vk, "test signing message")
-        assert len(sig) == 65
-        pk_rec = ci.verifySigAndRecover(sig, "test signing message")
-        assert pk == pk_rec
-
-        # Nonce is set deterministically (using default libsecp256k1 method rfc6979)
-        sig2 = ci.signRecoverable(vk, "test signing message")
-        assert sig == sig2
 
     def test_pubkey_to_address(self):
         ci = self.ci_btc()
@@ -5082,8 +5058,7 @@ class Test(unittest.TestCase):
         for case in time_locks + block_locks:
             sc.validateOfferLockValue(*case)
 
-        min_lock = sc.getOfferMinLock(Coins.BTC, Coins.XMR)
-        self.assertEqual(min_lock, 4 * 60 * 60)
+        min_lock = sc.getAdaptorSigMinLock(Coins.BTC, Coins.XMR)
         sc.validateOfferLockValue(*seq_time, min_lock)
         self.assertRaisesRegex(
             ValueError,
@@ -5118,8 +5093,22 @@ class Test(unittest.TestCase):
 
         # Block count lock types are only valid on regtest
         sc.chain = "mainnet"
-        for case in time_locks:
-            sc.validateOfferLockValue(*case)
+        lock_1, lock_2 = sc.getStandardLocks(Coins.BTC, Coins.XMR)
+        self.assertEqual((lock_1, lock_2), (4 * 60 * 60, 12 * 60 * 60))
+        self.assertEqual(sc.getStandardLocks(Coins.XMR, Coins.BTC)[0], lock_1)
+        self.assertEqual(
+            sc.getRefundSpendLockValue(Coins.BTC, Coins.XMR, lock_1), lock_2
+        )
+        sc.validateOfferLockValue(*seq_time, lock_1)
+        sc.validateOfferLockValue(*abs_time, 24 * 60 * 60)
+        for lock_value in (lock_1 - 1, lock_1 + 1, 24 * 60 * 60):
+            self.assertRaisesRegex(
+                ValueError,
+                "standard lock",
+                sc.validateOfferLockValue,
+                *seq_time,
+                lock_value,
+            )
         for case in block_locks:
             self.assertRaisesRegex(
                 ValueError,

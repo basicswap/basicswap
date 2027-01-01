@@ -234,6 +234,12 @@ class TestSelectCandidates(unittest.TestCase):
         candidates = classify_offers(offers, known_to_makers=frozenset({"maker"}))[0]
         self.assertEqual([c.offer_id for c in candidates], [b"known"])
 
+    def test_bidder_limit_caps_auto_accept_legs(self):
+        offers = [FakeOffer(b"capped", 10, 0.40)]
+
+        candidates = classify_offers(offers, bidder_limits={b"capped": coin(2)})[0]
+        self.assertEqual([c.max_amount for c in candidates], [coin(2)])
+
     def test_a_thin_auto_accept_book_yields_a_worse_plan(self):
         offers = [
             FakeOffer(b"cheap", 10, 0.40, auto_accept_type=AUTO_ACCEPT_NONE),

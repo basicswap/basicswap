@@ -277,6 +277,18 @@
                   </div>
                 </div>
 
+                {% if not sent_offers %}
+                <div class="w-full md:w-auto p-1.5">
+                  <div class="relative">
+                    {{ input_arrow_down_svg | safe }}
+                    <select name="maker_age" id="maker_age" class="bg-gray-50 text-gray-900 appearance-none pr-10 pl-5 dark:bg-gray-500 dark:text-white border border-gray-300 dark:border-gray-400 dark:text-gray-50 dark:placeholder-gray-50 text-sm rounded-lg outline-none block w-full p-2.5 focus:ring-0">
+                      <option value="any" selected>All Makers</option>
+                      <option value="seen">Hide New Makers</option>
+                    </select>
+                  </div>
+                </div>
+                {% endif %}
+
                 <div class="w-full md:w-auto p-1.5">
                   <div class="relative">
                     <button type="button" id="clearFilters" class="transition-opacity duration-200 flex justify-center w-full px-4 py-2.5 font-medium text-sm hover:text-white dark:text-white dark:bg-gray-500 bg-coolGray-200 hover:bg-green-600 hover:border-green-600 rounded-lg transition duration-200 border border-coolGray-200 dark:border-gray-400 rounded-md shadow-button focus:ring-0 focus:outline-none" disabled>
@@ -328,18 +340,14 @@
                      <span class="sort-icon ml-1 text-gray-600 dark:text-gray-400" id="sort-icon-0">↓</span>
                   </div>
                 </th>
-                <th class="p-0 hidden xl:block">
-                  <div class="py-3 px-4 text-left bg-coolGray-200 dark:bg-gray-600">
+                <th class="p-0 hidden xl:table-cell">
+                  <div class="py-3 px-3 text-left bg-coolGray-200 dark:bg-gray-600">
                     <span class="text-sm text-gray-600 dark:text-gray-300 font-semibold">Details</span>
                   </div>
                 </th>
                 <th class="p-0">
-                  <div class="py-3 px-4 bg-coolGray-200 dark:bg-gray-600 text-left">
-                    {% if sent_offers %}
-                    <span class="text-sm text-gray-600 dark:text-gray-300 font-semibold">Max Recv</span>
-                    {% else %}
-                    <span class="text-sm text-gray-600 dark:text-gray-300 font-semibold">Max Send</span>
-                    {% endif %}
+                  <div class="py-3 px-3 bg-coolGray-200 dark:bg-gray-600 text-left">
+                    <span class="text-sm text-gray-600 dark:text-gray-300 font-semibold" title="Most the taker can send{% if not sent_offers %}: your limit with this maker{% endif %}">Taker Sends</span>
                   </div>
                 </th>
                 <th class="p-0">
@@ -348,16 +356,12 @@
                   </div>
                 </th>
                 <th class="p-0">
-                  <div class="py-3 px-4 bg-coolGray-200 dark:bg-gray-600 text-right">
-                    {% if sent_offers %}
-                    <span class="text-sm text-gray-600 dark:text-gray-300 font-semibold pr-2">Your Liq.</span>
-                    {% else %}
-                    <span class="text-sm text-gray-600 dark:text-gray-300 font-semibold pr-2">Max Recv</span>
-                    {% endif %}
+                  <div class="py-3 px-3 bg-coolGray-200 dark:bg-gray-600 text-right">
+                    <span class="text-sm text-gray-600 dark:text-gray-300 font-semibold" title="Most the maker sends{% if not sent_offers %} to you{% endif %}">Maker Sends</span>
                   </div>
                 </th>
                 <th class="p-0" data-sortable="true" data-column-index="6">
-                  <div class="py-3 px-4 bg-coolGray-200 dark:bg-gray-600 text-right flex items-center justify-end">
+                  <div class="py-3 px-3 bg-coolGray-200 dark:bg-gray-600 text-right flex items-center justify-end">
                     <span class="text-sm text-gray-600 dark:text-gray-300 font-semibold">Rate</span>
                     <span class="sort-icon ml-1 text-gray-600 dark:text-gray-400" id="sort-icon-6">↓</span>
                   </div>
@@ -369,7 +373,7 @@
                   </div>
                 </th>
                 <th class="p-0">
-                  <div class="py-3 px-4 bg-coolGray-200 dark:bg-gray-600 rounded-tr-xl">
+                  <div class="py-3 px-3 bg-coolGray-200 dark:bg-gray-600 rounded-tr-xl text-center">
                   <span class="text-sm text-gray-600 dark:text-gray-300 font-semibold">Trade</span>
                  </div>
                </th>

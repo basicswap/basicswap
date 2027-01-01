@@ -38,10 +38,12 @@ from basicswap.basicswap_util import (
     strSwapType,
     TxLockTypes,
     strOfferState,
+    newcomerLimit,
 )
 from basicswap.chainparams import (
     Coins,
 )
+from basicswap.multibid import ownBidderLimits
 from basicswap.protocols import evm_xmr_swap_1
 from basicswap.offer_tracking import (
     OfferTrackingModes,
@@ -143,6 +145,15 @@ def parseOfferFormData(swap_client, form_data, page_data, options={}):
                 errors.append("Minimum Purchase Quantity out of range")
     except Exception:
         errors.append("Minimum Purchase Quantity")
+
+    if get_data_entry_or(form_data, "amt_public_max", ""):
+        try:
+            page_data["amt_public_max"] = get_data_entry(form_data, "amt_public_max")
+            parsed_data["amt_public_max"] = inputAmount(
+                page_data["amt_public_max"], ci_from
+            )
+        except Exception:
+            errors.append("Newcomer limit")
 
     if have_data_entry(form_data, "offer_mode"):
         page_data["offer_mode"] = get_data_entry(form_data, "offer_mode")
@@ -409,6 +420,10 @@ def postNewOfferFromParsed(swap_client, parsed_data):
             lock_type = parsed_data["lock_type"]
         if "lock_blocks" in parsed_data:
             lock_value = parsed_data["lock_blocks"]
+    if swap_type == SwapTypes.XMR_SWAP and swap_client.chain != "regtest":
+        lock_value, _ = swap_client.getStandardLocks(
+            parsed_data["coin_from"], parsed_data["coin_to"]
+        )
 
     if "fee_from_conf" in parsed_data:
         extra_options["from_fee_conf_target"] = parsed_data["fee_from_conf"]
@@ -429,6 +444,8 @@ def postNewOfferFromParsed(swap_client, parsed_data):
     if "addr_to" in parsed_data:
         extra_options["addr_send_to"] = parsed_data["addr_to"]
 
+    if "amt_public_max" in parsed_data:
+        extra_options["public_max_amount"] = parsed_data["amt_public_max"]
     if parsed_data.get("amt_var", False):
         extra_options["amount_negotiable"] = parsed_data["amt_var"]
     if parsed_data.get("rate_var", False):
@@ -508,6 +525,7 @@ def offer_to_post_string(self, swap_client, offer_id):
         # 'fee_to_conf'
         "amt_from": ci_from.format_amount(offer.amount_from),
         "amt_bid_min": ci_from.format_amount(offer.min_bid_amount),
+        "amt_public_max": ci_from.format_amount(newcomerLimit(offer)),
         "rate": ci_to.format_amount(offer.rate),
         "amt_to": ci_to.format_amount(amount_to),
         "validhrs": offer.time_valid // (60 * 60),
@@ -769,10 +787,20 @@ def page_newoffer(self, url_split, post_string, get_string=""):
         and "swap_type" in parsed_data
         and swap_type_from_string(parsed_data["swap_type"]) == SwapTypes.XMR_SWAP
     ):
-        min_lock: int = swap_client.getOfferMinLock(
-            parsed_data["coin_from"], parsed_data["coin_to"]
-        )
-        page_data["min_lockhrs"] = max(page_data["min_lockhrs"], -(-min_lock // 3600))
+        if swap_client.chain == "regtest":
+            min_lock: int = swap_client.getAdaptorSigMinLock(
+                parsed_data["coin_from"], parsed_data["coin_to"]
+            )
+            page_data["min_lockhrs"] = max(
+                page_data["min_lockhrs"], -(-min_lock // 3600)
+            )
+        else:
+            lock_1, lock_2 = swap_client.getStandardLocks(
+                parsed_data["coin_from"], parsed_data["coin_to"]
+            )
+            page_data["lock_standard"] = True
+            page_data["lockhrs"] = lock_1 // 3600
+            page_data["reclaimhrs"] = lock_2 // 3600
 
     if wizard_step == "review":
         try:
@@ -965,9 +993,22 @@ def page_offer(self, url_split: list[str], post_string: str) -> bytes:
         elif b"sendbid" in form_data:
             show_bid_form = True
 
+    if (
+        show_bid_form is None
+        and not offer.was_sent
+        and offer.active_ind != 2
+        and offer.expire_at > swap_client.getTime()
+    ):
+        show_bid_form = True
+
     amount_to: int = offer.amount_to
     if amount_to is None:
         amount_to = (offer.amount_from * offer.rate) // ci_from.COIN()
+    bidder_max_amount: int = (
+        offer.amount_from
+        if offer.was_sent
+        else ownBidderLimits(swap_client, [offer])[offer.offer_id]
+    )
     now: int = swap_client.getTime()
     data = {
         "tla_from": ci_from.ticker(),
@@ -982,6 +1023,12 @@ def page_offer(self, url_split: list[str], post_string: str) -> bytes:
         "amt_from": ci_from.format_amount(offer.amount_from),
         "amt_to": ci_to.format_amount(amount_to),
         "amt_bid_min": ci_from.format_amount(offer.min_bid_amount),
+        "public_max": ci_from.format_amount(newcomerLimit(offer)),
+        "public_max_limits": newcomerLimit(offer) < offer.amount_from,
+        "bidder_max_from": ci_from.format_amount(bidder_max_amount),
+        "bidder_max_to": ci_to.format_amount(
+            (bidder_max_amount * offer.rate) // ci_from.COIN()
+        ),
         "rate": ci_to.format_amount(offer.rate),
         "lock_type": getLockName(offer.lock_type),
         "lock_value": offer.lock_value,
@@ -1032,29 +1079,42 @@ def page_offer(self, url_split: list[str], post_string: str) -> bytes:
         data["debug_ind"] = debugind
         data["debug_options"] = [(int(t), t.name) for t in DebugTypes]
 
-    ci_leader = ci_to if reverse_bid else ci_from
-
     if xmr_offer:
-        chain_a_fee_rate: int = (
-            xmr_offer.b_fee_rate if reverse_bid else xmr_offer.a_fee_rate
-        )
         data["xmr_type"] = True
-        data["a_fee_rate"] = ci_leader.format_amount(chain_a_fee_rate)
+        data["lock_hrs"] = "{:g}".format(offer.lock_value / 3600)
+        data["reclaim_hrs"] = "{:g}".format(
+            swap_client.getRefundSpendLockValue(
+                offer.coin_from, offer.coin_to, offer.lock_value
+            )
+            / 3600
+        )
 
-        try:
-            a_fee_rate_now, fee_source = ci_leader.get_fee_rate()
-            a_fee_rate_now = ci_leader.make_int(a_fee_rate_now)
-            data["a_fee_rate_verify"] = ci_leader.format_amount(a_fee_rate_now)
-            data["a_fee_rate_verify_src"] = fee_source
+        data["fee_rates"] = []
+        warning_threshold: float = 1.2
+        for ci, offer_fee_rate in (
+            (ci_from, xmr_offer.a_fee_rate),
+            (ci_to, xmr_offer.b_fee_rate),
+        ):
+            # The XMR and WOW wallets set their own fees, ignoring the offer's rate
+            if ci.coin_type() in swap_client.xmr_based_coins:
+                continue
+            fee_rate_data = {
+                "ticker": ci.ticker(),
+                "offer": ci.format_amount(offer_fee_rate),
+            }
+            try:
+                local_fee_rate, fee_rate_data["source"] = ci.get_fee_rate()
+                local_fee_rate = ci.make_int(local_fee_rate)
+                fee_rate_data["local"] = ci.format_amount(local_fee_rate)
 
-            warning_threshold: float = 1.2
-            if chain_a_fee_rate * warning_threshold < a_fee_rate_now:
-                data["a_fee_warn"] = "low"
-            elif chain_a_fee_rate > a_fee_rate_now * warning_threshold:
-                data["a_fee_warn"] = "high"
-        except Exception as e:
-            data["a_fee_rate_verify"] = "Unknown"
-            data["a_fee_rate_verify_src"] = str(e)
+                if offer_fee_rate * warning_threshold < local_fee_rate:
+                    fee_rate_data["warning"] = "LOW"
+                elif offer_fee_rate > local_fee_rate * warning_threshold:
+                    fee_rate_data["warning"] = "HIGH"
+            except Exception as e:
+                fee_rate_data["local"] = "Unknown"
+                fee_rate_data["source"] = str(e)
+            data["fee_rates"].append(fee_rate_data)
 
         # Paid in coin_from, so sized by the offer's from rate, which is
         # a_fee_rate whichever chain coin_from is on, unless coin_from sets its
@@ -1092,7 +1152,7 @@ def page_offer(self, url_split: list[str], post_string: str) -> bytes:
                 ci_from.format_amount(amount_from),
                 strBidState(b[5]),
                 ci_to.format_amount(rate),
-                b[11],
+                b[11] if b[6] else offer.addr_from,
             )
         )
     data["amt_swapped"] = ci_from.format_amount(amt_swapped)

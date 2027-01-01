@@ -8,6 +8,7 @@ from .util import listAvailableCoinsWithBalances
 from basicswap.multibid import (
     ANCHOR_MARKET,
     DEFAULT_MAX_BIDS,
+    DEFAULT_MIN_MAKER_AGE_HOURS,
     DEFAULT_SLIP_PERCENT,
 )
 
@@ -39,6 +40,7 @@ def page_smartbuy(self, url_split, post_string):
             "default_anchor": ANCHOR_MARKET,
             "default_slip_percent": DEFAULT_SLIP_PERCENT,
             "default_max_bids": DEFAULT_MAX_BIDS,
+            "default_min_maker_age_hours": DEFAULT_MIN_MAKER_AGE_HOURS,
             "batch_caps": batch_caps,
         },
     )

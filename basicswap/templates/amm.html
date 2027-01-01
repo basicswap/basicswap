@@ -7,7 +7,8 @@
     stateData: {{ state_data|tojson|safe }},
     configData: {{ config_data|tojson|safe }},
     configContent: {{ config_content|tojson|safe }},
-    coinMinAmounts: {{ coin_min_amounts|tojson|safe }}
+    coinMinAmounts: {{ coin_min_amounts|tojson|safe }},
+    evmCoins: {{ evm_coins|tojson|safe }}
   };
 </script>
 
@@ -514,6 +515,7 @@
                       <li class="break-words"><span class="font-semibold">offer_valid_seconds:</span> How long generated offers will be valid for (minimum 600 seconds)</li>
                       <li class="break-words"><span class="font-semibold">swap_type:</span> Type of swap, defaults to "adaptor_sig"</li>
                       <li class="break-words"><span class="font-semibold">min_swap_amount:</span> Minimum purchase quantity when offer amount is variable</li>
+                      <li class="break-words"><span class="font-semibold">public_max_amount:</span> Most a newcomer can take on auto-accept; increases linearly with completed swaps and decreases with failed ones. Default: the whole offer</li>
                       <li class="break-words"><span class="font-semibold">amount_step:</span> <strong>Mandatory privacy feature</strong> that sets the offer size increment. Prevents revealing exact wallet balance by creating stepped offers. Must be >= the maker coin's minimum swap amount and <= your offer amount. Default: the maker coin's minimum</li>
                       <li class="break-words"><span class="font-semibold">offer_mode:</span> Offer lifecycle/tracking mode: <strong>"standing"</strong> (default), <strong>"one_time"</strong>, or <strong>"fixed_total"</strong> (plus <strong>"legacy"</strong>, config file only). See detailed explanation below.</li>
                       <li class="break-words"><span class="font-semibold">total_to_sell:</span> Only used when <span class="font-semibold">offer_mode</span> is "fixed_total". Cumulative amount to sell across repeated offers before this template stops (must be >= amount)</li>
@@ -923,6 +925,12 @@
                     </div>
                   </div>
 
+                  <div data-offer-step="2" data-offer-only>
+                    <label for="add-offer-public-max-amount" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Newcomer Limit <span class="text-blue-500 dark:text-blue-300" title="• A newcomer can take at most this much.&#10;• This amount counts as 1 unit.&#10;• Each completed swap adds its size in units to the bidder's reputation; each failed swap subtracts it.&#10;• Units add up across all your offers and coins, so set a similar value on every offer. A low value on one offer lets bidders build reputation cheaply.">ⓘ</span></label>
+                    <input type="text" id="add-offer-public-max-amount" pattern="[0-9]*\.?[0-9]*" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500" placeholder="whole offer">
+                    <small class="text-xs text-gray-500 dark:text-gray-400">Most a newcomer can take on auto-accept. Increases linearly with completed swaps and decreases with failed ones.</small>
+                  </div>
+
                   <div data-offer-step="3">
                     <label id="add-amm-rate-label" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Minimum Rate <span class="text-red-500">*</span></label>
                     <input type="text" id="add-amm-rate" pattern="[0-9]*\.?[0-9]*" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500" placeholder="0.0">
@@ -930,21 +938,23 @@
                       <button type="button" id="add-get-rate-button" class="py-1 px-2 bg-blue-500 hover:bg-blue-600 text-white text-xs rounded-md focus:outline-none">Get Rate</button>
                     </div>
                   </div>
-
-                  <div data-offer-step="2" data-offer-only>
-                    <label for="add-offer-min-swap-amount" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Min Swap Amount</label>
-                    <input type="text" id="add-offer-min-swap-amount" pattern="[0-9]*\.?[0-9]*" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500" value="0.001" placeholder="0.001">
-                  </div>
                 </div>
 
                 <div id="add-offer-fields" class="hidden space-y-4">
                   <div data-offer-step="2" class="space-y-4">
                     <div class="grid grid-cols-2 gap-4">
                       <div>
+                        <label for="add-offer-min-swap-amount" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Min Swap Amount</label>
+                        <input type="text" id="add-offer-min-swap-amount" pattern="[0-9]*\.?[0-9]*" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500" value="0.001" placeholder="0.001">
+                      </div>
+
+                      <div>
                         <label for="add-offer-min-coin-from-amt" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Minimum Balance</label>
                         <input type="text" id="add-offer-min-coin-from-amt" pattern="[0-9]*\.?[0-9]*" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500" placeholder="0.0">
                       </div>
+                    </div>
 
+                    <div class="grid grid-cols-2 gap-4">
                       <div>
                         <label for="add-offer-amount-step" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Offer Size Increment <span class="text-red-500">*</span></label>
                         <input type="text" id="add-offer-amount-step" pattern="[0-9]*\.?[0-9]*" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500" placeholder="e.g., 5.0" required>
@@ -952,9 +962,7 @@
                           How much to adjust offer size when partially filled. Must be between <span id="add-offer-amount-step-min">the maker coin's minimum</span> and your offer amount.
                         </small>
                       </div>
-                    </div>
 
-                    <div class="grid grid-cols-2 gap-4">
                       <div>
                         <label for="add-offer-mode" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Offer Type</label>
                         <div class="relative">
@@ -969,12 +977,12 @@
                         </div>
                         <small class="text-xs text-gray-500 dark:text-gray-400 mt-1 block">One-time posts a single offer and stops once it is filled. Fixed total keeps reposting until the cumulative sold amount reaches Total to Sell. Standing repeats indefinitely, skipping new offers when the wallet balance would drop below the Minimum Balance floor (0 = no floor, sell everything).</small>
                       </div>
+                    </div>
 
-                      <div id="add-offer-total-to-sell-wrap" class="hidden">
-                        <label for="add-offer-total-to-sell" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Total to Sell</label>
-                        <input type="text" id="add-offer-total-to-sell" pattern="[0-9]*\.?[0-9]*" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500" placeholder="0.0">
-                        <small class="text-xs text-gray-500 dark:text-gray-400">Must be at least the offer amount. The offer closes once this total is reached.</small>
-                      </div>
+                    <div id="add-offer-total-to-sell-wrap" class="hidden">
+                      <label for="add-offer-total-to-sell" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Total to Sell</label>
+                      <input type="text" id="add-offer-total-to-sell" pattern="[0-9]*\.?[0-9]*" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500" placeholder="0.0">
+                      <small class="text-xs text-gray-500 dark:text-gray-400">Must be at least the offer amount. The offer closes once this total is reached.</small>
                     </div>
                   </div>
 
@@ -1039,32 +1047,32 @@
                       </div>
 
                       <div>
-                        <label for="add-offer-lock-hours" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Contract Lock Period</label>
+                        <label for="add-offer-automation-strategy" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Auto Accept Bids</label>
                         <div class="relative">
                           <svg class="absolute top-1/2 right-3 transform -translate-y-1/2 w-4 h-4 text-gray-400 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
                           </svg>
-                          <select id="add-offer-lock-hours" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500 appearance-none">
-                            <option value="4" selected>4 hours (default)</option>
-                            <option value="8">8 hours</option>
-                            <option value="12">12 hours</option>
-                            <option value="24">24 hours</option>
+                          <select id="add-offer-automation-strategy" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500 appearance-none">
+                            <option value="accept_all">Accept All Bids</option>
+                            <option value="accept_known">Accept Known Identities</option>
+                            <option value="none">No Auto Accept</option>
                           </select>
                         </div>
                       </div>
                     </div>
 
-                    <div class="grid grid-cols-2 gap-4">
+                    <div id="add-offer-lock-field" class="hidden grid grid-cols-2 gap-4">
                     <div>
-                      <label for="add-offer-automation-strategy" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Auto Accept Bids</label>
+                      <label for="add-offer-lock-hours" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Contract Lock Period</label>
                       <div class="relative">
                         <svg class="absolute top-1/2 right-3 transform -translate-y-1/2 w-4 h-4 text-gray-400 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
                         </svg>
-                        <select id="add-offer-automation-strategy" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500 appearance-none">
-                          <option value="accept_all">Accept All Bids</option>
-                          <option value="accept_known">Accept Known Identities</option>
-                          <option value="none">No Auto Accept</option>
+                        <select id="add-offer-lock-hours" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500 appearance-none">
+                          <option value="4" selected>4 hours (default)</option>
+                          <option value="8">8 hours</option>
+                          <option value="12">12 hours</option>
+                          <option value="24">24 hours</option>
                         </select>
                       </div>
                     </div>
@@ -1285,6 +1293,12 @@
                     </div>
                   </div>
 
+                  <div data-offer-step="2" data-offer-only>
+                    <label for="edit-offer-public-max-amount" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Newcomer Limit <span class="text-blue-500 dark:text-blue-300" title="• A newcomer can take at most this much.&#10;• This amount counts as 1 unit.&#10;• Each completed swap adds its size in units to the bidder's reputation; each failed swap subtracts it.&#10;• Units add up across all your offers and coins, so set a similar value on every offer. A low value on one offer lets bidders build reputation cheaply.">ⓘ</span></label>
+                    <input type="text" id="edit-offer-public-max-amount" pattern="[0-9]*\.?[0-9]*" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500" placeholder="whole offer">
+                    <small class="text-xs text-gray-500 dark:text-gray-400">Most a newcomer can take on auto-accept. Increases linearly with completed swaps and decreases with failed ones.</small>
+                  </div>
+
                   <div data-offer-step="3">
                     <label id="edit-amm-rate-label" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Minimum Rate <span class="text-red-500">*</span></label>
                     <input type="text" id="edit-amm-rate" pattern="[0-9]*\.?[0-9]*" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500" placeholder="0.0">
@@ -1292,21 +1306,23 @@
                       <button type="button" id="edit-get-rate-button" class="py-1 px-2 bg-blue-500 hover:bg-blue-600 text-white text-xs rounded-md focus:outline-none">Get Rate</button>
                     </div>
                   </div>
-
-                  <div data-offer-step="2" data-offer-only>
-                    <label for="edit-offer-min-swap-amount" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Minimum Swap Amount</label>
-                    <input type="text" id="edit-offer-min-swap-amount" pattern="[0-9]*\.?[0-9]*" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500" placeholder="0.001">
-                  </div>
                 </div>
 
                 <div id="edit-offer-fields" class="hidden space-y-4">
                   <div data-offer-step="2" class="space-y-4">
                     <div class="grid grid-cols-2 gap-4">
                       <div>
+                        <label for="edit-offer-min-swap-amount" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Minimum Swap Amount</label>
+                        <input type="text" id="edit-offer-min-swap-amount" pattern="[0-9]*\.?[0-9]*" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500" placeholder="0.001">
+                      </div>
+
+                      <div>
                         <label for="edit-offer-min-coin-from-amt" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Minimum Balance</label>
                         <input type="text" id="edit-offer-min-coin-from-amt" pattern="[0-9]*\.?[0-9]*" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500" placeholder="0.0">
                       </div>
+                    </div>
 
+                    <div class="grid grid-cols-2 gap-4">
                       <div>
                         <label for="edit-offer-amount-step" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Offer Size Increment <span class="text-red-500">*</span></label>
                         <input type="text" id="edit-offer-amount-step" pattern="[0-9]*\.?[0-9]*" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500" placeholder="e.g., 5.0" required>
@@ -1314,9 +1330,7 @@
                           How much to adjust offer size when partially filled. Must be between <span id="edit-offer-amount-step-min">the maker coin's minimum</span> and your offer amount.
                         </small>
                       </div>
-                    </div>
 
-                    <div class="grid grid-cols-2 gap-4">
                       <div>
                         <label for="edit-offer-mode" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Offer Type</label>
                         <div class="relative">
@@ -1331,12 +1345,12 @@
                         </div>
                         <small class="text-xs text-gray-500 dark:text-gray-400 mt-1 block">One-time posts a single offer and stops once it is filled. Fixed total keeps reposting until the cumulative sold amount reaches Total to Sell. Standing repeats indefinitely, skipping new offers when the wallet balance would drop below the Minimum Balance floor (0 = no floor, sell everything).</small>
                       </div>
+                    </div>
 
-                      <div id="edit-offer-total-to-sell-wrap" class="hidden">
-                        <label for="edit-offer-total-to-sell" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Total to Sell</label>
-                        <input type="text" id="edit-offer-total-to-sell" pattern="[0-9]*\.?[0-9]*" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500" placeholder="0.0">
-                        <small class="text-xs text-gray-500 dark:text-gray-400">Must be at least the offer amount. The offer closes once this total is reached.</small>
-                      </div>
+                    <div id="edit-offer-total-to-sell-wrap" class="hidden">
+                      <label for="edit-offer-total-to-sell" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Total to Sell</label>
+                      <input type="text" id="edit-offer-total-to-sell" pattern="[0-9]*\.?[0-9]*" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500" placeholder="0.0">
+                      <small class="text-xs text-gray-500 dark:text-gray-400">Must be at least the offer amount. The offer closes once this total is reached.</small>
                     </div>
                   </div>
 
@@ -1401,32 +1415,32 @@
                       </div>
 
                       <div>
-                        <label for="edit-offer-lock-hours" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Contract Lock Period</label>
+                        <label for="edit-offer-automation-strategy" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Auto Accept Bids</label>
                         <div class="relative">
                           <svg class="absolute top-1/2 right-3 transform -translate-y-1/2 w-4 h-4 text-gray-400 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
                           </svg>
-                          <select id="edit-offer-lock-hours" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500 appearance-none">
-                            <option value="4">4 hours (default)</option>
-                            <option value="8">8 hours</option>
-                            <option value="12">12 hours</option>
-                            <option value="24">24 hours</option>
+                          <select id="edit-offer-automation-strategy" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500 appearance-none">
+                            <option value="accept_all">Accept All Bids</option>
+                            <option value="accept_known">Accept Known Identities</option>
+                            <option value="none">No Auto Accept</option>
                           </select>
                         </div>
                       </div>
                     </div>
 
-                    <div class="grid grid-cols-2 gap-4">
+                    <div id="edit-offer-lock-field" class="hidden grid grid-cols-2 gap-4">
                     <div>
-                      <label for="edit-offer-automation-strategy" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Auto Accept Bids</label>
+                      <label for="edit-offer-lock-hours" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Contract Lock Period</label>
                       <div class="relative">
                         <svg class="absolute top-1/2 right-3 transform -translate-y-1/2 w-4 h-4 text-gray-400 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
                         </svg>
-                        <select id="edit-offer-automation-strategy" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500 appearance-none">
-                          <option value="accept_all">Accept All Bids</option>
-                          <option value="accept_known">Accept Known Identities</option>
-                          <option value="none">No Auto Accept</option>
+                        <select id="edit-offer-lock-hours" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500 appearance-none">
+                          <option value="4">4 hours (default)</option>
+                          <option value="8">8 hours</option>
+                          <option value="12">12 hours</option>
+                          <option value="24">24 hours</option>
                         </select>
                       </div>
                     </div>

@@ -123,11 +123,6 @@
         });
       }
 
-      const mainCancelBtn = document.querySelector('button[name="cancel"]');
-      if (mainCancelBtn) {
-        mainCancelBtn.onclick = this.handleCancelClick.bind(this);
-      }
-
       const errorOkBtn = document.getElementById('errorOk');
       if (errorOkBtn) {
         errorOkBtn.addEventListener('click', this.hideErrorModal.bind(this));
@@ -423,13 +418,6 @@
 
     confirmPopup: function() {
       return confirm("Are you sure?");
-    },
-
-    handleCancelClick: function(event) {
-      if (event) event.preventDefault();
-      const pathParts = window.location.pathname.split('/');
-      const offerId = pathParts[pathParts.indexOf('offer') + 1];
-      window.location.href = `/offer/${offerId}`;
     },
 
     cleanup: function() {

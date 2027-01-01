@@ -370,12 +370,15 @@ def strAutomationOverrideOption(option):
     return "Unknown"
 
 
-def knownIdentityRefusal(num_successful: int, num_failed: int) -> str | None:
-    if num_successful < 1:
-        return "Bidder has too few successful swaps"
-    if num_successful <= num_failed:
-        return "Bidder has too many failed swaps"
-    return None
+def bidderLimit(offer, standing: float) -> int:
+    """Most of an offer a bidder with this standing can take: the newcomer
+    limit once, plus once more per unit of standing."""
+    return min(offer.amount_from, int(newcomerLimit(offer) * (1 + standing)))
+
+
+def newcomerLimit(offer) -> int:
+    # Offers stored before 0.20 have no limit
+    return offer.public_max_amount or offer.amount_from
 
 
 class VisibilityOverrideOptions(IntEnum):
@@ -862,6 +865,36 @@ inactive_states = [
     BidStates.XMR_SWAP_FAILED_SWIPED_MERCY_UNUSED,
     BidStates.XMR_SWAP_FAILED_NOTHING_TO_RECOVER,
 ]
+
+# Counted as a failed swap in a known identity's record
+failed_swap_states = (
+    BidStates.XMR_SWAP_FAILED_REFUNDED,
+    BidStates.XMR_SWAP_FAILED_SWIPED,
+    BidStates.XMR_SWAP_FAILED,
+    BidStates.XMR_SWAP_FAILED_NOTHING_TO_RECOVER,
+)
+
+# A newcomer's accepted bid holds a newcomer slot in these states
+newcomer_slot_states_leading = (
+    BidStates.BID_ACCEPTED,
+    BidStates.BID_REQUEST_ACCEPTED,
+    BidStates.XMR_SWAP_MSG_SCRIPT_LOCK_TX_SIGS,
+    BidStates.XMR_SWAP_MSG_SCRIPT_LOCK_SPEND_TX,
+    BidStates.XMR_SWAP_HAVE_SCRIPT_COIN_SPEND_TX,
+    BidStates.XMR_SWAP_SCRIPT_COIN_LOCKED,
+    BidStates.XMR_SWAP_NOSCRIPT_COIN_LOCKED,
+)
+newcomer_slot_states_following = (
+    BidStates.BID_ACCEPTED,
+    BidStates.SWAP_INITIATED,
+    BidStates.SWAP_PARTICIPATING,
+    BidStates.XMR_SWAP_MSG_SCRIPT_LOCK_TX_SIGS,
+    BidStates.XMR_SWAP_MSG_SCRIPT_LOCK_SPEND_TX,
+    BidStates.XMR_SWAP_HAVE_SCRIPT_COIN_SPEND_TX,
+    BidStates.XMR_SWAP_SCRIPT_COIN_LOCKED,
+    BidStates.XMR_SWAP_NOSCRIPT_COIN_LOCKED,
+    BidStates.XMR_SWAP_LOCK_RELEASED,
+)
 
 
 def canAcceptBidState(state):

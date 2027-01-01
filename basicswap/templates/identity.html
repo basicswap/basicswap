@@ -93,6 +93,20 @@
              </td>
             </tr>{% endif %}
             <tr class="opacity-100 text-gray-500 dark:text-gray-100">
+             <td class="py-3 px-6 bold" title="Completed minus failed swaps on your offers, from any of your addresses, in units of each offer's newcomer limit">Their Reputation With You</td>
+             <td class="py-3 px-6">
+              <span class="bold">{{ "%.2f"|format(data.their_standing) }} units</span>{% if data.their_standing >= 1 %}<span class="inline-block ml-2 w-20 text-center py-0.5 rounded-full text-xs font-semibold bg-blue-500 text-white">Known</span>{% else %}<span class="inline-block ml-2 w-20 text-center py-0.5 rounded-full text-xs font-semibold bg-gray-200 text-gray-800">Newcomer</span>{% endif %}
+              <div class="text-xs text-gray-500 dark:text-gray-400 mt-1">completed {{ "%.2f"|format(data.their_completed) }} · failed {{ "%.2f"|format(data.their_failed) }} · {% if data.their_standing >= 1 %}can take up to {{ "%g"|format((1 + data.their_standing)|round(2)) }}× each of your offers' newcomer limit{% else %}{{ "%.2f"|format(1 - data.their_standing) }} more to be known{% endif %}</div>
+             </td>
+            </tr>
+            <tr class="opacity-100 text-gray-500 dark:text-gray-100">
+             <td class="py-3 px-6 bold" title="Completed minus failed swaps on their offers from the address you last bid with, in units of each offer's newcomer limit">Your Reputation With Them</td>
+             <td class="py-3 px-6">
+              <span class="bold">{{ "%.2f"|format(data.your_standing) }} units</span>{% if data.your_standing >= 1 %}<span class="inline-block ml-2 w-20 text-center py-0.5 rounded-full text-xs font-semibold bg-blue-500 text-white">Known</span>{% else %}<span class="inline-block ml-2 w-20 text-center py-0.5 rounded-full text-xs font-semibold bg-gray-200 text-gray-800">Newcomer</span>{% endif %}
+              <div class="text-xs text-gray-500 dark:text-gray-400 mt-1">{% if data.your_standing >= 1 %}you can take up to {{ "%g"|format((1 + data.your_standing)|round(2)) }}× each of their offers' newcomer limit{% else %}{{ "%.2f"|format(1 - data.your_standing) }} more to be known{% endif %}</div>
+             </td>
+            </tr>
+            <tr class="opacity-100 text-gray-500 dark:text-gray-100">
              <td class="py-3 px-6 bold">Successful Sent Bids</td>
              <td class="py-3 px-6">{{ data.num_sent_bids_successful }}</td>
             </tr>
@@ -317,6 +331,11 @@
                </div>
               </th>
               <th class="p-0">
+               <div class="py-3 px-6 text-right bg-coolGray-200 dark:bg-gray-600" title="Their reputation with this address of yours, then yours with them">
+                <span class="text-xs text-gray-600 dark:text-gray-300 font-semibold">Reputation</span>
+               </div>
+              </th>
+              <th class="p-0">
                <div class="py-3 px-6 rounded-tr-xl bg-coolGray-200 dark:bg-gray-600">
                 <span class="text-xs text-gray-600 dark:text-gray-300 font-semibold">Last Bid</span>
                </div>
@@ -330,11 +349,15 @@
             <td class="py-3 px-6">{{ i.roles }}</td>
             <td class="py-3 px-6">{{ i.num_bids }}</td>
             <td class="py-3 px-6">{{ i.num_successful }}</td>
+            <td class="py-3 px-6 text-right text-xs">
+             {% if i.their_standing is not none %}<div>theirs {{ "%.2f"|format(i.their_standing) }}</div>{% endif %}
+             {% if i.your_standing is not none %}<div>yours {{ "%.2f"|format(i.your_standing) }}</div>{% endif %}
+            </td>
             <td class="py-3 px-6">{{ i.last_bid_at | formatts }}</td>
            </tr>
            {% else %}
            <tr class="opacity-100 text-gray-500 dark:text-gray-100">
-            <td class="py-3 px-6" colspan="6">No bids with this address.</td>
+            <td class="py-3 px-6" colspan="7">No bids with this address.</td>
            </tr>
            {% endfor %}
           </table>

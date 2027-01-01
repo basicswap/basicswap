@@ -13,7 +13,7 @@ matching basicswap.postBid.
 """
 
 from dataclasses import dataclass, field
-from typing import List, Optional, Sequence
+from typing import Dict, List, Optional, Sequence
 
 AUTO_ACCEPT_NONE: int = 0
 AUTO_ACCEPT_ANY: int = 1
@@ -28,6 +28,8 @@ REASON_OWN: str = "Your own offer"
 REASON_INACTIVE: str = "Inactive"
 REASON_NO_AUTO_ACCEPT: str = "No auto accept"
 REASON_UNKNOWN_TO_MAKER: str = "Maker accepts known bidders only"
+REASON_MAKER_FAILED: str = "Maker has too many failed swaps"
+REASON_MAKER_TOO_NEW: str = "Maker too new"
 REASON_MIN_TOO_HIGH: str = "Minimum too high"
 REASON_OVER_LIMIT: str = "Rate too high"
 REASON_FEE_TOO_HIGH: str = "Fee too high"
@@ -105,7 +107,9 @@ def classify_offers(
     limit_rate: Optional[int] = None,
     require_auto_accept: bool = True,
     known_to_makers: frozenset = frozenset(),
+    bidder_limits: dict = {},
     lock_too_short: frozenset = frozenset(),
+    maker_refusals: Optional[Dict[bytes, str]] = None,
     allow_own_offers: bool = False,
     now: Optional[int] = None,
     min_seconds_left: int = MIN_SECONDS_TO_EXPIRY,
@@ -151,6 +155,15 @@ def classify_offers(
             elif auto_accept_type != AUTO_ACCEPT_ANY:
                 drop(REASON_NO_AUTO_ACCEPT)
                 continue
+
+        if maker_refusals and offer.offer_id in maker_refusals:
+            drop(maker_refusals[offer.offer_id])
+            continue
+
+        if require_auto_accept:
+            max_amount = min(
+                max_amount, int(bidder_limits.get(offer.offer_id, max_amount))
+            )
 
         if offer.offer_id in lock_too_short:
             drop(REASON_LOCK_TOO_SHORT)

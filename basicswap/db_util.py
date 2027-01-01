@@ -57,6 +57,20 @@ def never_accepted(packed_states: bytes | None) -> bool:
     return True
 
 
+def active_makers_history(cursor, now: int) -> dict:
+    """Seconds between each live maker's oldest stored and latest offers, and days posted on."""
+    rows = cursor.execute(
+        "SELECT addr_from, MAX(received_at) - MIN(received_at), COUNT(DISTINCT received_at / 86400) FROM ("
+        + "SELECT o.addr_from, MIN(l.created_at) AS received_at "
+        + "FROM offers o CROSS JOIN message_network_links l "  # CROSS JOIN scans offers first
+        + "WHERE l.linked_type = :offer_type_ind AND l.linked_id = o.offer_id "
+        + "AND o.addr_from IN (SELECT addr_from FROM offers WHERE expire_at > :now AND active_ind = 1) "
+        + "GROUP BY o.offer_id) GROUP BY addr_from",
+        {"now": now, "offer_type_ind": int(Concepts.OFFER)},
+    )
+    return {addr: (active_for, days) for addr, active_for, days in rows}
+
+
 def remove_expired_data(
     self, time_offset: int = 0, unused_offers_only: bool = False
 ) -> None:

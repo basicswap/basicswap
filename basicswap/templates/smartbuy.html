@@ -86,40 +86,54 @@
        </div>
       </div>
 
-      <div class="flex justify-between items-center text-sm">
-       <span class="text-gray-500 dark:text-gray-300">Split over at most</span>
-       <div class="flex items-center gap-2">
-        <input type="text" id="max_bids" inputmode="numeric" autocomplete="off" value="{{ default_max_bids }}"
-         data-batch-caps="{{ batch_caps|tojson|forceescape }}"
-         class="w-16 bg-gray-50 dark:bg-gray-700 border border-gray-300 dark:border-gray-400 text-gray-900 dark:text-white text-sm rounded-lg p-2 monospace text-center outline-none focus:border-blue-500">
-        <span class="monospace text-gray-500 dark:text-gray-300">bids</span>
+      <details class="border-t border-gray-200 dark:border-gray-400 pt-4">
+       <summary class="cursor-pointer text-sm font-medium text-gray-600 dark:text-gray-300">Advanced</summary>
+       <div class="mt-3 space-y-3">
+        <div class="flex justify-between items-center text-sm">
+         <span class="text-gray-500 dark:text-gray-300">Split over at most</span>
+         <div class="flex items-center gap-2">
+          <input type="text" id="max_bids" inputmode="numeric" autocomplete="off" value="{{ default_max_bids }}"
+           data-batch-caps="{{ batch_caps|tojson|forceescape }}"
+           class="w-16 bg-gray-50 dark:bg-gray-700 border border-gray-300 dark:border-gray-400 text-gray-900 dark:text-white text-sm rounded-lg p-2 monospace text-center outline-none focus:border-blue-500">
+          <span class="w-12 monospace text-gray-500 dark:text-gray-300">bids</span>
+         </div>
+        </div>
+
+        <div class="flex justify-between items-center text-sm">
+         <span class="text-gray-500 dark:text-gray-300">Max wait time for legs</span>
+         <div class="flex items-center gap-2">
+          <input type="text" id="leg_timeout_mins" inputmode="numeric" autocomplete="off" value="10"
+           class="w-16 bg-gray-50 dark:bg-gray-700 border border-gray-300 dark:border-gray-400 text-gray-900 dark:text-white text-sm rounded-lg p-2 monospace text-center outline-none focus:border-blue-500">
+          <span class="w-12 monospace text-gray-500 dark:text-gray-300">mins</span>
+         </div>
+        </div>
+
+        <div class="flex justify-between items-center text-sm">
+         <span class="text-gray-500 dark:text-gray-300">Minimum maker age</span>
+         <div class="flex items-center gap-2">
+          <input type="text" id="min_maker_age_hours" inputmode="numeric" autocomplete="off" value="{{ default_min_maker_age_hours }}" title="Skip makers seen posting for less than this. 0 = off, 144 max"
+           class="w-16 bg-gray-50 dark:bg-gray-700 border border-gray-300 dark:border-gray-400 text-gray-900 dark:text-white text-sm rounded-lg p-2 monospace text-center outline-none focus:border-blue-500">
+          <span class="w-12 monospace text-gray-500 dark:text-gray-300">hours</span>
+         </div>
+        </div>
+
+        <div class="flex justify-between items-center text-sm">
+         <label for="manual_offers" class="text-gray-500 dark:text-gray-300">Pick the offers myself</label>
+         <input type="checkbox" id="manual_offers"
+          class="w-4 h-4 text-blue-500 bg-gray-50 dark:bg-gray-700 border border-gray-300 dark:border-gray-400 rounded focus:ring-0">
+        </div>
+
+        {% if debug_ui_mode %}
+        <div class="flex justify-between items-center text-sm">
+         <label for="allow_self_bids" class="text-gray-500 dark:text-gray-300">Bid on my own offers <span class="text-xs">(testing)</span></label>
+         <input type="checkbox" id="allow_self_bids"
+          class="w-4 h-4 text-blue-500 bg-gray-50 dark:bg-gray-700 border border-gray-300 dark:border-gray-400 rounded focus:ring-0">
+        </div>
+        {% endif %}
        </div>
-      </div>
+      </details>
 
-      <div class="flex justify-between items-center text-sm mt-3">
-       <span class="text-gray-500 dark:text-gray-300">Max wait time for legs</span>
-       <div class="flex items-center gap-2">
-        <input type="text" id="leg_timeout_mins" inputmode="numeric" autocomplete="off" value="10"
-         class="w-16 bg-gray-50 dark:bg-gray-700 border border-gray-300 dark:border-gray-400 text-gray-900 dark:text-white text-sm rounded-lg p-2 monospace text-center outline-none focus:border-blue-500">
-        <span class="monospace text-gray-500 dark:text-gray-300">mins</span>
-       </div>
-      </div>
-
-      <div class="flex justify-between items-center text-sm mt-3">
-       <label for="manual_offers" class="text-gray-500 dark:text-gray-300">Pick the offers myself</label>
-       <input type="checkbox" id="manual_offers"
-        class="w-4 h-4 text-blue-500 bg-gray-50 dark:bg-gray-700 border border-gray-300 dark:border-gray-400 rounded focus:ring-0">
-      </div>
-
-      {% if debug_ui_mode %}
-      <div class="flex justify-between items-center text-sm mt-3">
-       <label for="allow_self_bids" class="text-gray-500 dark:text-gray-300">Bid on my own offers <span class="text-xs">(testing)</span></label>
-       <input type="checkbox" id="allow_self_bids"
-        class="w-4 h-4 text-blue-500 bg-gray-50 dark:bg-gray-700 border border-gray-300 dark:border-gray-400 rounded focus:ring-0">
-      </div>
-      {% endif %}
-
-      <button type="button" id="previewBtn" class="w-full flex items-center justify-center mt-4 py-3 bg-gray-50 dark:bg-gray-700 border border-gray-300 dark:border-gray-400 hover:bg-blue-500 hover:text-white hover:border-blue-500 rounded-lg text-sm text-gray-700 dark:text-white transition-colors focus:outline-none">
+      <button type="button" id="previewBtn" class="w-full flex items-center justify-center mt-4 py-3 bg-blue-500 text-white hover:bg-blue-600 rounded-lg text-sm font-medium transition-colors focus:outline-none">
        <svg id="previewSpinner" class="hidden animate-spin w-4 h-4 mr-2" fill="none" viewBox="0 0 24 24" aria-hidden="true"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path></svg>
        <span id="previewBtnText">Find the cheapest fill</span>
       </button>

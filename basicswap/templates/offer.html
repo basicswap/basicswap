@@ -1,6 +1,12 @@
 {% include 'header.html' %}
 {% from 'style.html' import input_arrow_down_svg, circular_arrows_svg, confirm_green_svg, green_cross_close_svg, circular_info_messages_svg %}
 {% from 'macros.html' import breadcrumb %}
+{% set field_cls = "bg-gray-50 text-gray-900 appearance-none dark:bg-gray-500 dark:text-white border border-gray-300 dark:border-gray-400 dark:placeholder-gray-50 text-sm rounded-lg outline-none focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 focus:ring-0" %}
+{% set card_cls = "bg-white dark:bg-gray-500 border border-gray-200 dark:border-gray-400 rounded-xl p-6" %}
+{% set sub_cls = "bg-coolGray-100 dark:bg-gray-600 border border-gray-200 dark:border-gray-400 rounded-lg px-4 py-3" %}
+{% set lbl_cls = "text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-300" %}
+{% set btn_cls = "flex flex-wrap justify-center w-full px-4 py-2.5 font-medium text-sm text-coolGray-500 hover:text-coolGray-600 border border-coolGray-200 hover:border-coolGray-300 bg-white rounded-md shadow-button focus:ring-0 focus:outline-none dark:text-white dark:hover:text-white dark:bg-gray-600 dark:hover:bg-gray-700 dark:border-gray-600 dark:hover:border-gray-600" %}
+{% set badge_cls = "px-3 py-1 text-xs font-semibold rounded-full bg-coolGray-800 text-coolGray-200 border border-coolGray-600 dark:bg-gray-700 dark:text-white dark:border-gray-500" %}
 
 <div class="container mx-auto">
  <section class="p-5 mt-5">
@@ -16,26 +22,25 @@
  </section>
  <section class="py-4">
   <div class="container px-4 mx-auto">
-   <div class="relative py-11 px-16 bg-coolGray-900 dark:bg-blue-500 rounded-md overflow-hidden">
+   <div class="relative py-8 px-8 md:px-16 bg-coolGray-900 dark:bg-blue-500 rounded-md overflow-hidden">
     <img class="absolute z-10 left-4 top-4" src="/static/images/elements/dots-red.svg" alt="">
     <img class="absolute z-10 right-4 bottom-4" src="/static/images/elements/dots-red.svg" alt="">
     <img class="absolute h-64 left-1/2 top-1/2 transform -translate-x-1/2 -translate-y-1/2 object-cover" src="/static/images/elements/wave.svg" alt="">
-    <div class="relative z-20 flex flex-wrap items-center -m-3">
-     <div class="w-full md:w-1/2 p-3">
-      <h2 class="mb-6 text-4xl font-bold text-white tracking-tighter">Offer</h2>
-      <p class="font-normal text-coolGray-200 dark:text-white"><span class="bold">OFFER ID:</span> {{ offer_id }}</p>
-     </div>
-     <div class="w-full md:w-1/2 p-3 p-6 container flex flex-wrap items-center justify-end items-center mx-auto">
-      {% if refresh %}
-      <a id="refresh" href="/offer/{{ offer_id }}" class="rounded-full mr-5 flex flex-wrap justify-center px-5 py-3 bg-blue-500 hover:bg-blue-600 font-medium text-sm text-white border dark:bg-gray-500 dark:hover:bg-gray-700 border-blue-500 rounded-md shadow-button focus:ring-0 focus:outline-none">
-       {{ circular_arrows_svg | safe }}<span>Refresh {{ refresh }} seconds</span>
-      </a>
-      {% else %}
-      <a id="refresh" href="/offer/{{ offer_id }}" class="rounded-full mr-5 flex flex-wrap justify-center px-5 py-3 bg-blue-500 hover:bg-blue-600 font-medium text-sm text-white border dark:bg-gray-500 dark:hover:bg-gray-700 border-blue-500 rounded-md shadow-button focus:ring-0 focus:outline-none">
-       {{ circular_arrows_svg | safe }}<span>Refresh</span>
-      </a>
-      {% endif %}
+    <div class="relative z-20 flex flex-wrap items-center justify-between -m-3">
+     <div class="w-full md:w-2/3 p-3">
+      <div class="flex flex-wrap items-center gap-2 mb-3">
+       <h2 class="mr-2 text-4xl font-bold text-white tracking-tighter">Offer</h2>
+       <span class="{{ badge_cls }}">{% if data.sent %}Your offer{% else %}Received from network{% endif %}</span>
+       <span class="{{ badge_cls }}">{% if data.addr_to == "Public" %}Public{% else %}Private{% endif %}</span>
+       <span class="{{ badge_cls }}">{{ data.swap_type }}{% if data.reverse == true %} · transposed{% endif %}</span>
       </div>
+      <p class="font-mono text-sm text-coolGray-200 dark:text-white break-all">{{ offer_id }}</p>
+     </div>
+     <div class="w-full md:w-1/3 p-3 flex justify-start md:justify-end">
+      <a id="refresh" href="/offer/{{ offer_id }}" class="rounded-full flex flex-wrap justify-center px-5 py-3 bg-blue-500 hover:bg-blue-600 font-medium text-sm text-white border dark:bg-gray-500 dark:hover:bg-gray-700 border-blue-500 rounded-md shadow-button focus:ring-0 focus:outline-none">
+       {{ circular_arrows_svg | safe }}<span>Refresh{% if refresh %} {{ refresh }} seconds{% endif %}</span>
+      </a>
+     </div>
     </div>
    </div>
   </div>
@@ -67,593 +72,351 @@
   </div>
 </section>
 {% endif %}
-<section>
-  <div class="pl-6 pr-6 pt-0 pb-0 mt-5 h-full overflow-hidden">
-   <div class="pb-6 border-coolGray-100">
-    <div class="flex flex-wrap items-center justify-between -m-2">
-     <div class="w-full pt-2">
-      <div class="container mt-5 mx-auto">
-       <div class="pt-6 pb-8 bg-coolGray-100 dark:bg-gray-500 rounded-xl">
-        <div class="px-6">
-         <div class="w-full mt-6 pb-6 overflow-x-auto">
-          <table class="w-full min-w-max text-sm">
-           <thead class="uppercase">
-            <tr class="text-left">
-             <th class="p-0">
-              <div class="py-3 px-6 rounded-tl-xl bg-coolGray-200 dark:bg-gray-600">
-               <span class="text-xs text-gray-600 dark:text-gray-300 font-semibold">Options</span>
-              </div>
-             </th>
-             <th class="p-0">
-              <div class="py-3 px-6 rounded-tr-xl bg-coolGray-200 dark:bg-gray-600">
-               <span class="text-xs text-gray-600 dark:text-gray-300 font-semibold">Details</span>
-              </div>
-             </th>
-            </tr>
-           </thead>
-           <tr class="opacity-100 text-gray-500 dark:text-gray-100 hover:bg-coolGray-200 dark:hover:bg-gray-600">
-            <td class="py-3 px-6 bold">Offer State</td>
-            <td class="py-3 px-6">{{ data.state }}</td>
-           </tr>
-           <tr class="opacity-100 text-gray-500 dark:text-gray-100 hover:bg-coolGray-200 dark:hover:bg-gray-600">
-            <td class="py-3 px-6 bold">Swap Type</td>
-            <td class="py-3 px-6">{{ data.swap_type }}{% if data.reverse == true %} (Transposed){% endif %}</td>
-           </tr>
-           <tr class="opacity-100 text-gray-500 dark:text-gray-100 hover:bg-coolGray-200 dark:hover:bg-gray-600">
-            <td class="py-3 px-6 bold">{% if data.sent %}You Send{% else %}You Get{% endif %}</td>
-            <td class="px-6">
-             <span class="inline-flex align-middle items-center justify-center w-9 h-10 bg-white-50 rounded">
-              <img class="h-7" src="/static/images/coins/{{ data.coin_from }}.png" alt="{{ data.coin_from }}">
-             </span>{{ data.coin_from }}
-            </td>
-           </tr>
-           <tr class="opacity-100 text-gray-500 dark:text-gray-100 hover:bg-coolGray-200 dark:hover:bg-gray-600">
-            <td class="py-3 px-6 bold">{% if data.sent %}You Get{% else %}You Send{% endif %}</td>
-            <td class="px-6">
-             <span class="inline-flex align-middle items-center justify-center w-9 h-10 bg-white-50 rounded">
-              <img class="h-7" src="/static/images/coins/{{ data.coin_to }}.png" alt="{{ data.coin_to }}">
-             </span>{{ data.coin_to }}
-            </td>
-           </tr>
-           <tr class="opacity-100 text-gray-500 dark:text-gray-100 hover:bg-coolGray-200 dark:hover:bg-gray-600">
-            <td class="py-3 px-6 bold">Amount Offerer Sends</td>
-            <td class="py-3 px-6 bold">{{ data.amt_from }} {{ data.tla_from }}</td>
-           </tr>
-           <tr class="opacity-100 text-gray-500 dark:text-gray-100 hover:bg-coolGray-200 dark:hover:bg-gray-600">
-            <td class="py-3 px-6 bold">Amount Bidder Sends</td>
-            <td class="py-3 px-6 bold">{{ data.amt_to }} {{ data.tla_to }}</td>
-           </tr>
-           <tr class="opacity-100 text-gray-500 dark:text-gray-100 hover:bg-coolGray-200 dark:hover:bg-gray-600">
-            <td class="py-3 px-6 bold">Minimum Purchase</td>
-            <td class="py-3 px-6">{{ data.amt_bid_min }} {{ data.tla_from }}</td>
-           </tr>
-           <tr class="opacity-100 text-gray-500 dark:text-gray-100 hover:bg-coolGray-200 dark:hover:bg-gray-600">
-            <td class="py-3 px-6 bold">Rate</td>
-            <td class="py-3 px-6">{{ data.rate }}</td>
-           </tr>
-           <tr class="opacity-100 text-gray-500 dark:text-gray-100 hover:bg-coolGray-200 dark:hover:bg-gray-600">
-            <td class="py-3 px-6 bold" title="Total coin-from value of completed bids, that this node is involved in">Amount Swapped</td>
-            <td class="py-3 px-6">{{ data.amt_swapped }} {{ data.tla_from }}</td>
-           </tr>
-           {% if data.tracking_mode_str is defined %}
-           <tr class="opacity-100 text-gray-500 dark:text-gray-100 hover:bg-coolGray-200 dark:hover:bg-gray-600">
-            <td class="py-3 px-6 bold" title="Per-offer budget / fill tracking type">Offer Type</td>
-            <td class="py-3 px-6">{{ data.tracking_mode_str }}{% if data.tracking_exhausted %} <span class="ml-2 px-2 py-0.5 text-xs rounded bg-gray-300 dark:bg-gray-700">Exhausted</span>{% endif %}</td>
-           </tr>
-           <tr class="opacity-100 text-gray-500 dark:text-gray-100 hover:bg-coolGray-200 dark:hover:bg-gray-600">
-            <td class="py-3 px-6 bold" title="Number of completed fills for this offer">Fills Completed</td>
-            <td class="py-3 px-6">{{ data.tracking_fills_completed }}{% if data.tracking_max_fills and data.tracking_max_fills > 0 %} / {{ data.tracking_max_fills }}{% endif %}</td>
-           </tr>
-           {% if data.tracking_total_budget is defined %}
-           <tr class="opacity-100 text-gray-500 dark:text-gray-100 hover:bg-coolGray-200 dark:hover:bg-gray-600">
-            <td class="py-3 px-6 bold" title="Total amount to sell across all fills">Fill Progress</td>
-            <td class="py-3 px-6">
-             {{ data.tracking_filled_amount }} / {{ data.tracking_total_budget }} {{ data.tracking_ticker }}
-             {% if data.tracking_remaining is defined %}<span class="text-xs text-gray-400">({{ data.tracking_remaining }} {{ data.tracking_ticker }} remaining)</span>{% endif %}
-             <div class="w-full bg-gray-200 dark:bg-gray-700 rounded h-2 mt-1">
-              <div class="bg-blue-500 h-2 rounded" style="width: {{ data.tracking_progress_pct }}%"></div>
-             </div>
-            </td>
-           </tr>
-           {% endif %}
-           {% if data.tracking_min_wallet_reserve is defined %}
-           <tr class="opacity-100 text-gray-500 dark:text-gray-100 hover:bg-coolGray-200 dark:hover:bg-gray-600">
-            <td class="py-3 px-6 bold" title="Offer is revoked when the wallet balance would reach this floor">Wallet Reserve</td>
-            <td class="py-3 px-6">{{ data.tracking_min_wallet_reserve }} {{ data.tracking_ticker }}</td>
-           </tr>
-           {% endif %}
-           {% endif %}
-           <tr class="opacity-100 text-gray-500 dark:text-gray-100 hover:bg-coolGray-200 dark:hover:bg-gray-600">
-            <td class="py-3 px-6 bold" title="If bids can be sent with a different amount">Amount Variable</td>
-            <td class="py-3 px-6">{{ data.amount_negotiable }}</td>
-           </tr>
-           <tr class="opacity-100 text-gray-500 dark:text-gray-100 hover:bg-coolGray-200 dark:hover:bg-gray-600">
-            <td class="py-3 px-6 bold" title="If bids can be sent with a different amount">Rate Variable</td>
-            <td class="py-3 px-6">{{ data.rate_negotiable }}</td>
-           </tr>
-           <tr class="opacity-100 text-gray-500 dark:text-gray-100 hover:bg-coolGray-200 dark:hover:bg-gray-600">
-            <td class="py-3 px-6 bold">Script Lock Type</td>
-            <td class="py-3 px-6">{{ data.lock_type }}</td>
-           </tr>
-           <tr class="opacity-100 text-gray-500 dark:text-gray-100 hover:bg-coolGray-200 dark:hover:bg-gray-600">
-            <td class="py-3 px-6 bold">Script Lock Value</td>
-            <td class="py-3 px-6">{{ data.lock_value }} {{ data.lock_value_hr }}{% if data.swap_type == 'Contract Escrow' %} per window, three windows{% endif %}</td>
-           </tr>
-           {% if data.addr_to == "Public" %}
-           <tr class="opacity-100 text-gray-500 dark:text-gray-100 hover:bg-coolGray-200 dark:hover:bg-gray-600">
-            <td class="py-3 px-6 bold">Address To</td>
-            <td class="py-3 px-6">{{ data.addr_to }}</td>
-           </tr>
-           {% else %}
-           <tr class="opacity-100 text-gray-500 dark:text-gray-100 hover:bg-coolGray-200 dark:hover:bg-gray-600">
-            <td class="py-3 px-6 bold">Address To</td>
-            <td class="py-3 px-6">
-             <a class="monospace bold" href="/identity/{{ data.addr_to }}">{{ data.addr_to }}</a> {{ data.addr_to_label }}
-            </td>
-           </tr>
-           {% endif %}
-           <tr class="opacity-100 text-gray-500 dark:text-gray-100 hover:bg-coolGray-200 dark:hover:bg-gray-600">
-            <td class="py-3 px-6 bold">Address From</td>
-            <td class="py-3 px-6">
-             <a class="monospace bold" href="/identity/{{ data.addr_from }}">{{ data.addr_from }}</a> {{ data.addr_from_label }}
-            </td>
-           </tr>
-           <tr class="opacity-100 text-gray-500 dark:text-gray-100 hover:bg-coolGray-200 dark:hover:bg-gray-600">
-            <td scope="row" class="flex items-center px-46 whitespace-nowrap">
-             <svg alt="" class="w-5 h-5 rounded-full ml-5" xmlns="http://www.w3.org/2000/svg" height="20" width="20" viewBox="0 0 24 24">
-              <g stroke-linecap="round" stroke-width="2" fill="none" stroke="#3B82F6" stroke-linejoin="round">
-               <circle cx="12" cy="12" r="11"></circle>
-               <polyline points=" 12,6 12,12 18,12 " stroke="#3B82F6"></polyline>
-              </g>
-             </svg>
-             <div class="py-4 pl-2 bold">
-              <div>Created At</div>
-             </div>
-            </td>
-            <td class="py-3 px-6">{{ data.created_at | formatts }}</td>
-           </tr>
-           <tr class="opacity-100 text-gray-500 dark:text-gray-100 hover:bg-coolGray-200 dark:hover:bg-gray-600">
-            <td scope="row" class="flex items-center px-46 whitespace-nowrap">
-             <svg alt="" class="w-5 h-5 rounded-full  ml-5" xmlns="http://www.w3.org/2000/svg" height="20" width="20" viewBox="0 0 24 24">
-              <g stroke-linecap="round" stroke-width="2" fill="none" stroke="#6b7280" stroke-linejoin="round">
-               <circle cx="12" cy="12" r="11"></circle>
-               <polyline points=" 12,6 12,12 18,12 " stroke="#6b7280"></polyline>
-              </g>
-             </svg>
-             <div class="py-4 pl-2 bold">
-              <div>Expired At</div>
-             </div>
-            </td>
-            <td class="py-3 px-6">{{ data.expired_at | formatts }}</td>
-           </tr>
-           <tr class="opacity-100 text-gray-500 dark:text-gray-100 hover:bg-coolGray-200 dark:hover:bg-gray-600">
-            <td class="py-3 px-6 bold">Sent</td>
-            <td class="py-3 px-6">{{ data.sent }}</td>
-           </tr>
-           <tr class="opacity-100 text-gray-500 dark:text-gray-100 hover:bg-coolGray-200 dark:hover:bg-gray-600">
-            <td class="py-3 px-6 bold">Revoked</td>
-            <td class="py-3 px-6">{{ data.was_revoked }}</td>
-           </tr>
-           <tr class="opacity-100 text-gray-500 dark:text-gray-100 hover:bg-coolGray-200 dark:hover:bg-gray-600">
-            <td class="py-3 px-6 bold">Auto Accept Type</td>
-            <td class="py-3 px-6">
-            {% if data.auto_accept_type is none %} Unknown
-            {% elif data.auto_accept_type == 0 %} Bids are accepted manually
-            {% elif data.auto_accept_type == 1 %} Bids are accepted automatically
-            {% elif data.auto_accept_type == 2 %} Bids are accepted automatically from known identities
-            {% else %} Unknown ({{ data.auto_accept_type }})
-            {% endif %}
-            </td>
-           </tr>
-           {% if data.xmr_type == true %}
-           <tr class="opacity-100 text-gray-500 dark:text-gray-100 hover:bg-coolGray-200 dark:hover:bg-gray-600">
-            <td class="py-3 px-6 bold">Chain A offer fee rate</td>
-            <td class="py-3 px-6">{{ data.a_fee_rate }}</td>
-           </tr>
-           <tr class="opacity-100 text-gray-500 dark:text-gray-100 hover:bg-coolGray-200 dark:hover:bg-gray-600">
-            <td class="py-3 px-6 bold">Chain A local fee rate</td>
-            <td class="py-3 px-6">{{ data.a_fee_rate_verify }} (Fee source: {{ data.a_fee_rate_verify_src }}{% if data.a_fee_warn == "high" %} WARNING - HIGH {% elif data.a_fee_warn == "low" %} WARNING - LOW {% elif data.a_fee_warn is defined %} WARNING {% endif %})</td>
-           </tr>
-           {% endif %}
-          </table>
-         </div>
-        </div>
-       </div>
- </section>
- <section class="p-6 bg-body dark:bg-gray-700">
-  <div class="flex flex-wrap items-center">
-   <div class="w-full">
-    <h4 class="font-semibold text-black dark:text-white text-2xl">Bids</h4>
-   </div>
-  </div>
- </section>
- <section>
-  <div class="pl-6 pr-6 pt-0 pb-6 mt-5 h-full overflow-hidden">
-   <div class="container px-0 mx-auto">
-    <div class="pt-6 pb-6 bg-coolGray-100 dark:bg-gray-500 rounded-xl">
-     <div class="px-6">
-      <div class="w-full mt-6 pb-6 overflow-x-auto">
-       <table class="w-full min-w-max text-sm">
-        <thead class="uppercase">
-         <tr class="text-left">
-          <th class="p-0">
-           <div class="py-3 px-6 rounded-tl-xl bg-coolGray-200 dark:bg-gray-600">
-            <span class="text-xs text-gray-600 dark:text-gray-300 font-semibold">Bid ID</span>
-           </div>
-          </th>
-          <th class="p-0">
-           <div class="py-3 px-6 bg-coolGray-200 dark:bg-gray-600">
-            <span class="text-xs text-gray-600 dark:text-gray-300 font-semibold">Bid Amount</span>
-           </div>
-          </th>
-          <th class="p-0">
-           <div class="py-3 px-6 bg-coolGray-200 dark:bg-gray-600">
-            <span class="text-xs text-gray-600 dark:text-gray-300 font-semibold">Bid Rate</span>
-           </div>
-          </th>
-          <th class="p-0">
-           <div class="py-3 px-6 bg-coolGray-200 dark:bg-gray-600">
-            <span class="text-xs text-gray-600 dark:text-gray-300 font-semibold">Bid Status</span>
-           </div>
-          </th>
-          <th class="p-0">
-           <div class="py-3 px-6 rounded-tr-xl bg-coolGray-200 dark:bg-gray-600">
-            <span class="text-xs text-gray-600 dark:text-gray-300 font-semibold">Identity From</span>
-           </div>
-          </th>
-         </tr>
-        </thead>
-        {% for b in bids %}
-        <tr class="opacity-100 text-gray-500 dark:text-gray-100 hover:bg-coolGray-200 dark:hover:bg-gray-600">
-         <td class="py-3 px-6">
-          <a class="monospace" href=/bid/{{ b[0] }}>{{ b[0] }}</a>
-         </td>
-         <td class="py-3 px-6">{{ b[1] }}</td>
-         <td class="py-3 px-6">{{ b[3] }}</td>
-         <td class="py-3 px-6">{{ b[2] }}</td>
-         <td class="py-3 px-6">
-          <a class="monospace" href=/identity/{{ b[4] }}>{{ b[4] }}</a>
-         </td>
-        </tr>
-        {% endfor %}
-       </table>
-      </div>
-     </div>
-    </div>
-   </div>
-  </div>
 <form id="bidForm" action="/offer/{{ offer_id }}" method="post">
- </section>
- {% if data.show_edit_form %}
- <section class="p-6 bg-body dark:bg-gray-700">
-  <div class="flex flex-wrap items-center">
-   <div class="w-full">
-    <h4 class="font-semibold text-black dark:text-white text-2xl">Edit Offer</h4>
-   </div>
-  </div>
- </section>
- <section>
-  <div class="pl-6 pr-6 pt-0 pb-0 mt-5 h-full overflow-hidden">
-   <div class="container px-0 mx-auto">
-    <div class="pt-6 pb-8 bg-coolGray-100 dark:bg-gray-500 rounded-xl">
-     <div class="px-6">
-      <div class="w-full mt-6 pb-6 overflow-x-auto">
-       <table class="w-full min-w-max text-sm">
-        <thead class="uppercase">
-         <tr class="text-left">
-          <th class="p-0">
-           <div class="py-3 px-6 rounded-tl-xl bg-coolGray-200 dark:bg-gray-600">
-            <span class="text-xs text-gray-600 dark:text-gray-300 font-semibold">Options</span>
-           </div>
-          </th>
-          <th class="p-0">
-           <div class="py-3 px-6 rounded-tr-xl bg-coolGray-200 dark:bg-gray-600">
-            <span class="text-xs text-gray-600 dark:text-gray-300 font-semibold">Settings</span>
-           </div>
-          </th>
-         </tr>
-        </thead>
-        <tr class="opacity-100 text-gray-500 dark:text-gray-100 hover:bg-coolGray-200 dark:hover:bg-gray-600">
-         <td class="pr-3 px-6 bold">Auto Accept Strategy:</td>
-         <td class="py-3 px-6">
-          <div class="relative">
-            {{ input_arrow_down_svg | safe }}
-           <select name="automation_strat_id" class="bg-gray-50 text-gray-900 appearance-none pr-10 dark:bg-gray-500 dark:text-white border border-gray-300 dark:border-gray-400 dark:text-gray-50 dark:placeholder-gray-50 text-sm rounded-lg outline-none focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 focus:ring-0">
-            <option value="-1" {% if data.automation_strat_id==-1 %} selected{% endif %}>None</option>
-            {% for a in data.automation_strategies %}
-            <option value="{{ a[0] }}" {% if data.automation_strat_id==a[0] %} selected{% endif %}>{{ a[1] }}</option>
-            {% endfor %}
-           </select>
-          </div>
-         </td>
-        </tr>
-       </table>
+<section class="px-4 pb-10 mt-4">
+ <div class="flex flex-wrap -mx-3 items-start">
+
+  <div class="w-full lg:w-2/3 px-3 space-y-6">
+
+   <div class="{{ card_cls }} space-y-6" aria-label="Offer summary">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+     {% if data.was_revoked %}
+     <span class="inline-flex items-center px-3 py-1 rounded-full text-sm font-semibold bg-red-100 text-red-700 dark:bg-red-800 dark:text-white">{{ data.state }} · revoked</span>
+     {% elif data.is_expired %}
+     <span class="inline-flex items-center px-3 py-1 rounded-full text-sm font-semibold bg-gray-200 text-gray-700 dark:bg-gray-700 dark:text-gray-200">{{ data.state }} · expired</span>
+     {% else %}
+     <span class="inline-flex items-center px-3 py-1 rounded-full text-sm font-semibold bg-green-100 text-green-700 dark:bg-green-800 dark:text-white"><span class="w-2 h-2 mr-2 rounded-full bg-green-500"></span>{{ data.state }}</span>
+     {% endif %}
+     <span class="text-sm text-gray-600 dark:text-gray-300">{% if data.is_expired %}Expired{% else %}Expires{% endif %} <span class="font-semibold text-gray-900 dark:text-white">{{ data.expired_at | formatts }}</span></span>
+    </div>
+
+    {% macro coin_side(label, amt, tla, coin) %}
+     <div class="flex items-center gap-3">
+      <img class="h-12 w-12" src="/static/images/coins/{{ coin }}.png" alt="">
+      <div>
+       <div class="{{ lbl_cls }}">{{ label }}</div>
+       <div class="text-2xl font-bold text-gray-900 dark:text-white">{{ amt }} <span class="text-base font-semibold text-gray-500 dark:text-gray-300">{{ tla }}</span></div>
+       <div class="text-sm text-gray-500 dark:text-gray-300">{{ coin }}</div>
       </div>
      </div>
-     <div class="rounded-b-md">
-      <div class="w-full md:w-0/12">
-       <div class="flex flex-wrap justify-end pt-6 pr-6 border-t border-gray-100 dark:border-gray-400">
-        <div class="w-full md:w-auto p-1.5">
-         <button name="edit_offer_submit" value="Submit" type="submit" class="flex flex-wrap justify-center w-full px-4 py-2.5 bg-blue-500 hover:bg-blue-600 font-medium text-sm text-white border border-blue-500 rounded-md shadow-button focus:ring-0 focus:outline-none">Send Bid</button>
-        </div>
-        <div class="w-full md:w-auto p-1.5">
-         <button name="edit_offer_cancel" value="Cancel" type="submit" class="flex flex-wrap justify-center w-full px-4 py-2.5 font-medium text-sm text-white hover:text-red border border-red-500 hover:border-red-500 hover:bg-red-600 bg-red-500 rounded-md shadow-button focus:ring-0 focus:outline-none">Cancel</button>
-        </div>
+    {% endmacro %}
+    <div class="flex flex-wrap items-center gap-5">
+     {% if data.sent %}
+     {{ coin_side("You send up to", data.amt_from, data.tla_from, data.coin_from) }}
+     {% else %}
+     {{ coin_side("You send up to", data.bidder_max_to, data.tla_to, data.coin_to) }}
+     {% endif %}
+     <span class="flex items-center justify-center w-10 h-10 rounded-full bg-coolGray-100 dark:bg-gray-600 border border-gray-200 dark:border-gray-400 text-gray-500 dark:text-gray-300" aria-hidden="true">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"></path><path d="M13 6l6 6-6 6"></path></svg>
+     </span>
+     {% if data.sent %}
+     {{ coin_side("You receive up to", data.amt_to, data.tla_to, data.coin_to) }}
+     {% else %}
+     {{ coin_side("You receive up to", data.bidder_max_from, data.tla_from, data.coin_from) }}
+     {% endif %}
+    </div>
+    {% if not data.sent and data.bidder_max_from != data.amt_from %}
+    <div class="text-sm text-gray-500 dark:text-gray-300">Your limit with this maker, of {{ data.amt_from }} {{ data.tla_from }} offered.</div>
+    {% endif %}
+
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+     <div class="{{ sub_cls }}">
+      <div class="{{ lbl_cls }}">Rate · {% if data.rate_negotiable %}negotiable{% else %}fixed{% endif %}</div>
+      <div class="mt-1 text-base font-semibold text-gray-900 dark:text-white">1 {{ data.tla_from }} = {{ data.rate }} {{ data.tla_to }}</div>
+      {% set rate_f = data.rate | float %}
+      {% if rate_f > 0 %}<div class="text-sm text-gray-500 dark:text-gray-300">1 {{ data.tla_to }} = {{ '%.8f' | format(1 / rate_f) }} {{ data.tla_from }}</div>{% endif %}
+     </div>
+     <div class="{{ sub_cls }}">
+      {% if data.tracking_total_budget is defined %}
+      <div class="flex justify-between gap-2"><span class="{{ lbl_cls }}">Sold</span><span class="text-sm text-gray-600 dark:text-gray-300">{{ data.tracking_filled_amount }} of {{ data.tracking_total_budget }} {{ data.tracking_ticker }}</span></div>
+      <div class="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-2 mt-2"><div class="bg-blue-500 h-2 rounded-full" style="width: {{ data.tracking_progress_pct }}%"></div></div>
+      {% else %}
+      <div class="flex justify-between gap-2"><span class="{{ lbl_cls }}" title="Total coin-from value of completed bids, that this node is involved in">Amount swapped</span><span class="text-sm text-gray-600 dark:text-gray-300">{{ data.amt_swapped }} {{ data.tla_from }}</span></div>
+      {% endif %}
+      <div class="mt-2 text-sm text-gray-500 dark:text-gray-300">Minimum {% if data.amount_negotiable %}{{ data.amt_bid_min }}{% else %}{{ data.amt_from }}{% endif %} {{ data.tla_from }}</div>
+     </div>
+    </div>
+   </div>
+
+   <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+    <div class="{{ card_cls }}">
+     <h3 class="mb-4 text-base font-semibold text-gray-900 dark:text-white">Terms</h3>
+     <dl class="grid grid-cols-3 gap-x-4 gap-y-3 text-sm">
+      <dt class="text-gray-500 dark:text-gray-300">Swap type</dt><dd class="col-span-2 text-gray-900 dark:text-white">{{ data.swap_type }}{% if data.reverse == true %} (Transposed){% endif %}</dd>
+      <dt class="text-gray-500 dark:text-gray-300">Refund lock</dt><dd class="col-span-2 text-gray-900 dark:text-white">{{ data.lock_value }}{{ data.lock_value_hr }}{% if data.swap_type == 'Contract Escrow' %} per window, three windows{% endif %} <span class="text-gray-500 dark:text-gray-300">({{ data.lock_type }})</span></dd>
+      <dt class="text-gray-500 dark:text-gray-300" title="Smallest amount a bid can take">Minimum</dt><dd class="col-span-2 text-gray-900 dark:text-white">{% if data.amount_negotiable %}{{ data.amt_bid_min }}{% else %}{{ data.amt_from }}{% endif %} {{ data.tla_from }}</dd>
+      {% if data.public_max_limits %}
+      <dt class="text-gray-500 dark:text-gray-300" title="Most a newcomer to this maker can take. Increases linearly with completed swaps and decreases with failed ones">Newcomer limit</dt><dd class="col-span-2 text-gray-900 dark:text-white">{{ data.public_max }} {{ data.tla_from }}</dd>
+      {% endif %}
+      <dt class="text-gray-500 dark:text-gray-300" title="If bids can be sent with a different rate">Rate</dt><dd class="col-span-2 text-gray-900 dark:text-white">{% if data.rate_negotiable %}Negotiable{% else %}Fixed by the offerer{% endif %}</dd>
+      <dt class="text-gray-500 dark:text-gray-300">Bid acceptance</dt>
+      <dd class="col-span-2 text-gray-900 dark:text-white">
+       {% if data.auto_accept_type is none %}Unknown
+       {% elif data.auto_accept_type == 0 %}Manual
+       {% elif data.auto_accept_type == 1 %}Automatic
+       {% elif data.auto_accept_type == 2 %}Automatic, known identities only
+       {% else %}Unknown ({{ data.auto_accept_type }})
+       {% endif %}
+      </dd>
+      {% for fee_rate in data.fee_rates %}
+      <dt class="text-gray-500 dark:text-gray-300">{{ fee_rate.ticker }} fee rate</dt>
+      <dd class="col-span-2 text-gray-900 dark:text-white">
+       <div>{{ fee_rate.offer }} offer</div>
+       <div>{{ fee_rate.local }} local</div>
+       <div class="text-xs text-gray-500 dark:text-gray-300">Local source: {{ fee_rate.source }}</div>
+       {% if fee_rate.warning %}<div class="text-xs font-semibold text-red-600 dark:text-red-300">Warning: offer fee rate is {{ fee_rate.warning | lower }}</div>{% endif %}
+      </dd>
+      {% endfor %}
+     </dl>
+    </div>
+    <div class="{{ card_cls }}">
+     <h3 class="mb-4 text-base font-semibold text-gray-900 dark:text-white">{% if data.sent %}Your offer{% else %}Offerer{% endif %}</h3>
+     <dl class="grid grid-cols-3 gap-x-4 gap-y-3 text-sm">
+      <dt class="text-gray-500 dark:text-gray-300">Address</dt>
+      <dd class="col-span-2 break-all"><a class="font-mono text-blue-500 dark:text-blue-300" href="/identity/{{ data.addr_from }}">{{ data.addr_from }}</a>{% if data.addr_from_label %} <span class="text-gray-500 dark:text-gray-300">{{ data.addr_from_label }}</span>{% endif %}</dd>
+      <dt class="text-gray-500 dark:text-gray-300">Offered to</dt>
+      <dd class="col-span-2 break-all text-gray-900 dark:text-white">{% if data.addr_to == "Public" %}Everyone (public){% else %}<a class="font-mono text-blue-500 dark:text-blue-300" href="/identity/{{ data.addr_to }}">{{ data.addr_to }}</a> {{ data.addr_to_label }}{% endif %}</dd>
+      <dt class="text-gray-500 dark:text-gray-300">Created</dt><dd class="col-span-2 text-gray-900 dark:text-white">{{ data.created_at | formatts }}</dd>
+      <dt class="text-gray-500 dark:text-gray-300">Expires</dt><dd class="col-span-2 text-gray-900 dark:text-white">{{ data.expired_at | formatts }}</dd>
+     </dl>
+    </div>
+   </div>
+
+   <div class="{{ card_cls }}">
+    <div class="flex flex-wrap items-baseline justify-between gap-3 mb-4">
+     <h3 class="text-base font-semibold text-gray-900 dark:text-white">{% if data.sent %}Bids{% else %}Your bids on this offer{% endif %}</h3>
+     <span class="text-sm text-gray-500 dark:text-gray-300">{% if bids %}{{ bids | length }} bid{% if bids | length != 1 %}s{% endif %}{% else %}None yet{% endif %}</span>
+    </div>
+    {% if bids %}
+    <div class="overflow-x-auto border border-gray-200 dark:border-gray-400 rounded-lg">
+     <table class="w-full min-w-max text-sm">
+      <thead class="uppercase">
+       <tr class="text-left bg-coolGray-100 dark:bg-gray-600">
+        <th class="py-3 px-4 text-xs font-semibold text-gray-600 dark:text-gray-300">Bid ID</th>
+        <th class="py-3 px-4 text-xs font-semibold text-gray-600 dark:text-gray-300 text-right">Amount</th>
+        <th class="py-3 px-4 text-xs font-semibold text-gray-600 dark:text-gray-300">Rate</th>
+        <th class="py-3 px-4 text-xs font-semibold text-gray-600 dark:text-gray-300">Status</th>
+        <th class="py-3 px-4 text-xs font-semibold text-gray-600 dark:text-gray-300">Identity From</th>
+       </tr>
+      </thead>
+      <tbody>
+       {% for b in bids %}
+       <tr class="border-t border-gray-200 dark:border-gray-400 text-gray-700 dark:text-gray-100 hover:bg-coolGray-100 dark:hover:bg-gray-600">
+        <td class="py-3 px-4"><a class="font-mono text-blue-500 dark:text-blue-300" href="/bid/{{ b[0] }}" title="{{ b[0] }}">{{ b[0][:8] }}…{{ b[0][-8:] }}</a></td>
+        <td class="py-3 px-4 text-right whitespace-nowrap font-semibold">{{ b[1] }} {{ data.tla_from }}</td>
+        <td class="py-3 px-4 whitespace-nowrap">{{ b[3] }}</td>
+        <td class="py-3 px-4 whitespace-nowrap">{{ b[2] }}</td>
+        <td class="py-3 px-4"><a class="font-mono text-blue-500 dark:text-blue-300" href="/identity/{{ b[4] }}">{{ b[4] }}</a></td>
+       </tr>
+       {% endfor %}
+      </tbody>
+     </table>
+    </div>
+    {% else %}
+    <div class="p-6 text-center text-sm text-gray-500 dark:text-gray-300 border border-dashed border-gray-300 dark:border-gray-400 rounded-lg">{% if data.sent %}No bids yet.{% else %}You haven't bid on this offer yet.{% endif %}</div>
+    {% endif %}
+   </div>
+  </div>
+
+  <div class="w-full lg:w-1/3 px-3 mt-6 lg:mt-0 space-y-6">
+
+   {% if data.show_bid_form %}
+   <div class="{{ card_cls }} space-y-5">
+    <div>
+     <h3 class="text-lg font-semibold text-gray-900 dark:text-white">Place a bid</h3>
+     <p class="text-sm text-gray-500 dark:text-gray-300">{% if data.auto_accept_type == 1 %}Bids on this offer are accepted automatically.{% elif data.auto_accept_type == 2 %}Bids are accepted automatically from known identities.{% else %}The offerer accepts bids manually.{% endif %}</p>
+    </div>
+    {% if data.tracking_mode_str is defined %}
+    <div class="{{ sub_cls }} text-sm text-gray-700 dark:text-gray-100">
+     <span class="font-semibold">Offer Type:</span> {{ data.tracking_mode_str }}{% if data.tracking_exhausted %} <span class="ml-2 px-2 py-0.5 text-xs rounded bg-gray-300 dark:bg-gray-700">Exhausted</span>{% endif %}
+     {% if data.tracking_total_budget is defined %}
+     <div class="text-xs text-gray-500 dark:text-gray-300 mt-1">{{ data.tracking_filled_amount }} / {{ data.tracking_total_budget }} {{ data.tracking_ticker }} sold{% if data.tracking_remaining is defined %} ({{ data.tracking_remaining }} {{ data.tracking_ticker }} remaining){% endif %}</div>
+     {% elif data.tracking_max_fills == 1 %}
+     <div class="text-xs text-gray-500 dark:text-gray-300 mt-1">Single fill only</div>
+     {% endif %}
+    </div>
+    {% endif %}
+
+    <div>
+     <div class="flex items-center justify-between gap-2">
+      <label for="bid_amount_send" class="{{ lbl_cls }}">You send</label>
+      {% if data.amount_negotiable == true %}
+      <button type="button" class="py-1 px-2 bg-blue-500 hover:bg-blue-600 text-white text-xs font-medium rounded-md focus:outline-none" data-set-bid-amount="1" data-input-id="bid_amount_send" title="Use your whole {{ data.tla_to }} balance">Max</button>
+      {% endif %}
+     </div>
+     <div class="relative mt-2">
+      <input type="text" class="{{ field_cls }} pr-20{% if data.amount_negotiable != true %} cursor-not-allowed{% endif %}"
+             id="bid_amount_send" autocomplete="off" name="bid_amount_send" inputmode="decimal"
+             {% if data.amount_negotiable == true %}value=""{% else %}value="{{ data.amt_to }}"{% endif %}
+             max="{{ data.bidder_max_to }}"
+             {% if data.amount_negotiable == true %}haveamount="{{ data.coin_to_balance }}" exp="{{ data.coin_to_exp }}" onchange="validateMaxAmount(this, parseFloat('{{ data.bidder_max_to }}')); updateBidParams('sending');"{% else %}disabled{% endif %}>
+      <div class="absolute inset-y-0 right-3 flex items-center pointer-events-none text-sm font-semibold text-gray-500 dark:text-gray-300">{{ data.tla_to }}</div>
+     </div>
+     <div class="mt-1 flex flex-wrap items-center justify-between gap-2 text-xs text-gray-500 dark:text-gray-300">
+      <span>{% if data.amount_negotiable == true %}Max {{ data.bidder_max_to }} {{ data.tla_to }} · balance {{ data.coin_to_balance }}{% else %}Amount not variable{% endif %}</span>
+      {% if data.bid_can_subfee == true %}
+      <label class="inline-flex items-center gap-2 text-sm text-gray-700 dark:text-gray-100"><input type="checkbox" name="subfee_bid" id="subfee_bid" value="sfb" onchange="updateBidParams('subfee');"><span>Subtract fee</span></label>
+      {% endif %}
+     </div>
+    </div>
+
+    <div>
+     <label for="bid_amount" class="{{ lbl_cls }}">You receive</label>
+     <div class="relative mt-2">
+      <input type="text" class="{{ field_cls }} pr-20{% if data.amount_negotiable != true %} cursor-not-allowed{% endif %}"
+             id="bid_amount" autocomplete="off" name="bid_amount" inputmode="decimal"
+             {% if data.amount_negotiable == true %}value=""{% else %}value="{{ data.bid_amount }}"{% endif %}
+             max="{{ data.bidder_max_from }}"
+             {% if data.amount_negotiable == true %}onchange="validateMaxAmount(this, parseFloat('{{ data.bidder_max_from }}')); updateBidParams('receiving');"{% else %}disabled{% endif %}>
+      <div class="absolute inset-y-0 right-3 flex items-center pointer-events-none text-sm font-semibold text-gray-500 dark:text-gray-300">{{ data.tla_from }}</div>
+     </div>
+     <div class="mt-1 text-xs text-gray-500 dark:text-gray-300">
+      Max {{ data.bidder_max_from }} {{ data.tla_from }}{% if data.bidder_max_from != data.amt_from %} (your limit with this maker){% endif %}{% if data.amount_negotiable == true %}, min {{ data.amt_bid_min }}{% endif %}.
+      {% if data.xmr_type == true %}Excluding an estimated <span class="font-semibold">{{ data.amt_from_lock_spend_tx_fee }} {{ data.tla_from }}</span> in tx fees.{% else %}Excluding a tx fee.{% endif %}
+     </div>
+    </div>
+
+    <div>
+     {% if data.rate_negotiable == true %}
+     <label for="bid_rate" class="{{ lbl_cls }}">Rate ({{ data.tla_to }} per {{ data.tla_from }})</label>
+     <input type="text" class="{{ field_cls }} mt-2" id="bid_rate" name="bid_rate" value="{{ data.bid_rate }}" placeholder="Current rate: {{ data.rate }}" onchange="updateBidParams('rate')">
+     {% else %}
+     <input type="hidden" id="bid_rate" name="bid_rate" value="{{ data.rate }}" disabled>
+     <div class="flex items-center gap-2 text-xs text-gray-500 dark:text-gray-300">
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"></rect><path d="M8 11V7a4 4 0 0 1 8 0v4"></path></svg>
+      At the offer's fixed rate, 1 {{ data.tla_from }} = {{ data.rate }} {{ data.tla_to }}
+     </div>
+     {% endif %}
+    </div>
+
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+     <div>
+      <label for="addr_from" class="{{ lbl_cls }}">Send from</label>
+      <div class="relative mt-2">
+       {{ input_arrow_down_svg | safe }}
+       <select id="addr_from" class="{{ field_cls }} pr-10" name="addr_from">
+        <option value="-1" {% if data.nb_addr_from=="-1" %} selected{% endif %}>New Address</option>
+        {% for a in addrs %}
+        <option value="{{ a[0] }}" {% if data.nb_addr_from==a[0] %} selected{% endif %}>{{ a[0] }} {{ a[1] }}</option>
+        {% endfor %}
+       </select>
+      </div>
+     </div>
+     <div>
+      <label for="validmins" class="{{ lbl_cls }}">Valid for (minutes)</label>
+      <input type="number" id="validmins" class="{{ field_cls }} mt-2" name="validmins" min="10" max="1440" value="{{ data.nb_validmins }}">
+     </div>
+    </div>
+
+    {% if data.xmr_type == true or data.debug_ui == true %}
+    <details class="border-t border-gray-200 dark:border-gray-400 pt-4">
+     <summary class="cursor-pointer text-sm font-medium text-gray-600 dark:text-gray-300">Advanced</summary>
+     <div class="mt-3 space-y-3">
+      {% if data.xmr_type == true %}
+      <label class="flex items-start gap-3 text-sm text-gray-700 dark:text-gray-100">
+       <input type="checkbox" class="mt-1" name="bypass_fee_checks" id="bypass_fee_checks" value="bypass_fee_checks">
+       <span>Bypass fee checks<span class="block text-xs text-gray-500 dark:text-gray-300">Send the bid even if the offer's fee rate differs from yours</span></span>
+      </label>
+      {% endif %}
+      {% if data.debug_ui == true %}
+      <div>
+       <label for="debugind" class="{{ lbl_cls }}">Debug option</label>
+       <div class="relative mt-2">
+        {{ input_arrow_down_svg | safe }}
+        <select id="debugind" class="{{ field_cls }} pr-10" name="debugind">
+         <option{% if data.debug_ind=="-1" %} selected{% endif %} value="-1">None</option>
+         {% for a in data.debug_options %}
+         <option{% if data.debug_ind==a[0] %} selected{% endif %} value="{{ a[0] }}">{{ a[1] }}</option>
+         {% endfor %}
+        </select>
        </div>
       </div>
+      {% endif %}
      </div>
-    </div>
-   </div>
- </section>
- {% elif data.show_bid_form %}
- <section class="p-6 bg-body dark:bg-gray-700">
-  <div class="flex flex-wrap items-center">
-   <div class="w-full">
-    <h4 class="font-semibold text-black dark:text-white text-2xl">New Bid</h4>
-   </div>
-  </div>
- </section>
- <section>
-  <div class="pl-6 pr-6 pt-0 pb-0 mt-5 h-full overflow-hidden">
-   <div class="pt-6 pb-6 bg-coolGray-100 dark:bg-gray-500 rounded-xl">
-    <div class="px-6">
-     <div class="w-full mt-6 pb-6 overflow-x-auto">
-      <table class="w-full min-w-max text-sm">
-       <thead class="uppercase">
-        <tr class="text-left">
-         <th class="p-0">
-          <div class="py-3 px-6 rounded-tl-xl bg-coolGray-200 dark:bg-gray-600">
-           <span class="text-xs text-gray-600 dark:text-gray-300 font-semibold">Options</span>
-          </div>
-         </th>
-         <th class="p-0">
-          <div class="py-3 px-6 rounded-tr-xl bg-coolGray-200 dark:bg-gray-600">
-           <span class="text-xs text-gray-600 dark:text-gray-300 font-semibold">Value</span>
-          </div>
-         </th>
-        </tr>
-       </thead>
-{% if data.tracking_mode_str is defined %}
-<tr class="opacity-100 text-gray-500 dark:text-gray-100 hover:bg-coolGray-200 dark:hover:bg-gray-600">
-  <td class="py-3 px-6 bold">Offer Type</td>
-  <td class="py-3 px-6">
-    {{ data.tracking_mode_str }}{% if data.tracking_exhausted %} <span class="ml-2 px-2 py-0.5 text-xs rounded bg-gray-300 dark:bg-gray-700">Exhausted</span>{% endif %}
-    {% if data.tracking_total_budget is defined %}
-    <div class="text-xs text-gray-500 dark:text-gray-300 mt-1">
-      {{ data.tracking_filled_amount }} / {{ data.tracking_total_budget }} {{ data.tracking_ticker }} sold
-      {% if data.tracking_remaining is defined %}({{ data.tracking_remaining }} {{ data.tracking_ticker }} remaining){% endif %}
-    </div>
-    {% elif data.tracking_max_fills == 1 %}
-    <div class="text-xs text-gray-500 dark:text-gray-300 mt-1">Single fill only</div>
+    </details>
     {% endif %}
-  </td>
-</tr>
-{% endif %}
-<tr class="opacity-100 text-gray-500 dark:text-gray-100 hover:bg-coolGray-200 dark:hover:bg-gray-600">
-  <td class="py-3 px-6 bold">Send From Address</td>
-  <td class="py-3 px-6">
-    <div class="w-full md:flex-1">
-      <div class="relative">
-        {{ input_arrow_down_svg | safe }}
-        <select class="bg-gray-50 text-gray-900 appearance-none pr-10 dark:bg-gray-500 dark:text-white border border-gray-300 dark:border-gray-400 dark:text-gray-50 dark:placeholder-gray-50 text-sm rounded-lg outline-none focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 focus:ring-0" name="addr_from">
-          <option value="-1" {% if data.nb_addr_from=="-1" %} selected{% endif %}>New Address</option>
-          {% for a in addrs %}
-          <option value="{{ a[0] }}" {% if data.nb_addr_from==a[0] %} selected{% endif %}>{{ a[0] }} {{ a[1] }}</option>
-          {% endfor %}
-        </select>
-      </div>
-    </div>
-  </td>
-</tr>
-<!-- Address handling functionality moved to external JS -->
-{% if data.amount_negotiable == true %}
-<tr class="opacity-100 text-gray-500 dark:text-gray-100 hover:bg-coolGray-200 dark:hover:bg-gray-600">
-    <td class="px-6">
-        <span class="inline-flex bold align-middle items-center justify-center w-9 h-10 bg-white-50 rounded">
-            <img class="h-7" src="/static/images/coins/{{ data.coin_to }}.png" alt="{{ data.coin_to }}">
-        </span>
-        <span class="bold">Sending ({{ data.tla_to }})</span>
-    </td>
-    <td class="py-3 px-6">
-        <div class="relative">
-            <input type="text"
-                   class="bg-gray-50 text-gray-900 appearance-none pr-28 dark:bg-gray-500 dark:text-white border border-gray-300 dark:border-gray-400 dark:text-gray-50 dark:placeholder-gray-50 text-sm rounded-lg outline-none focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 focus:ring-0"
-                   id="bid_amount_send"
-                   autocomplete="off"
-                   name="bid_amount_send"
-                   value=""
-                   max="{{ data.amt_to }}"
-                   haveamount="{{ data.coin_to_balance }}"
-                   exp="{{ data.coin_to_exp }}"
-                   onchange="validateMaxAmount(this, parseFloat('{{ data.amt_to }}')); updateBidParams('sending');">
-            <div class="absolute inset-y-0 right-3 flex items-center pointer-events-none text-gray-400 dark:text-gray-300 text-sm">
-                max {{ data.amt_to }} ({{ data.tla_to }})
-            </div>
-        </div>
-        <div class="mt-2 flex space-x-2">
-          <button type="button" class="hidden md:block py-1 px-2 bg-blue-500 text-white text-lg lg:text-sm rounded-md focus:outline-none" data-set-bid-amount="1" data-input-id="bid_amount_send">max</button>
-          {% if data.bid_can_subfee == true %}
-          <label>
-            <input type="checkbox" name="subfee_bid" id="subfee_bid" value="sfb" onchange="updateBidParams('subfee');"/>
-            <span for="subfee_bid">Subfee</span>
-          </label>
-          {% endif %}
-        </div>
-    </td>
-</tr>
-<tr class="opacity-100 text-gray-500 dark:text-gray-100 hover:bg-coolGray-200 dark:hover:bg-gray-600">
-    <td class="px-6">
-        <span class="inline-flex bold align-middle items-center justify-center w-9 h-10 bg-white-50 rounded">
-            <img class="h-7" src="/static/images/coins/{{ data.coin_from }}.png" alt="{{ data.coin_from }}">
-        </span>
-        <span class="bold">Receiving ({{ data.tla_from }})</span>
-    </td>
-    <td class="py-3 px-6">
-        <div class="relative">
-            <input type="text"
-                   class="bg-gray-50 text-gray-900 appearance-none pr-28 dark:bg-gray-500 dark:text-white border border-gray-300 dark:border-gray-400 dark:text-gray-50 dark:placeholder-gray-50 text-sm rounded-lg outline-none focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 focus:ring-0"
-                   id="bid_amount"
-                   autocomplete="off"
-                   name="bid_amount"
-                   value=""
-                   max="{{ data.amt_from }}"
-                   onchange="validateMaxAmount(this, parseFloat('{{ data.amt_from }}')); updateBidParams('receiving');">
-            <div class="absolute inset-y-0 right-3 flex items-center pointer-events-none text-gray-400 dark:text-gray-300 text-sm">
-                max {{ data.amt_from }} ({{ data.tla_from }})
-            </div>
-        </div>
-        {% if data.xmr_type == true %}
-        <div class="text-sm mt-1 text-gray-400 dark:text-gray-300">(excluding estimated <span class="bold">{{ data.amt_from_lock_spend_tx_fee }} {{ data.tla_from }}</span> in tx fees)</div>
-        {% else %}
-        <div class="text-sm mt-1 text-gray-400 dark:text-gray-300">(excluding a tx fee)</div>
-        {% endif %}
-    </td>
-</tr>
-{% else %}
-<tr class="opacity-100 text-gray-500 dark:text-gray-100 hover:bg-coolGray-200 dark:hover:bg-gray-600">
-    <td class="px-6">
-        <span class="inline-flex bold align-middle items-center justify-center w-9 h-10 bg-white-50 rounded">
-            <img class="h-7" src="/static/images/coins/{{ data.coin_to }}.png" alt="{{ data.coin_to }}">
-        </span>
-        <span class="bold">Sending ({{ data.tla_to }})</span>
-    </td>
-    <td class="py-3 px-6">
-        <div class="relative">
-            <input type="text"
-                   class="bg-gray-50 text-gray-900 appearance-none pr-28 dark:bg-gray-500 dark:text-white border border-gray-300 dark:border-gray-400 dark:text-gray-50 dark:placeholder-gray-50 text-sm rounded-lg outline-none focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 focus:ring-0 cursor-not-allowed"
-                   id="bid_amount_send"
-                   autocomplete="off"
-                   name="bid_amount_send"
-                   value="{{ data.amt_to }}"
-                   max="{{ data.amt_to }}"
-                   disabled>
-            <div class="absolute inset-y-0 right-3 flex items-center pointer-events-none text-gray-400 dark:text-gray-300 text-sm">
-                max {{ data.amt_to }} ({{ data.tla_to }})
-            </div>
-        </div>
-        <div class="text-sm mt-1 text-gray-400 dark:text-gray-300">(Amount not variable)</div>
-    </td>
-</tr>
-<tr class="opacity-100 text-gray-500 dark:text-gray-100 hover:bg-coolGray-200 dark:hover:bg-gray-600">
-    <td class="px-6">
-        <span class="inline-flex bold align-middle items-center justify-center w-9 h-10 bg-white-50 rounded">
-            <img class="h-7" src="/static/images/coins/{{ data.coin_from }}.png" alt="{{ data.coin_from }}">
-        </span>
-        <span class="bold">Receiving ({{ data.tla_from }})</span>
-    </td>
-    <td class="py-3 px-6">
-        <div class="relative">
-            <input type="text"
-                   class="bg-gray-50 text-gray-900 appearance-none pr-28 dark:bg-gray-500 dark:text-white border border-gray-300 dark:border-gray-400 dark:text-gray-50 dark:placeholder-gray-50 text-sm rounded-lg outline-none focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 focus:ring-0 cursor-not-allowed"
-                   id="bid_amount"
-                   autocomplete="off"
-                   name="bid_amount"
-                   value="{{ data.bid_amount }}"
-                   max="{{ data.amt_from }}"
-                   disabled>
-            <div class="absolute inset-y-0 right-3 flex items-center pointer-events-none text-gray-400 dark:text-gray-300 text-sm">
-                max {{ data.amt_from }} ({{ data.tla_from }})
-            </div>
-        </div>
-        {% if data.xmr_type == true %}
-        <div class="text-sm mt-1 text-gray-400 dark:text-gray-300">(excluding estimated <span class="bold">{{ data.amt_from_lock_spend_tx_fee }} {{ data.tla_from }}</span> in tx fees)</div>
-        {% else %}
-        <div class="text-sm mt-1 text-gray-400 dark:text-gray-300">(excluding a tx fee)</div>
-        {% endif %}
-    </td>
-</tr>
-{% endif %}
-<tr class="opacity-100 text-gray-500 dark:text-gray-100 hover:bg-coolGray-200 dark:hover:bg-gray-600">
-    <td class="py-3 px-6 bold">Rate </td>
-    <td class="py-3 px-6">
-        {% if data.rate_negotiable == true %}
-        <input type="text"
-               class="bg-gray-50 text-gray-900 appearance-none pr-10 dark:bg-gray-500 dark:text-white border border-gray-300 dark:border-gray-400 dark:text-gray-50 dark:placeholder-gray-50 text-sm rounded-lg outline-none focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 focus:ring-0"
-               id="bid_rate"
-               name="bid_rate"
-               value="{{ data.bid_rate }}"
-               placeholder="Current rate: {{ data.rate }}"
-               onchange="updateBidParams('rate')">
-        {% else %}
-            <input type="text"
-           class="bg-gray-50 text-gray-900 appearance-none pr-10 dark:bg-gray-500 dark:text-white border border-gray-300 dark:border-gray-400 dark:text-gray-50 dark:placeholder-gray-50 text-sm rounded-lg outline-none focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 focus:ring-0 cursor-not-allowed"
-           id="bid_rate"
-           name="bid_rate"
-           value="{{ data.rate }}"
-           title="Rate is not negotiable"
-           disabled>
-        <div class="text-sm mt-1 text-gray-400 dark:text-gray-300">(Rate is not negotiable)</div>
-        {% endif %}
-    </td>
-</tr>
-       <tr class="opacity-100 text-gray-500 dark:text-gray-100 hover:bg-coolGray-200 dark:hover:bg-gray-600">
-        <td class="py-3 px-6 bold">Minutes valid</td>
-        <td class="py-3 px-6">
-         <input type="number" class="bg-gray-50 text-gray-900 appearance-none pr-10 dark:bg-gray-500 dark:text-white border border-gray-300 dark:border-gray-400 dark:text-gray-50 dark:placeholder-gray-50 text-sm rounded-lg outline-none focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 focus:ring-0" name="validmins" min="10" max="1440" value="{{ data.nb_validmins }}">
-        </td>
-       </tr>
-       {% if data.xmr_type == true %}
-       <tr class="opacity-100 text-gray-500 dark:text-gray-100 hover:bg-coolGray-200 dark:hover:bg-gray-600">
-        <td class="py-3 px-6 bold">Bypass Fee Checks</td>
-        <td class="py-3 px-6">
-          <input type="checkbox" name="bypass_fee_checks" id="bypass_fee_checks" value="bypass_fee_checks"/>
-        </td>
-       </tr>
-       {% endif %}
-       {% if data.debug_ui == true %}
-       <tr class="opacity-100 text-gray-500 dark:text-gray-100 hover:bg-coolGray-200 dark:hover:bg-gray-600">
-        <td class="py-3 px-6 bold">Debug Option:</td>
-        <td class="py-3 px-6">
-         <div class="w-full md:flex-1">
-          <div class="relative">
-            {{ input_arrow_down_svg | safe }}
-           <select class="bg-gray-50 text-gray-900 appearance-none pr-10 dark:bg-gray-500 dark:text-white border border-gray-300 dark:border-gray-400 dark:text-gray-50 dark:placeholder-gray-50 text-sm rounded-lg outline-none focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 focus:ring-0" name="debugind">
-            <option{% if data.debug_ind=="-1" %} selected{% endif %} value="-1">None</option>
-              {% for a in data.debug_options %}
-              <option{% if data.debug_ind==a[0] %} selected{% endif %} value="{{ a[0] }}">{{ a[1] }}</option>
-              {% endfor %}
-           </select>
-          </div>
-         </div>
-        </td>
-       </tr>
-       {% endif %}
-      </table>
+
+    <div class="space-y-2">
+     <div id="sendbid_wait_msg" class="hidden text-sm font-medium text-coolGray-500 dark:text-gray-300">Preparing the prefunded bid transaction, please wait...</div>
+     <input type="hidden" name="confirm" value="true">
+     <button name="sendbid" value="Send Bid" type="submit" class="flex flex-wrap justify-center w-full px-4 py-3 bg-blue-500 hover:bg-blue-600 font-semibold text-sm text-white border border-blue-500 rounded-md shadow-button focus:ring-0 focus:outline-none">Review bid</button>
+     <div class="grid grid-cols-2 gap-2">
+      <button type="button" data-reset-form class="{{ btn_cls }}">Clear form</button>
+      <button name="check_rates" value="Lookup Rates" type="button" onclick="lookup_rates();" class="{{ btn_cls }}">Market rates</button>
      </div>
-    </div>
-    <div class="rounded-b-md">
-     <div class="w-full md:w-0/12">
-  <div class="flex flex-wrap justify-end pt-6 pr-6 border-t border-gray-100 dark:border-gray-400">
-    <div id="sendbid_wait_msg" class="hidden w-full p-1.5 text-right text-sm font-medium text-coolGray-500 dark:text-gray-300">
-        Preparing the prefunded bid transaction, please wait...
-    </div>
-    <div class="w-full md:w-auto p-1.5">
-        <button type="button" data-reset-form class="flex flex-wrap justify-center w-full px-4 py-2.5 font-medium text-sm text-coolGray-500 hover:text-coolGray-600 border border-coolGray-200 hover:border-coolGray-300 bg-white rounded-md shadow-button focus:ring-0 focus:outline-none dark:text-white dark:hover:text-white dark:bg-gray-600 dark:hover:bg-gray-700 dark:border-gray-600 dark:hover:border-gray-600">
-            Clear Form
-        </button>
-    </div>
-    <div class="w-full md:w-auto p-1.5 ml-2">
-        <input type="hidden" name="confirm" value="true">
-        <button name="sendbid" value="Send Bid" type="submit" class="flex flex-wrap justify-center w-full px-4 py-2.5 bg-blue-500 hover:bg-blue-600 font-medium text-sm text-white border border-blue-500 rounded-md shadow-button focus:ring-0 focus:outline-none">
-            Send Bid
-        </button>
-    </div>
-    <div class="w-full md:w-auto p-1.5">
-        <button name="cancel" value="Cancel" type="submit" class="flex flex-wrap justify-center w-full px-4 py-2.5 font-medium text-sm text-white hover:text-red border border-red-500 hover:border-red-500 hover:bg-red-600 bg-red-500 rounded-md shadow-button focus:ring-0 focus:outline-none">
-            Cancel
-        </button>
-    </div>
-  </div>
-     </div>
-     <!-- TODO:
-      <div class="w-full md:w-auto p-1.5 ml-2"><button name="check_rates" value="Lookup Rates"  type="button" onclick='lookup_rates();' class="flex flex-wrap justify-center w-full px-4 py-2.5 font-medium text-sm text-coolGray-500 hover:text-coolGray-600 border border-coolGray-200 hover:border-coolGray-300 bg-white rounded-md shadow-button focus:ring-0 focus:outline-none"><svg class="mr-2"
-      xmlns="http://www.w3.org/2000/svg" height="20" width="20" viewBox="0 0 24 24"><g fill="#556987"><path fill="#556987" d="M12,3c1.989,0,3.873,0.65,5.43,1.833l-3.604,3.393l9.167,0.983L22.562,0l-3.655,3.442 C16.957,1.862,14.545,1,12,1C5.935,1,1,5.935,1,12h2C3,7.037,7.037,3,12,3z"></path><path data-color="#556987" d="M12,21c-1.989,0-3.873-0.65-5.43-1.833l3.604-3.393l-9.167-0.983L1.438,24l3.655-3.442 C7.043,22.138,9.455,23,12,23c6.065,0,11-4.935,11-11h-2C21,16.963,16.963,21,12,21z"></path></g></svg><span>Lookup Rates</span></button></div>
-      -->
     </div>
    </div>
+   {% elif not data.sent %}
+   <div class="{{ card_cls }}">
+    <h3 class="text-lg font-semibold text-gray-900 dark:text-white">Bidding closed</h3>
+    <p class="mt-1 text-sm text-gray-500 dark:text-gray-300">{% if data.was_revoked %}The offerer revoked this offer.{% else %}This offer has expired.{% endif %}</p>
+   </div>
+   {% endif %}
+
+   {% if data.sent %}
+   {% if data.show_edit_form %}
+   <div class="{{ card_cls }} space-y-4">
+    <h3 class="text-lg font-semibold text-gray-900 dark:text-white">Edit offer</h3>
+    <div>
+     <label for="automation_strat_id" class="{{ lbl_cls }}">Auto accept strategy</label>
+     <div class="relative mt-2">
+      {{ input_arrow_down_svg | safe }}
+      <select id="automation_strat_id" name="automation_strat_id" class="{{ field_cls }} pr-10">
+       <option value="-1" {% if data.automation_strat_id==-1 %} selected{% endif %}>None</option>
+       {% for a in data.automation_strategies %}
+       <option value="{{ a[0] }}" {% if data.automation_strat_id==a[0] %} selected{% endif %}>{{ a[1] }}</option>
+       {% endfor %}
+      </select>
+     </div>
+    </div>
+    <div class="grid grid-cols-2 gap-3">
+     <button name="edit_offer_submit" value="Submit" type="submit" class="flex flex-wrap justify-center w-full px-4 py-2.5 bg-blue-500 hover:bg-blue-600 font-medium text-sm text-white border border-blue-500 rounded-md shadow-button focus:ring-0 focus:outline-none">Save</button>
+     <button name="edit_offer_cancel" value="Cancel" type="submit" class="{{ btn_cls }}">Cancel</button>
+    </div>
+   </div>
+   {% else %}
+   <div class="{{ card_cls }} space-y-4">
+    <h3 class="text-lg font-semibold text-gray-900 dark:text-white">Manage offer</h3>
+    <dl class="grid grid-cols-3 gap-x-4 gap-y-3 text-sm">
+     {% if data.tracking_mode_str is defined %}
+     <dt class="text-gray-500 dark:text-gray-300" title="Per-offer budget / fill tracking type">Offer Type</dt>
+     <dd class="col-span-2 text-gray-900 dark:text-white">{{ data.tracking_mode_str }}{% if data.tracking_exhausted %} <span class="ml-2 px-2 py-0.5 text-xs rounded bg-gray-300 dark:bg-gray-700">Exhausted</span>{% endif %}</dd>
+     <dt class="text-gray-500 dark:text-gray-300" title="Number of completed fills for this offer">Fills Completed</dt>
+     <dd class="col-span-2 text-gray-900 dark:text-white">{{ data.tracking_fills_completed }}{% if data.tracking_max_fills and data.tracking_max_fills > 0 %} / {{ data.tracking_max_fills }}{% endif %}</dd>
+     {% if data.tracking_total_budget is defined %}
+     <dt class="text-gray-500 dark:text-gray-300" title="Total amount to sell across all fills">Fill Progress</dt>
+     <dd class="col-span-2 text-gray-900 dark:text-white">{{ data.tracking_filled_amount }} / {{ data.tracking_total_budget }} {{ data.tracking_ticker }}{% if data.tracking_remaining is defined %} <span class="text-gray-500 dark:text-gray-300">({{ data.tracking_remaining }} remaining)</span>{% endif %}</dd>
+     {% endif %}
+     {% if data.tracking_min_wallet_reserve is defined %}
+     <dt class="text-gray-500 dark:text-gray-300" title="Offer is revoked when the wallet balance would reach this floor">Wallet Reserve</dt>
+     <dd class="col-span-2 text-gray-900 dark:text-white">{{ data.tracking_min_wallet_reserve }} {{ data.tracking_ticker }}</dd>
+     {% endif %}
+     {% endif %}
+     {% if data.public_max_limits %}
+     <dt class="text-gray-500 dark:text-gray-300" title="Most a newcomer can take on auto-accept">Newcomer limit</dt>
+     <dd class="col-span-2 text-gray-900 dark:text-white">{{ data.public_max }} {{ data.tla_from }}</dd>
+     {% endif %}
+     <dt class="text-gray-500 dark:text-gray-300">Automation</dt>
+     <dd class="col-span-2 text-gray-900 dark:text-white">{{ data.automation_strat_label or 'None' }}</dd>
+    </dl>
+    <div class="grid grid-cols-2 gap-3">
+     <button name="edit_offer" value="Edit Offer" type="submit" class="{{ btn_cls }}">Edit Offer</button>
+     <button name="repeat_offer" value="Repeat Offer" type="submit" class="{{ btn_cls }}">Repeat Offer</button>
+     {% if not data.show_bid_form %}
+     <button name="newbid" value="New Bid" type="submit" class="{{ btn_cls }}">New Bid</button>
+     {% endif %}
+     {% if data.was_revoked != true %}
+     <button name="revoke_offer" value="Revoke Offer" type="submit" data-confirm class="flex flex-wrap justify-center w-full px-4 py-2.5 font-medium text-sm text-red-500 hover:text-white border border-red-500 hover:bg-red-500 bg-white dark:bg-gray-600 rounded-md shadow-button focus:ring-0 focus:outline-none">Revoke Offer</button>
+     {% endif %}
+    </div>
+   </div>
+   {% endif %}
+   {% endif %}
   </div>
-</div>
+ </div>
 </section>
+
+{% if data.show_bid_form %}
 <div id="errorModal" class="fixed inset-0 z-50 hidden overflow-y-auto">
   <div class="fixed inset-0 bg-black bg-opacity-50 transition-opacity duration-300 ease-out"></div>
   <div class="relative z-50 min-h-screen px-4 flex items-center justify-center">
@@ -685,18 +448,18 @@
         <h2 class="text-xl font-semibold text-gray-900 dark:text-white mb-6">Confirm Bid</h2>
         <div class="space-y-4 text-left mb-8">
           <div class="bg-gray-50 dark:bg-gray-600 rounded-lg p-4">
+            <div class="text-sm text-gray-600 dark:text-gray-400 mb-1">Amount you will send:</div>
+            <div class="font-medium text-gray-900 dark:text-white text-lg">
+              <span id="modal-amt-send"></span>
+              <span id="modal-send-currency"></span>
+            </div>
+          </div>
+          <div class="bg-gray-50 dark:bg-gray-600 rounded-lg p-4">
             <div class="text-sm text-gray-600 dark:text-gray-400 mb-1">Amount you will get:</div>
             <div class="font-medium text-gray-900 dark:text-white text-lg">
               <span id="modal-amt-receive"></span>
               <span id="modal-receive-currency"></span>
               <div class="text-sm text-gray-500 dark:text-gray-400 mt-1" id="modal-fee-info"></div>
-            </div>
-          </div>
-          <div class="bg-gray-50 dark:bg-gray-600 rounded-lg p-4">
-            <div class="text-sm text-gray-600 dark:text-gray-400 mb-1">Amount you will send:</div>
-            <div class="font-medium text-gray-900 dark:text-white text-lg">
-              <span id="modal-amt-send"></span>
-              <span id="modal-send-currency"></span>
             </div>
           </div>
           <div class="bg-gray-50 dark:bg-gray-600 rounded-lg p-4">
@@ -709,6 +472,16 @@
             <div class="text-sm text-gray-600 dark:text-gray-400 mb-1">Minutes valid:</div>
             <div class="font-medium text-gray-900 dark:text-white text-lg" id="modal-valid-mins"></div>
           </div>
+          {% if data.xmr_type == true %}
+          <div class="bg-gray-50 dark:bg-gray-600 rounded-lg p-4 text-sm text-gray-600 dark:text-gray-300">
+            <div class="font-medium text-gray-900 dark:text-white mb-1">⚠️ Keep BasicSwap running until the swap completes</div>
+            {% if data.reverse == true %}
+            You lock your {{ data.tla_to }} first. If the swap fails it refunds after {{ data.lock_hrs }} hours, and you then have {{ data.reclaim_hrs }} hours to reclaim it. If your node is offline for that whole window, the other side can take your {{ data.tla_to }}.
+            {% else %}
+            The maker locks first. If the swap fails after you lock, it refunds after {{ data.lock_hrs }} hours. You get your {{ data.tla_to }} back once the maker reclaims theirs. If they don't within {{ data.reclaim_hrs }} hours, your node takes their {{ data.tla_from }} instead.
+            {% endif %}
+          </div>
+          {% endif %}
         </div>
         <div class="flex justify-center gap-4">
           <button type="submit" name="sendbid" value="confirm"
@@ -726,51 +499,6 @@
 </div>
 
 <script src="/static/js/pages/offer-page.js?v={{ static_v }}"></script>
-
-{% else %}
-<section>
- <div class="pl-6 pr-6 pt-0 pb-0 mt-5 h-full overflow-hidden">
-  <div class="pt-6 pb-6 bg-coolGray-100 dark:bg-gray-500 rounded-xl">
-   <div class="px-6">
-    <div class="w-full overflow-x-auto">
-     <div class="rounded-b-md">
-      <div class="w-full md:w-0/12">
-       <div class="flex flex-wrap justify-end">
-        <div class="w-full md:w-auto p-1.5">
-         <button name="newbid" value="New Bid" type="submit" class="flex flex-wrap justify-center w-full px-4 py-2.5 font-medium text-sm bg-blue-500 hover:bg-blue-600 border-blue-500 text-white border rounded-md shadow-button focus:ring-0 focus:outline-none">New Bid</button>
-        </div>
-        {% if data.sent %}
-        <div class="w-full md:w-auto p-1.5">
-         <button name="repeat_offer" value="Repeat Offer" type="submit" class="flex flex-wrap justify-center w-full px-4 py-2.5 font-medium text-sm text-coolGray-500 hover:text-coolGray-600 border border-coolGray-200 hover:border-coolGray-300 bg-white rounded-md shadow-button focus:ring-0 focus:outline-none dark:text-white dark:hover:text-white dark:bg-gray-600 dark:hover:bg-gray-700 dark:border-gray-600 dark:hover:border-gray-600">Repeat Offer</button>
-        </div>
-        <!-- todo icon -->
-        <div class="w-full md:w-auto p-1.5">
-         <button name="edit_offer" value="Edit Offer" type="submit" class="flex flex-wrap justify-center w-full px-4 py-2.5 font-medium text-sm text-coolGray-500 hover:text-coolGray-600 border border-coolGray-200 hover:border-coolGray-300 bg-white rounded-md shadow-button focus:ring-0 focus:outline-none dark:text-white dark:hover:text-white dark:bg-gray-600 dark:hover:bg-gray-700 dark:border-gray-600 dark:hover:border-gray-600">Edit Offer</button>
-        </div>
-        <!-- todo
-        {% if data.active_ind == 1 %}
-        <div class="w-full md:w-auto p-1.5"><button name="archive_offer" value="Archive Offer" type="submit" data-confirm class="flex flex-wrap justify-center w-full px-4 py-2.5 font-medium text-sm text-red-500 hover:text-red-600 border border-red-400 hover:border-red-500 bg-white rounded-md shadow-button focus:ring-0 focus:outline-none"><svg class="text-gray-500 w-5 h-5 mr-2"
-        xmlns="http://www.w3.org/2000/svg" height="24" width="24" viewBox="0 0 24 24"><g stroke-linecap="round" stroke-width="2" fill="none" stroke="#ef5844" stroke-linejoin="round"><polyline data-cap="butt" points="23 15 16 15 16 18 8 18 8 15 1 15"></polyline><line data-cap="butt" x1="12" y1="1" x2="12" y2="11" stroke="#ef5844"></line><path d="M18.558,6a2,2,0,0,1,1.9,1.368L23,15v6a2,2,0,0,1-2,2H3a2,2,0,0,1-2-2V15L3.544,7.368A2,2,0,0,1,5.442,6"></path><polyline points="15 8 12 11 9 8" stroke="#ef5844"></polyline></g></svg>Archive Offer</button></div>
-        {% endif %}
-        -->
-        {% if data.was_revoked != true %}
-        <div class="w-full md:w-auto p-1.5">
-         <button name="revoke_offer" value="Revoke Offer" type="submit" data-confirm class="flex flex-wrap justify-center w-full px-4 py-2.5 font-medium text-sm text-white hover:text-red border border-red-500 hover:border-red-500 hover:bg-red-600 bg-red-500 rounded-md shadow-button focus:ring-0 focus:outline-none">Revoke Offer</button>
-        </div>
-        {% endif %}
-        {% endif %}
-        <!-- todo
-        <div class="w-full md:w-auto p-1.5 ml-2"><button name="check_rates" type="button"  value="Lookup Rates" onclick='lookup_rates();' class="flex flex-wrap justify-center w-full px-4 py-2.5 font-medium text-sm text-coolGray-500 hover:text-coolGray-600 border border-coolGray-200 hover:border-coolGray-300 bg-white rounded-md shadow-button focus:ring-0 focus:outline-none"><svg class="mr-2"
-        xmlns="http://www.w3.org/2000/svg" height="20" width="20" viewBox="0 0 24 24"><g fill="#556987"><path fill="#556987" d="M12,3c1.989,0,3.873,0.65,5.43,1.833l-3.604,3.393l9.167,0.983L22.562,0l-3.655,3.442 C16.957,1.862,14.545,1,12,1C5.935,1,1,5.935,1,12h2C3,7.037,7.037,3,12,3z"></path><path data-color="#556987" d="M12,21c-1.989,0-3.873-0.65-5.43-1.833l3.604-3.393l-9.167-0.983L1.438,24l3.655-3.442 C7.043,22.138,9.455,23,12,23c6.065,0,11-4.935,11-11h-2C21,16.963,16.963,21,12,21z"></path></g></svg><span>Lookup Rates</span></button></div>
-        -->
-       </div>
-      </div>
-     </div>
-    </div>
-   </div>
-  </div>
- </div>
-</section>
 {% endif %}
 
 <input type="hidden" name="sendbid" value="true">
@@ -792,11 +520,6 @@
 <input type="hidden" name="formid" value="{{ form_id }}">
 </form>
 <p id="rates_display"></p>
-</div>
-</div>
-</div>
-</div>
-</section>
 </div>
 {% include 'footer.html' %}
 </body>

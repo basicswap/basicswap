@@ -2665,6 +2665,8 @@ class TestSmsgReplayGates(BasicSwapFixture):
         offer.protocol_version = PROTOCOL_VERSION_ADAPTOR_SIG
         offer.coin_from = Coins.PART
         offer.coin_to = Coins.BTC
+        offer.ticker_from = "PART"
+        offer.ticker_to = "BTC"
         offer.amount_from = 100000000
         offer.amount_to = 100000000
         offer.time_valid = time_valid

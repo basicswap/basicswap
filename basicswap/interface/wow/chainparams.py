@@ -23,6 +23,7 @@ params = {
     },
     "client": "wow",
     "blocks_target": 60 * 5,
+    "swap_lock_seconds": 4 * 60 * 60,
     "decimal_places": 11,
     "mainnet": {
         "rpcport": 34568,

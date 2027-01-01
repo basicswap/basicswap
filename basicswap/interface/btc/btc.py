@@ -4636,29 +4636,6 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
         txid = self._backend.broadcastTransaction(signed_tx.hex())
         return txid
 
-    def signCompact(self, k, message: str) -> bytes:
-        message_hash = sha256(bytes(message, "utf-8"))
-
-        privkey = PrivateKey(k)
-        return privkey.sign_recoverable(message_hash, hasher=None)[:64]
-
-    def signRecoverable(self, k, message: str) -> bytes:
-        message_hash = sha256(bytes(message, "utf-8"))
-
-        privkey = PrivateKey(k)
-        return privkey.sign_recoverable(message_hash, hasher=None)
-
-    def verifyCompactSig(self, K, message: str, sig) -> None:
-        message_hash = sha256(bytes(message, "utf-8"))
-        pubkey = PublicKey(K)
-        rv = pubkey.verify_compact(sig, message_hash, hasher=None)
-        ensure(rv is True, "Failed to verify compact pubkey")
-
-    def verifySigAndRecover(self, sig, message: str) -> bytes:
-        message_hash = sha256(bytes(message, "utf-8"))
-        pubkey = PublicKey.from_signature_and_message(sig, message_hash, hasher=None)
-        return pubkey.format()
-
     def signKeyProof(self, k: bytes, message: str, context: bytes) -> bytes:
         """The key, then a signature over a hash that includes it. A signature
         over the message alone doesn't show k is known, a key that cancels

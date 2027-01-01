@@ -194,6 +194,7 @@ function saveFilterSettings() {
     const statusSelect = document.getElementById('status');
     const sentFromSelect = document.getElementById('sent_from');
     const autoAcceptTypeSelect = document.getElementById('auto_accept_type');
+    const makerAgeSelect = document.getElementById('maker_age');
 
     localStorage.setItem(storageKey, JSON.stringify({
         coin_to: selectedCoinTo,
@@ -201,6 +202,7 @@ function saveFilterSettings() {
         status: statusSelect ? statusSelect.value : 'any',
         sent_from: sentFromSelect ? sentFromSelect.value : 'any',
         auto_accept_type: autoAcceptTypeSelect ? autoAcceptTypeSelect.value : 'any',
+        maker_age: makerAgeSelect ? makerAgeSelect.value : 'any',
         sortColumn: currentSortColumn,
         sortDirection: currentSortDirection
     }));
@@ -493,6 +495,7 @@ function filterAndSortData() {
     const statusSelect = document.getElementById('status');
     const sentFromSelect = document.getElementById('sent_from');
     const autoAcceptTypeSelect = document.getElementById('auto_accept_type');
+    const makerAgeSelect = document.getElementById('maker_age');
     const selectedCoinTo = getSelectedCoins('coin_to');
     const selectedCoinFrom = getSelectedCoins('coin_from');
 
@@ -510,6 +513,10 @@ function filterAndSortData() {
             const offerAutoAcceptType = offer.auto_accept_type !== undefined ? offer.auto_accept_type : 0;
             return offerAutoAcceptType === parseInt(autoAcceptTypeFilter);
         });
+    }
+
+    if (makerAgeSelect && makerAgeSelect.value === 'seen') {
+        filteredData = filteredData.filter(offer => offer.is_own_offer || offer.maker_active_for == null || offer.maker_active_for >= 86400);
     }
 
     filteredData = filteredData.filter(offer => {
@@ -847,6 +854,12 @@ async function fetchOffers() {
     }
 }
 
+function offerTotalNote(amount, offerAmount) {
+    return parseFloat(offerAmount) > parseFloat(amount)
+        ? `<div class="text-xs text-gray-500 dark:text-gray-400">Max: ${parseFloat(offerAmount).toFixed(4)}</div>`
+        : '';
+}
+
 function formatInitialData(data) {
     return data.map(offer => ({
         offer_id: String(offer.offer_id || ''),
@@ -857,6 +870,9 @@ function formatInitialData(data) {
         coin_to: String(offer.coin_to || ''),
         amount_from: String(offer.amount_from || '0'),
         amount_to: String(offer.amount_to || '0'),
+        offer_amount_from: String(offer.offer_amount_from || offer.amount_from || '0'),
+        offer_amount_to: String(offer.offer_amount_to || offer.amount_to || '0'),
+        public_max_amount: String(offer.public_max_amount || offer.amount_from || '0'),
         rate: String(offer.rate || '0'),
         created_at: Number(offer.created_at || 0),
         expire_at: Number(offer.expire_at || 0),
@@ -865,6 +881,9 @@ function formatInitialData(data) {
         is_revoked: Boolean(offer.is_revoked),
         is_public: offer.is_public !== undefined ? Boolean(offer.is_public) : false,
         auto_accept_type: offer.auto_accept_type !== undefined ? Number(offer.auto_accept_type) : 0,
+        needs_manual_accept: Boolean(offer.needs_manual_accept),
+        maker_active_for: offer.maker_active_for,
+        maker_days_active: Number(offer.maker_days_active || 0),
         unique_id: `${offer.offer_id}_${offer.created_at}_${offer.coin_from}_${offer.coin_to}`
     }));
 }
@@ -1435,7 +1454,7 @@ function createTimeColumn(offer, postedTime, expiresIn) {
     }
 
     return `
-        <td class="py-3 pl-1 pr-2 text-xs whitespace-nowrap">
+        <td class="py-3 pl-1 pr-4 text-xs whitespace-nowrap">
             <div class="flex items-center">
                 <div class="relative" data-tooltip-target="tooltip-active${escapeHtml(offer.offer_id)}">
                     <svg alt="" class="w-5 h-5 rounded-full mr-4 cursor-pointer" xmlns="http://www.w3.org/2000/svg" height="20" width="20" viewBox="0 0 24 24">
@@ -1461,6 +1480,15 @@ function truncateText(text, maxLength = 15) {
         : text;
 }
 
+function formatMakerActivity(seconds) {
+    if (seconds === 0) return 'New';
+    if (seconds < 3600) return `${Math.ceil(seconds / 60)}m`;
+    if (seconds < 86400) return `${Math.floor(seconds / 3600)}h`;
+    const days = Math.floor(seconds / 86400);
+    // Unused offers are pruned after 7 days by default
+    return days < 7 ? `${days}d` : `${days}d+`;
+}
+
 function createDetailsColumn(offer, identity = null) {
     const addrFrom = offer.addr_from || '';
     const identityInfo = getIdentityInfo(addrFrom, identity);
@@ -1481,7 +1509,7 @@ function createDetailsColumn(offer, identity = null) {
         : 'monospace';
 
     return `
-        <td class="py-8 px-4 text-xs text-left hidden xl:block">
+        <td class="py-3 px-3 text-xs text-left hidden xl:table-cell">
             <div class="flex flex-col gap-2 relative">
                 ${showPublicPrivateTags ? `<span class="inline-flex pl-6 pr-6 py-1 justify-center text-[10px] w-1/4 font-medium text-gray-100 rounded-md ${tagClass}">${tagText}</span>
                 ` : ''}
@@ -1493,25 +1521,33 @@ function createDetailsColumn(offer, identity = null) {
                     <span class="${identifierTextClass}">
                         ${escapeHtml(displayIdentifier)}
                     </span>
+                    ${offer.needs_manual_accept ? `<span class="ml-1" title="Known bidders only: you haven't completed enough swaps with this maker, so a bid needs them to accept it by hand.">🔒</span>` : ''}
                 </a>
+                ${offer.maker_active_for != null ? `<span class="pl-6 text-gray-500 dark:text-gray-400">Active for: ${formatMakerActivity(offer.maker_active_for)}</span>` : ''}
+                ${createLimitDetails(offer)}
             </div>
         </td>
     `;
+}
+
+function createLimitDetails(offer) {
+    const publicMax = parseFloat(offer.public_max_amount) || 0;
+    if (!offer.is_own_offer || publicMax >= (parseFloat(offer.amount_from) || 0)) {
+        return '';
+    }
+    return `<span class="pl-6 text-gray-500 dark:text-gray-400">Newcomers: ${publicMax.toFixed(4)}</span>`;
 }
 
 function createTakerAmountColumn(offer, coinTo) {
     const fromAmount = parseFloat(offer.amount_to);
     const toSymbol = getCoinSymbol(coinTo);
     return `
-        <td class="py-0">
-            <div class="py-3 px-4 text-left">
-                <a data-tooltip-target="tooltip-wallet${escapeHtml(offer.offer_id)}" href="/wallet/${escapeHtml(toSymbol)}" class="items-center monospace">
-                    <div class="pr-2">
-                        <div class="text-sm font-semibold">${fromAmount.toFixed(4)}</div>
-                        <div class="text-sm text-gray-500 dark:text-gray-400">${coinTo}</div>
-                    </div>
-                </a>
-            </div>
+        <td class="py-1 px-3 text-left">
+            <a data-tooltip-target="tooltip-wallet${escapeHtml(offer.offer_id)}" href="/wallet/${escapeHtml(toSymbol)}" class="monospace">
+                <div class="text-sm font-semibold">${fromAmount.toFixed(4)}</div>
+                <div class="text-sm text-gray-500 dark:text-gray-400">${coinTo}</div>
+                ${offerTotalNote(offer.amount_to, offer.offer_amount_to)}
+            </a>
         </td>
     `;
 }
@@ -1528,13 +1564,13 @@ function createSwapColumn(offer, coinFromDisplay, coinToDisplay, coinFromSymbol,
         <td class="py-0 px-0 text-right text-sm">
             <a data-tooltip-target="tooltip-offer${offer.offer_id}" href="/offer/${offer.offer_id}">
                 <div class="flex items-center justify-evenly monospace">
-                    <span class="inline-flex mr-3 ml-3 align-middle items-center justify-center w-18 h-20 rounded">
+                    <span class="inline-flex flex-shrink-0 mr-3 ml-3 align-middle items-center justify-center w-18 h-20 rounded">
                         <img class="h-12" src="/static/images/coins/${getImageFilename(coinToSymbol, coinToDisplay)}" alt="${coinToDisplay}">
                     </span>
                     <svg aria-hidden="true" class="w-5 h-5" fill="currentColor" viewBox="0 0 20 20" xmlns="http://www.w3.org/2000/svg">
                         <path fill-rule="evenodd" d="M12.293 5.293a1 1 0 011.414 0l4 4a1 1 0 010 1.414l-4 4a1 1 0 01-1.414-1.414L14.586 11H3a1 1 0 110-2h11.586l-2.293-2.293a1 1 0 010-1.414z" clip-rule="evenodd"></path>
                     </svg>
-                    <span class="inline-flex ml-3 mr-3 align-middle items-center justify-center w-18 h-20 rounded">
+                    <span class="inline-flex flex-shrink-0 ml-3 mr-3 align-middle items-center justify-center w-18 h-20 rounded">
                         <img class="h-12" src="/static/images/coins/${getImageFilename(coinFromSymbol, coinFromDisplay)}" alt="${coinFromDisplay}">
                     </span>
                 </div>
@@ -1547,15 +1583,12 @@ function createOrderbookColumn(offer, coinFrom) {
     const toAmount = parseFloat(offer.amount_from);
     const fromSymbol = getCoinSymbol(coinFrom);
     return `
-        <td class="p-0">
-            <div class="py-3 px-4 text-right">
-                <a data-tooltip-target="tooltip-wallet-maker${escapeHtml(offer.offer_id)}" href="/wallet/${escapeHtml(fromSymbol)}" class="items-center monospace">
-                    <div class="pr-2">
-                        <div class="text-sm font-semibold">${toAmount.toFixed(4)}</div>
-                        <div class="text-sm text-gray-500 dark:text-gray-400">${coinFrom}</div>
-                    </div>
-                </a>
-            </div>
+        <td class="py-1 px-3 text-right">
+            <a data-tooltip-target="tooltip-wallet-maker${escapeHtml(offer.offer_id)}" href="/wallet/${escapeHtml(fromSymbol)}" class="monospace">
+                <div class="text-sm font-semibold">${toAmount.toFixed(4)}</div>
+                <div class="text-sm text-gray-500 dark:text-gray-400">${coinFrom}</div>
+                ${offerTotalNote(offer.amount_from, offer.offer_amount_from)}
+            </a>
         </td>
     `;
 }
@@ -1576,9 +1609,9 @@ function createRateColumn(offer, coinFrom, coinTo) {
     const toSymbol = getCoinSymbol(coinTo);
 
     return `
-        <td class="py-3 semibold monospace text-xs text-right items-center rate-table-info">
+        <td class="py-3 px-3 semibold monospace text-xs text-right rate-table-info">
             <div class="relative">
-                <div class="flex flex-col items-end pr-3" data-tooltip-target="tooltip-rate-${offer.offer_id}">
+                <div class="flex flex-col items-end" data-tooltip-target="tooltip-rate-${offer.offer_id}">
                     <span class="text-sm bold text-gray-700 dark:text-white">
                         ${rateInUSD !== null ? `$${rateInUSD.toFixed(2)} USD` : 'N/A'}
                     </span>
@@ -1596,7 +1629,7 @@ function createRateColumn(offer, coinFrom, coinTo) {
 
 function createPercentageColumn(offer) {
     return `
-        <td class="py-3 px-2 bold text-sm text-center monospace items-center rate-table-info">
+        <td class="py-3 px-2 bold text-sm text-center monospace rate-table-info">
             <div class="relative" data-tooltip-target="percentage-tooltip-${offer.offer_id}">
                 <div class="profittype">
                     <span class="profit-loss text-lg font-bold" data-offer-id="${offer.offer_id}">
@@ -1629,8 +1662,8 @@ function createActionColumn(offer, isActuallyExpired = false) {
     }
 
     return `
-        <td class="py-6 px-2 text-center">
-            <div class="flex justify-center items-center h-full">
+        <td class="py-3 px-3 text-center">
+            <div class="flex justify-center items-center">
                 <a class="inline-block w-20 py-1 px-2 font-medium text-center text-sm rounded-md ${buttonClass}"
                    href="/offer/${offer.offer_id}">
                     ${buttonText}
@@ -1735,11 +1768,11 @@ function createTooltips(offer, treatAsSentOffer, coinFrom, coinTo, fromAmount, t
             </div>
         </div>
 
-        ${createRecipientTooltip(uniqueId, identityInfo, identity, successRate, totalBids)}
+        ${createRecipientTooltip(uniqueId, offer, identityInfo, identity, successRate, totalBids)}
     `;
 }
 
-function createRecipientTooltip(uniqueId, identityInfo, identity, successRate, totalBids) {
+function createRecipientTooltip(uniqueId, offer, identityInfo, identity, successRate, totalBids) {
 
     const getSuccessRateColor = (rate) => {
         if (rate >= 80) return 'text-green-600';
@@ -1769,6 +1802,12 @@ function createRecipientTooltip(uniqueId, identityInfo, identity, successRate, t
                         ${escapeHtml(identityInfo.fullAddress)}
                     </div>
                 </div>
+
+                ${offer.maker_active_for != null ? `
+                    <div class="text-white text-xs">
+                        Seen posting on ${offer.maker_days_active} day${offer.maker_days_active === 1 ? '' : 's'}
+                    </div>
+                ` : ''}
 
                 ${identityInfo.note ? `
                     <div class="space-y-1 hidden">
@@ -2034,6 +2073,11 @@ function clearFilters() {
         autoAcceptTypeSelect.value = 'any';
     }
 
+    const makerAgeSelect = document.getElementById('maker_age');
+    if (makerAgeSelect) {
+        makerAgeSelect.value = 'any';
+    }
+
     updateFilterButtonText('coin_to');
     updateFilterButtonText('coin_from');
     updateCoinBadges('coin_to');
@@ -2065,7 +2109,10 @@ function hasActiveFilters() {
     const hasSentFromFilter = sentFromSelect && sentFromSelect.value !== 'any';
     const hasAutoAcceptTypeFilter = autoAcceptTypeSelect && autoAcceptTypeSelect.value !== 'any';
 
-    return hasCoinToFilter || hasCoinFromFilter || hasStatusFilter || hasSentFromFilter || hasAutoAcceptTypeFilter;
+    const makerAgeSelect = document.getElementById('maker_age');
+    const hasMakerAgeFilter = makerAgeSelect && makerAgeSelect.value !== 'any';
+
+    return hasCoinToFilter || hasCoinFromFilter || hasStatusFilter || hasSentFromFilter || hasAutoAcceptTypeFilter || hasMakerAgeFilter;
 }
 
 function formatTimeLeft(timestamp) {
@@ -2494,10 +2541,10 @@ function loadSavedSettings() {
             const savedCoins = settings[filterType];
             if (savedCoins && Array.isArray(savedCoins)) {
 
-                document.querySelectorAll(`.${filterType}-checkbox`).forEach(cb => cb.checked = false);
+                document.querySelectorAll(`input[name="${filterType}"]`).forEach(cb => cb.checked = false);
 
                 savedCoins.forEach(coinValue => {
-                    const checkbox = document.querySelector(`.${filterType}-checkbox[value="${coinValue}"]`);
+                    const checkbox = document.querySelector(`input[name="${filterType}"][value="${coinValue}"]`);
                     if (checkbox) checkbox.checked = true;
                 });
 
@@ -2506,7 +2553,7 @@ function loadSavedSettings() {
             }
         });
 
-        ['status', 'sent_from', 'auto_accept_type'].forEach(id => {
+        ['status', 'sent_from', 'auto_accept_type', 'maker_age'].forEach(id => {
             const element = document.getElementById(id);
             if (element && settings[id]) element.value = settings[id];
         });

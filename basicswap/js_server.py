@@ -28,6 +28,7 @@ from .basicswap_util import (
     strTxState,
     SwapTypes,
     NotificationTypes as NT,
+    newcomerLimit,
 )
 from .chainparams import (
     electrum_coins,
@@ -53,21 +54,25 @@ from .ui.util import (
 )
 from .ui.page_offers import postNewOffer
 from .protocols.xmr_swap_1 import recoverNoScriptTxnWithKey, getChainBSplitKey
-from .bidplanner import FILL_RECEIVE, FILL_SPEND
+from .bidplanner import AUTO_ACCEPT_KNOWN_ONLY, FILL_RECEIVE, FILL_SPEND
 from .multibid import (
     ANCHOR_MARKET,
     DEFAULT_BID_VALID_SECONDS,
     DEFAULT_MAX_BIDS,
+    DEFAULT_MIN_MAKER_AGE_HOURS,
     DEFAULT_SLIP_PERCENT,
     MAX_CONFIRM_WAIT_SECONDS,
     MIN_LEG_TIMEOUT_SECONDS,
     NEW_ADDRESS,
     describePlan,
+    knownToMakers,
+    ownBidderLimits,
     placeMultiBid,
     planMultiBid,
     PLAN_ID_LENGTH,
 )
 from .db import Concepts
+from .db_util import active_makers_history
 
 
 def getFormData(post_string: str, is_json: bool):
@@ -519,11 +524,16 @@ def js_offers(self, url_split, post_string, is_json, sent=False) -> bytes:
             with_extra_info = toBool(get_data_entry(post_data, "with_extra_info"))
 
     rv = []
-    with swap_client.readDB():
+    with swap_client.readDB() as cursor:
         offers = swap_client.listOffers(sent, filters)
+        makers = {} if sent else active_makers_history(cursor, swap_client.getTime())
+        received = [o for o in offers if not o.was_sent]
+        bidder_limits = ownBidderLimits(swap_client, received)
+        known_to_makers = knownToMakers(swap_client, received)
         for o in offers:
             ci_from = swap_client.ci(o.coin_from)
             ci_to = swap_client.ci(o.coin_to)
+            bidder_max_amount: int = bidder_limits.get(o.offer_id, o.amount_from)
             offer_data = {
                 "swap_type": o.swap_type,
                 "addr_from": o.addr_from,
@@ -533,12 +543,17 @@ def js_offers(self, url_split, post_string, is_json, sent=False) -> bytes:
                 "expire_at": o.expire_at,
                 "coin_from": ci_from.coin_name(),
                 "coin_to": ci_to.coin_name(),
-                "amount_from": ci_from.format_amount(o.amount_from),
+                "amount_from": ci_from.format_amount(bidder_max_amount),
                 "amount_to": ci_to.format_amount(
+                    (bidder_max_amount * o.rate) // ci_from.COIN()
+                ),
+                "offer_amount_from": ci_from.format_amount(o.amount_from),
+                "offer_amount_to": ci_to.format_amount(
                     (o.amount_from * o.rate) // ci_from.COIN()
                 ),
                 "rate": ci_to.format_amount(o.rate),
                 "min_bid_amount": ci_from.format_amount(o.min_bid_amount),
+                "public_max_amount": ci_from.format_amount(newcomerLimit(o)),
                 "is_expired": o.expire_at <= swap_client.getTime(),
                 "is_own_offer": o.was_sent,
                 "is_revoked": True if o.active_ind == 2 else False,
@@ -547,6 +562,15 @@ def js_offers(self, url_split, post_string, is_json, sent=False) -> bytes:
                 "message_nets": o.message_nets,
             }
             offer_data["auto_accept_type"] = getattr(o, "auto_accept_type", 0)
+            offer_data["needs_manual_accept"] = (
+                not o.was_sent
+                and offer_data["auto_accept_type"] == AUTO_ACCEPT_KNOWN_ONLY
+                and o.addr_from not in known_to_makers
+            )
+            if not o.was_sent and o.addr_from in makers:
+                offer_data["maker_active_for"], offer_data["maker_days_active"] = (
+                    makers[o.addr_from]
+                )
 
             try:
                 tracking = swap_client.getOfferTrackingSummary(o)
@@ -695,7 +719,7 @@ def formatBids(swap_client, bids, filters) -> bytes:
                 "amount_to": amount_to,
                 "bid_rate": swap_client.ci(b[14]).format_amount(bid_rate),
                 "bid_state": strBidState(b[5]),
-                "addr_from": b[11],
+                "addr_from": b[11] if b[6] else (offer.addr_from if offer else None),
                 "addr_to": offer.addr_to if offer else None,
                 "plan_id": b[15].hex() if b[15] else None,
             }
@@ -746,6 +770,11 @@ def parseMultiBidRequest(swap_client, post_data):
     if batch_cap is not None:
         max_bids = min(max_bids, batch_cap)
 
+    min_maker_age_hours = int(
+        get_data_entry_or(post_data, "min_maker_age_hours", DEFAULT_MIN_MAKER_AGE_HOURS)
+    )
+    ensure(min_maker_age_hours >= 0, "min_maker_age_hours must not be negative")
+
     return {
         "coin_from": coin_from,
         "coin_to": coin_to,
@@ -757,6 +786,7 @@ def parseMultiBidRequest(swap_client, post_data):
             get_data_entry_or(post_data, "slip_percent", DEFAULT_SLIP_PERCENT)
         ),
         "max_bids": max_bids,
+        "min_maker_age": min_maker_age_hours * 3600,
         "allow_self_bids": toBool(
             get_data_entry_or(post_data, "allow_self_bids", "false")
         ),

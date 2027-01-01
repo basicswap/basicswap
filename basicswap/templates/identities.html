@@ -104,6 +104,13 @@
                 <span class="text-xs text-gray-600 dark:text-gray-300 font-semibold">Failed</span>
                </div>
               </th>
+              {% if tab != "mine" %}
+              <th class="p-0">
+               <div class="py-3 px-6 text-right bg-coolGray-200 dark:bg-gray-600" title="{% if tab == "takers" %}Their reputation with you{% else %}Your reputation with them{% endif %}, in units of each offer's newcomer limit">
+                <span class="text-xs text-gray-600 dark:text-gray-300 font-semibold">Reputation</span>
+               </div>
+              </th>
+              {% endif %}
               <th class="p-0">
                <div class="py-3 px-6 bg-coolGray-200 dark:bg-gray-600">
                 <span class="text-xs text-gray-600 dark:text-gray-300 font-semibold">Success Rate</span>
@@ -125,6 +132,9 @@
              </td>
              <td class="py-3 px-6 text-right">{{ i.num_successful }}</td>
              <td class="py-3 px-6 text-right">{{ i.num_failed }}</td>
+             {% if tab != "mine" %}
+             <td class="py-3 px-6 text-right whitespace-nowrap">{{ "%.2f"|format(i.standing) }}{% if i.standing >= 1 %}<span class="inline-block ml-2 w-20 text-center py-0.5 rounded-full text-xs font-semibold bg-blue-500 text-white">Known</span>{% else %}<span class="inline-block ml-2 w-20 text-center py-0.5 rounded-full text-xs font-semibold bg-gray-200 text-gray-800">Newcomer</span>{% endif %}</td>
+             {% endif %}
              <td class="py-3 px-6">
               {% if i.success_percent is none %}-{% else %}
               <div class="flex items-center">
@@ -143,7 +153,7 @@
             </tr>
             {% else %}
             <tr class="text-gray-500 dark:text-gray-100">
-             <td class="py-3 px-6" colspan="6">No identities yet.</td>
+             <td class="py-3 px-6" colspan="{% if tab != "mine" %}7{% else %}6{% endif %}">No identities yet.</td>
             </tr>
             {% endfor %}
            </table>

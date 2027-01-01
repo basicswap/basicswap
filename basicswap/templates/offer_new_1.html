@@ -106,6 +106,14 @@
                 </div>
                 <p class="text-xs text-gray-500 dark:text-gray-300 mt-2">Bids smaller than this are discarded.</p>
               </div>
+              <div>
+                <label class="block mb-1.5 text-sm font-medium text-coolGray-800 dark:text-white" for="amt_public_max">Newcomer limit</label>
+                <div class="relative">
+                  <div class="flex absolute inset-y-0 left-0 items-center pl-3 pointer-events-none">{{ select_bid_amount_svg | safe }}</div>
+                  <input class="pl-10 hover:border-blue-500 bg-gray-50 text-gray-900 appearance-none pr-3 dark:bg-gray-500 dark:text-white border border-gray-300 dark:border-gray-400 dark:text-gray-50 dark:placeholder-white text-sm rounded-lg outline-none focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 focus:ring-0" type="text" id="amt_public_max" name="amt_public_max" value="{{ data.amt_public_max if data.amt_public_max is defined }}" placeholder="Whole amount">
+                </div>
+                <p class="text-xs text-gray-500 dark:text-gray-300 mt-2">The most a newcomer can take. Leave empty to allow the whole amount.</p>
+              </div>
             </div>
           </div>
 

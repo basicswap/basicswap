@@ -172,6 +172,7 @@ class FakeOffer:
         self.coin_from = coin_from
         self.coin_to = coin_to
         self.amount_from = units(amount_from, coin_from)
+        self.public_max_amount = self.amount_from
         self.rate = units(rate, coin_to)
         self.amount_negotiable = amount_negotiable
         self.min_bid_amount = units(min_bid_amount, coin_from)
@@ -250,6 +251,15 @@ class FakeSwapClient:
 
     def getTime(self) -> int:
         return 1000
+
+    def getOwnStanding(self, offer_addr):
+        return 0.0
+
+    def getIdentity(self, address: str):
+        return None
+
+    def getOwnUnits(self, offer_addr):
+        return 0.0, 0.0
 
     def getLiveMinLock(self, coin_from, coin_to) -> int:
         return 5 * 60 * 60

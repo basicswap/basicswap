@@ -191,6 +191,7 @@ class Offer(Table, StateRows):
     amount_to = Column("integer")
     rate = Column("integer")
     min_bid_amount = Column("integer")
+    public_max_amount = Column("integer")
     time_valid = Column("integer")
     lock_type = Column("integer")
     lock_value = Column("integer")

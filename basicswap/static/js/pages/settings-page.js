@@ -25,7 +25,7 @@
     setupTabs: function() {
       const tabButtons = document.querySelectorAll('.tab-button');
       const tabContents = document.querySelectorAll('.tab-content');
-      const validTabs = ['coins', 'networks', 'general', 'security', 'notifications', 'tor'];
+      const validTabs = ['coins', 'networks', 'general', 'swaps', 'security', 'notifications', 'tor'];
 
       const switchTab = (targetTab) => {
         tabButtons.forEach(btn => {

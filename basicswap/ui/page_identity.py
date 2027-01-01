@@ -82,6 +82,21 @@ def page_identity(self, url_split, post_string):
     except Exception as e:
         err_messages.append(e)
 
+    standing = swap_client.getIdentityStanding(identity_address)
+    their: float = max(standing["their_completed"] - standing["their_failed"], 0.0)
+    page_data.update(
+        {
+            "their_standing": their,
+            "their_completed": standing["their_completed"],
+            "their_failed": standing["their_failed"],
+            "your_standing": standing["your"],
+        }
+    )
+    interactions = swap_client.listIdentityInteractions(identity_address)
+    for i in interactions:
+        i["their_standing"] = standing["their_by_addr"].get(i["address"])
+        i["your_standing"] = standing["your_by_addr"].get(i["address"])
+
     template = server.env.get_template("identity.html")
     return self.render_template(
         template,
@@ -89,7 +104,7 @@ def page_identity(self, url_split, post_string):
             "messages": messages,
             "err_messages": err_messages,
             "data": page_data,
-            "interactions": swap_client.listIdentityInteractions(identity_address),
+            "interactions": interactions,
             "automation_override_options": [
                 (int(opt), strAutomationOverrideOption(opt))
                 for opt in AutomationOverrideOptions
@@ -121,6 +136,14 @@ def page_identities(self, url_split, post_string):
     set_pagination_filters(form_data, filters)
 
     identities = swap_client.listIdentities(filters)
+    if role == "taker":
+        standings = swap_client.getBidderStandings([i["address"] for i in identities])
+        for identity in identities:
+            identity["standing"] = standings.get(identity["address"], 0.0)
+    elif role == "maker":
+        with swap_client.readDB():
+            for identity in identities:
+                identity["standing"] = swap_client.getOwnStanding(identity["address"])
     sides = {"maker": ("recv",), "taker": ("sent",)}.get(role, ("sent", "recv"))
     for rank, identity in enumerate(identities, start=filters.get("offset", 0) + 1):
         identity["rank"] = rank
