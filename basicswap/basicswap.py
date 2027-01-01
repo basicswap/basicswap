@@ -265,6 +265,7 @@ MSG_TIME_LEEWAY = 2 * 60
 LATE_PRICE_WAIT_SECONDS = 5 * 60
 LATE_GRACE_MIN_SECONDS = 15 * 60
 LATE_RETRY_SECONDS = 60
+REDEEM_BUMP_MIN_BLOCKS = 2
 MAX_PROOF_ADDRESS_LEN = 128
 WS_SEND_QUEUE_BYTES = 1024 * 1024
 DEFAULT_MAX_DELAYED_BIDS = 100
@@ -855,7 +856,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         self.swaps_in_progress = dict()
         self._activate_retry = set()
         self._activate_failed = set()
-        self._redeem_published_at = dict()
+        self._redeem_published = dict()
 
         self.threads = []
         self.thread_pool = concurrent.futures.ThreadPoolExecutor(
@@ -9223,7 +9224,10 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
     def sendRedeemTxn(self, ci, bid, tx_type, txn: bytes) -> None:
         """First publish of a redeem txn; a failed publish is retried by
         rebroadcastRedeemTxn."""
-        self._redeem_published_at[(bid.bid_id, tx_type)] = self.getTime()
+        self._redeem_published[(bid.bid_id, tx_type)] = (
+            self.getTime(),
+            self.coin_clients[ci.coin_type()]["chain_height"],
+        )
         txid = ci.getTxid(txn)
         if bid.debug_ind == DebugTypes.SKIP_FIRST_REDEEM_BROADCAST:
             self.log.debug(
@@ -9256,16 +9260,21 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         """The confirmed tx once txn has blocks_confirmed confirmations, else
         None, rebroadcasting it every redeem_rebroadcast_seconds. lock_remaining
         is the time left before the counterparty's spend unlocks, agreed_rate the
-        fee rate txn was agreed at (sat/kvB)."""
+        fee rate txn was agreed at (sat/kvB). Unless urgent, txn's fee is only
+        bumped REDEEM_BUMP_MIN_BLOCKS after its first publish."""
         txid = ci.getTxid(txn)
         found = ci.findConfirmedTxnByHash(txid.hex())
         if found is not None:
             return found
         now: int = self.getTime()
-        published_at = self._redeem_published_at.get((bid.bid_id, tx_type), 0)
+        published_at, published_height = self._redeem_published.get(
+            (bid.bid_id, tx_type), (0, None)
+        )
         if now - published_at < self._redeem_rebroadcast_seconds:
             return None
-        self._redeem_published_at[(bid.bid_id, tx_type)] = now
+        if published_height is None:
+            published_height = self.coin_clients[ci.coin_type()]["chain_height"]
+        self._redeem_published[(bid.bid_id, tx_type)] = (now, published_height)
         try:
             ci.publishTx(txn)
             self.log.info(
@@ -9279,9 +9288,12 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             lock_remaining is not None
             and lock_remaining < self._sc_lock_spend_min_margin
         )
-        if published_at == 0 and not urgent:
-            return None
         try:
+            if not urgent and (
+                published_height is None
+                or ci.getChainHeight() - published_height < REDEEM_BUMP_MIN_BLOCKS
+            ):
+                return None
             bumped = ci.bumpTxCPFP(txn, urgent, agreed_rate)
         except Exception as e:
             self.log.warning(
