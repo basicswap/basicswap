@@ -194,6 +194,7 @@ function saveFilterSettings() {
     const statusSelect = document.getElementById('status');
     const sentFromSelect = document.getElementById('sent_from');
     const autoAcceptTypeSelect = document.getElementById('auto_accept_type');
+    const makerAgeSelect = document.getElementById('maker_age');
 
     localStorage.setItem(storageKey, JSON.stringify({
         coin_to: selectedCoinTo,
@@ -201,6 +202,7 @@ function saveFilterSettings() {
         status: statusSelect ? statusSelect.value : 'any',
         sent_from: sentFromSelect ? sentFromSelect.value : 'any',
         auto_accept_type: autoAcceptTypeSelect ? autoAcceptTypeSelect.value : 'any',
+        maker_age: makerAgeSelect ? makerAgeSelect.value : 'any',
         sortColumn: currentSortColumn,
         sortDirection: currentSortDirection
     }));
@@ -493,6 +495,7 @@ function filterAndSortData() {
     const statusSelect = document.getElementById('status');
     const sentFromSelect = document.getElementById('sent_from');
     const autoAcceptTypeSelect = document.getElementById('auto_accept_type');
+    const makerAgeSelect = document.getElementById('maker_age');
     const selectedCoinTo = getSelectedCoins('coin_to');
     const selectedCoinFrom = getSelectedCoins('coin_from');
 
@@ -510,6 +513,10 @@ function filterAndSortData() {
             const offerAutoAcceptType = offer.auto_accept_type !== undefined ? offer.auto_accept_type : 0;
             return offerAutoAcceptType === parseInt(autoAcceptTypeFilter);
         });
+    }
+
+    if (makerAgeSelect && makerAgeSelect.value === 'seen') {
+        filteredData = filteredData.filter(offer => offer.is_own_offer || offer.maker_active_for == null || offer.maker_active_for >= 86400);
     }
 
     filteredData = filteredData.filter(offer => {
@@ -865,6 +872,8 @@ function formatInitialData(data) {
         is_revoked: Boolean(offer.is_revoked),
         is_public: offer.is_public !== undefined ? Boolean(offer.is_public) : false,
         auto_accept_type: offer.auto_accept_type !== undefined ? Number(offer.auto_accept_type) : 0,
+        maker_active_for: offer.maker_active_for,
+        maker_days_active: Number(offer.maker_days_active || 0),
         unique_id: `${offer.offer_id}_${offer.created_at}_${offer.coin_from}_${offer.coin_to}`
     }));
 }
@@ -1461,6 +1470,15 @@ function truncateText(text, maxLength = 15) {
         : text;
 }
 
+function formatMakerActivity(seconds) {
+    if (seconds === 0) return 'New';
+    if (seconds < 3600) return `${Math.ceil(seconds / 60)}m`;
+    if (seconds < 86400) return `${Math.floor(seconds / 3600)}h`;
+    const days = Math.floor(seconds / 86400);
+    // Unused offers are pruned after 7 days by default
+    return days < 7 ? `${days}d` : `${days}d+`;
+}
+
 function createDetailsColumn(offer, identity = null) {
     const addrFrom = offer.addr_from || '';
     const identityInfo = getIdentityInfo(addrFrom, identity);
@@ -1494,6 +1512,7 @@ function createDetailsColumn(offer, identity = null) {
                         ${escapeHtml(displayIdentifier)}
                     </span>
                 </a>
+                ${offer.maker_active_for != null ? `<span class="pl-6 text-gray-500 dark:text-gray-400">Active for: ${formatMakerActivity(offer.maker_active_for)}</span>` : ''}
             </div>
         </td>
     `;
@@ -1735,11 +1754,11 @@ function createTooltips(offer, treatAsSentOffer, coinFrom, coinTo, fromAmount, t
             </div>
         </div>
 
-        ${createRecipientTooltip(uniqueId, identityInfo, identity, successRate, totalBids)}
+        ${createRecipientTooltip(uniqueId, offer, identityInfo, identity, successRate, totalBids)}
     `;
 }
 
-function createRecipientTooltip(uniqueId, identityInfo, identity, successRate, totalBids) {
+function createRecipientTooltip(uniqueId, offer, identityInfo, identity, successRate, totalBids) {
 
     const getSuccessRateColor = (rate) => {
         if (rate >= 80) return 'text-green-600';
@@ -1769,6 +1788,12 @@ function createRecipientTooltip(uniqueId, identityInfo, identity, successRate, t
                         ${escapeHtml(identityInfo.fullAddress)}
                     </div>
                 </div>
+
+                ${offer.maker_active_for != null ? `
+                    <div class="text-white text-xs">
+                        Seen posting on ${offer.maker_days_active} day${offer.maker_days_active === 1 ? '' : 's'}
+                    </div>
+                ` : ''}
 
                 ${identityInfo.note ? `
                     <div class="space-y-1 hidden">
@@ -2034,6 +2059,11 @@ function clearFilters() {
         autoAcceptTypeSelect.value = 'any';
     }
 
+    const makerAgeSelect = document.getElementById('maker_age');
+    if (makerAgeSelect) {
+        makerAgeSelect.value = 'any';
+    }
+
     updateFilterButtonText('coin_to');
     updateFilterButtonText('coin_from');
     updateCoinBadges('coin_to');
@@ -2065,7 +2095,10 @@ function hasActiveFilters() {
     const hasSentFromFilter = sentFromSelect && sentFromSelect.value !== 'any';
     const hasAutoAcceptTypeFilter = autoAcceptTypeSelect && autoAcceptTypeSelect.value !== 'any';
 
-    return hasCoinToFilter || hasCoinFromFilter || hasStatusFilter || hasSentFromFilter || hasAutoAcceptTypeFilter;
+    const makerAgeSelect = document.getElementById('maker_age');
+    const hasMakerAgeFilter = makerAgeSelect && makerAgeSelect.value !== 'any';
+
+    return hasCoinToFilter || hasCoinFromFilter || hasStatusFilter || hasSentFromFilter || hasAutoAcceptTypeFilter || hasMakerAgeFilter;
 }
 
 function formatTimeLeft(timestamp) {
@@ -2494,10 +2527,10 @@ function loadSavedSettings() {
             const savedCoins = settings[filterType];
             if (savedCoins && Array.isArray(savedCoins)) {
 
-                document.querySelectorAll(`.${filterType}-checkbox`).forEach(cb => cb.checked = false);
+                document.querySelectorAll(`input[name="${filterType}"]`).forEach(cb => cb.checked = false);
 
                 savedCoins.forEach(coinValue => {
-                    const checkbox = document.querySelector(`.${filterType}-checkbox[value="${coinValue}"]`);
+                    const checkbox = document.querySelector(`input[name="${filterType}"][value="${coinValue}"]`);
                     if (checkbox) checkbox.checked = true;
                 });
 
@@ -2506,7 +2539,7 @@ function loadSavedSettings() {
             }
         });
 
-        ['status', 'sent_from', 'auto_accept_type'].forEach(id => {
+        ['status', 'sent_from', 'auto_accept_type', 'maker_age'].forEach(id => {
             const element = document.getElementById(id);
             if (element && settings[id]) element.value = settings[id];
         });

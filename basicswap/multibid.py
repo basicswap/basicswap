@@ -14,6 +14,7 @@ from dataclasses import dataclass, replace
 from typing import Callable, List, Optional
 
 from .basicswap_util import (
+    AutomationOverrideOptions,
     BidStates,
     knownIdentityRefusal,
     PRICE_TRADING_MAX_AGE,
@@ -32,11 +33,14 @@ from .bidplanner import (
     Plan,
     plan_fill,
     REASON_FEE_TOO_HIGH,
+    REASON_MAKER_FAILED,
+    REASON_MAKER_TOO_NEW,
     REASON_MIN_TOO_HIGH,
     REASON_NOT_NEEDED,
     REASON_NOT_PICKED,
     REASON_OVER_LIMIT,
 )
+from .db_util import active_makers_history
 from .protocols import evm_xmr_swap_1
 from .util import ensure, zeroIfNone
 
@@ -45,6 +49,7 @@ ANCHOR_BEST: str = "best"
 
 DEFAULT_SLIP_PERCENT: float = 5.0
 DEFAULT_MAX_BIDS: int = 15
+DEFAULT_MIN_MAKER_AGE_HOURS: int = 24
 DEFAULT_BID_VALID_SECONDS: int = 10 * 60
 # An addr_from asking for a new address rather than the one last used with the maker
 NEW_ADDRESS: str = "-1"
@@ -520,6 +525,40 @@ def knownToMakers(swap_client, offers) -> frozenset:
     return frozenset(rv)
 
 
+def makerRefusals(swap_client, offers, min_maker_age: int) -> dict:
+    """Offers whose maker has a bad record with this node or has not posted for long enough."""
+    failed = set()
+    for addr in {o.addr_from for o in offers}:
+        identity = swap_client.getIdentity(addr)
+        if (
+            identity is None
+            or identity.automation_override == AutomationOverrideOptions.ALWAYS_ACCEPT
+        ):
+            continue
+        record = (
+            zeroIfNone(identity.num_recv_bids_successful),
+            zeroIfNone(identity.num_recv_bids_failed),
+        )
+        if any(record) and knownIdentityRefusal(*record):
+            failed.add(addr)
+
+    too_new = set()
+    if min_maker_age > 0:
+        with swap_client.readDB() as cursor:
+            makers = active_makers_history(cursor, swap_client.getTime())
+        too_new = {
+            addr
+            for addr, (active_for, _) in makers.items()
+            if active_for < min_maker_age
+        }
+
+    rv = {o.offer_id: REASON_MAKER_TOO_NEW for o in offers if o.addr_from in too_new}
+    rv.update(
+        {o.offer_id: REASON_MAKER_FAILED for o in offers if o.addr_from in failed}
+    )
+    return rv
+
+
 def lockTooShort(swap_client, coin_from, coin_to, offers) -> frozenset:
     """Offers postXmrBid would refuse while coin A's median time trails."""
     timed = [
@@ -546,12 +585,13 @@ def planMultiBid(
     allow_self_bids: bool = False,
     manual_offers: Optional[List[bytes]] = None,
     spend_max: bool = False,
+    min_maker_age: int = 0,
 ):
     """Split `target` across the offers to buy coin_from paying coin_to.
 
-    manual_offers overrides the rate limit: the picked offers are the only ones
-    bid on, whatever they cost. The rest are still listed, so a caller showing
-    the plan can offer them to be picked instead.
+    manual_offers overrides the rate limit and the maker checks: the picked
+    offers are the only ones bid on, whatever they cost. The rest are still
+    listed, so a caller showing the plan can offer them to be picked instead.
 
     spend_max replaces `target` with the whole coin_to balance, less the fee
     reserve for the legs the plan actually uses.
@@ -584,6 +624,11 @@ def planMultiBid(
         require_auto_accept=True,
         known_to_makers=knownToMakers(swap_client, offers),
         lock_too_short=lockTooShort(swap_client, coin_from, coin_to, offers),
+        maker_refusals=makerRefusals(
+            swap_client,
+            [o for o in offers if not o.was_sent and o.offer_id not in picked],
+            min_maker_age,
+        ),
         allow_own_offers=include_own,
         now=swap_client.getTime(),
     )
