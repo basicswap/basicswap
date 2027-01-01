@@ -2852,7 +2852,7 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
             if subfee
             else (total_input - total_output - rough_fee)
         )
-        dust_limit = self.getdustlimit()
+        dust_limit = self.outputDustThreshold(self.getScriptForPubkeyHash(bytes(20)))
 
         if rough_change > dust_limit:
             try:
@@ -2898,7 +2898,7 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
 
         if subfee:
             new_value = funded_tx.vout[0].nValue - final_fee
-            if new_value <= dust_limit:
+            if new_value <= self.outputDustThreshold(funded_tx.vout[0].scriptPubKey):
                 raise ValueError(
                     f"Output {funded_tx.vout[0].nValue} too small to cover fee {final_fee}"
                 )
@@ -2930,6 +2930,7 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
                         cursor=cursor,
                     )
 
+        fee_paid = total_input - sum(out.nValue for out in funded_tx.vout)
         tx_serialized = funded_tx.serialize()
         tx_key = self._getTxInputsKey(funded_tx)
         with self._pending_utxos_lock:
@@ -2938,13 +2939,13 @@ class BTCInterface(FeeValidator, Secp256k1Interface):
         self._log.debug(
             f"_fundTxElectrum: outputs={len(parsed_tx.vout)}, utxos={len(utxos)}, "
             f"selected={len(selected_utxos)}, input={total_input}, output={total_output}, "
-            f"fee={final_fee}, change={change}"
+            f"fee={fee_paid}, change={change}"
         )
         self._log.info_s(
             "_fundTxElectrum tx amount, vsize, feerate(sat/kB): %ld, %ld, %ld",
             total_output,
             final_vsize,
-            feerate_satkb,
+            fee_paid * 1000 // final_vsize,
         )
 
         return tx_serialized
