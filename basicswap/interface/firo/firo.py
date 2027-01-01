@@ -46,6 +46,15 @@ class FIROInterface(BTCInterface):
         return Coins.FIRO
 
     @staticmethod
+    def est_tx_input_vsize() -> int:
+        # P2PKH
+        return 148
+
+    @staticmethod
+    def supports_add_inputs() -> bool:
+        return False
+
+    @staticmethod
     def dustRelayFee() -> int:
         return 0
 
@@ -417,6 +426,11 @@ class FIROInterface(BTCInterface):
     def createRawSignedTransaction(self, addr_to, amount) -> str:
         txn_funded = self.createRawFundedTransaction(addr_to, amount)
         return self.rpc("signrawtransaction", [txn_funded])["hex"]
+
+    def verifyOwnershipProof(
+        self, proof: bytes, outpoints: list, utxos: dict, commitment: bytes
+    ) -> bool:
+        return self.verifyScriptSigOwnershipProof(proof, outpoints, utxos, commitment)
 
     def getScriptForPubkeyHash(self, pkh: bytes) -> bytearray:
         # Return P2PKH

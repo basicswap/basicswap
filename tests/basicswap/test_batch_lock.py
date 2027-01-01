@@ -845,7 +845,7 @@ class TestBLockTxRetry(unittest.TestCase):
         ci._log = BSXLogger("test")
         funded = []
 
-        def fund_tx(tx_bytes, feerate, bid_id=None, cursor=None):
+        def fund_tx(tx_bytes, feerate, bid_id=None, cursor=None, prevouts=None):
             funded.append(bid_id)
             tx = ci.loadTx(tx_bytes, allow_witness=False)
             tx.vin.append(CTxIn(COutPoint(len(funded), 0)))
@@ -975,6 +975,108 @@ class TestBLockTxRetry(unittest.TestCase):
             unlocked=unlocked,
             a_lock=a_lock,
         )
+
+    def test_a_batch_spends_or_lets_go_the_outputs_held_for_any_of_its_bids(self):
+        import json
+        from types import SimpleNamespace
+        from unittest import mock
+
+        from basicswap.interface.btc.btc import BTCInterface
+
+        def held(n: int) -> list:
+            return [{"txid": f"{n:064x}", "vout": n}]
+
+        for holders, spent in (
+            ({"bid_id", "sibling_id"}, held(1) + held(2)),
+            ({"sibling_id"}, None),
+            ({"bid_id"}, None),
+            (set(), None),
+        ):
+            with self.subTest(holders=sorted(holders)):
+                c = self.make_client(BTCInterface)
+                c.bid.plan_id = b"plan"
+                c.sibling.xmr_swap = c.sibling_swap
+                c.sibling.lock_remaining_seconds = None
+                for n, name in enumerate(("bid_id", "sibling_id"), start=1):
+                    if name in holders:
+                        bid_id: bytes = getattr(c, name)
+                        c.kv[f"bid_prevouts:{bid_id.hex()}"] = json.dumps(held(n))
+                prevouts_used, let_go = [], []
+                fund_tx = c.ci.fundTx
+
+                def fundTx(tx_bytes, feerate, prevouts=None, **kwargs):
+                    prevouts_used.append(prevouts)
+                    return fund_tx(tx_bytes, feerate, **kwargs)
+
+                c.ci.fundTx = fundTx
+                c.ci.unspentValue = lambda prevouts: make_int(5)
+                c.ci.unlockPrevout = lambda prevout, cursor: let_go.append(prevout)
+                c.sc.getPlanReadyTimeout = lambda plan_id, cursor: 0
+                c.sc.getPlanConfirmTimeout = lambda ci, ready_timeout: 0
+                c.sc.getPlanLegs = lambda plan_id, cursor: []
+                c.sc.getTime = lambda: 0
+                c.sc._sc_lock_release_min_margin = 0
+                c.sc._sc_lock_spend_min_margin = 0
+                c.sc.queryOne = lambda *args: None
+                c.sc.findTxB = lambda *args: (False, None)
+                plan = SimpleNamespace(drop=[], wait=False, batch=[c.sibling])
+                with mock.patch(
+                    "basicswap.basicswap.plan_batch_decision", return_value=plan
+                ):
+                    c.sc.sendXmrBidCoinBLockTx(c.bid_id, None)
+                self.assertEqual(c.bid_errors, [])
+                self.assertEqual(len(c.published), 1)
+                self.assertEqual(prevouts_used, [spent])
+                expect_let_go = [] if spent else held(1) * ("bid_id" in holders)
+                expect_let_go += [] if spent else held(2) * ("sibling_id" in holders)
+                self.assertEqual(let_go, expect_let_go)
+                kept = {k for k in c.kv if k.startswith("bid_prevouts:")}
+                self.assertEqual(len(kept), 2 if spent else 0)
+
+    def test_a_lock_leaves_out_what_other_open_bids_have_proven(self):
+        from types import SimpleNamespace
+        from unittest import mock
+
+        from basicswap.interface.btc.btc import BTCInterface
+
+        for batched in (False, True):
+            with self.subTest(batched=batched):
+                c = self.make_client(BTCInterface)
+                sent = []
+
+                def publish(*args, **kwargs):
+                    sent.append(kwargs)
+                    return bytes(32), [0, 1] if batched else 0
+
+                c.ci.sharesProvenOutputs = lambda: True
+                c.ci.fundBLockTx = c.ci.fundBLockTxs = lambda *args, **kwargs: None
+                c.ci.publishBLockTx = c.ci.publishBLockTxs = publish
+                c.sc.openBidsKeyImages = lambda ci, cursor, bid_ids: (
+                    "all but",
+                    bid_ids,
+                )
+                c.sc.findTxB = lambda *args: (False, None)
+                if batched:
+                    c.bid.plan_id = b"plan"
+                    c.sibling.xmr_swap = c.sibling_swap
+                    c.sibling.lock_remaining_seconds = None
+                    c.sc.getPlanReadyTimeout = lambda plan_id, cursor: 0
+                    c.sc.getPlanConfirmTimeout = lambda ci, ready_timeout: 0
+                    c.sc.getPlanLegs = lambda plan_id, cursor: []
+                    c.sc.getTime = lambda: 0
+                    c.sc._sc_lock_release_min_margin = 0
+                    c.sc._sc_lock_spend_min_margin = 0
+                    c.sc.queryOne = lambda *args: None
+                plan = SimpleNamespace(drop=[], wait=False, batch=[c.sibling])
+                with mock.patch(
+                    "basicswap.basicswap.plan_batch_decision", return_value=plan
+                ):
+                    c.sc.sendXmrBidCoinBLockTx(c.bid_id, None)
+                self.assertEqual(c.bid_errors, [])
+                bid_ids = [c.bid_id, c.sibling_id][: 2 if batched else 1]
+                self.assertEqual(len(sent), 1)
+                self.assertEqual(sent[0]["avoid"], ("all but", bid_ids))
+                self.assertNotIn("prevouts", sent[0])
 
     def test_retry_publishes_the_recorded_tx(self):
         from basicswap.basicswap_util import ActionTypes

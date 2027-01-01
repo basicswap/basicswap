@@ -29,6 +29,15 @@ class PIVXInterface(BTCInterface):
     def coin_type():
         return Coins.PIVX
 
+    @staticmethod
+    def est_tx_input_vsize() -> int:
+        # P2PKH
+        return 148
+
+    @staticmethod
+    def supports_add_inputs() -> bool:
+        return False
+
     def __init__(self, coin_settings, network, swap_client=None, **kwargs):
         super().__init__(
             coin_settings=coin_settings,
@@ -140,6 +149,11 @@ class PIVXInterface(BTCInterface):
         tx = CTransaction()
         tx.deserialize(StrictBytesIO(tx_bytes))
         return tx
+
+    def verifyOwnershipProof(
+        self, proof: bytes, outpoints: list, utxos: dict, commitment: bytes
+    ) -> bool:
+        return self.verifyScriptSigOwnershipProof(proof, outpoints, utxos, commitment)
 
     def getScriptForPubkeyHash(self, pkh: bytes) -> bytearray:
         # Return P2PKH

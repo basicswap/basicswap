@@ -26,6 +26,7 @@ from basicswap.basicswap_util import (
 from basicswap.chainparams import Coins
 from basicswap.interface.part.part import PARTInterface
 from basicswap.messages_npb import XmrBidLockTxSigsMessage
+from basicswap.util import TemporaryError
 from basicswap.util.smsg import SMSG_VERSION_HEADER_SIGNED, smsgDecrypt, smsgEncrypt
 from tests.basicswap.util.common import REQUIRED_SETTINGS
 
@@ -181,7 +182,13 @@ class TestAdsRecoveryCoinALockGate(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             sc.sendXmrBidCoinALockTx(BID_ID, object())
 
-    def send_with_lagging_median_time(self, lag: int, in_wallet: bool = False):
+    def send_coin_a_lock(
+        self,
+        lag: int = 3600,
+        in_wallet: bool = False,
+        funds_proof: bool = False,
+        proof_error=None,
+    ):
         sc = base_swap_client()
         now: int = 1800000000
         txid = bytes(32)
@@ -200,6 +207,8 @@ class TestAdsRecoveryCoinALockGate(unittest.TestCase):
         offer = make_offer()
         offer.lock_type = TxLockTypes.SEQUENCE_LOCK_TIME
         offer.lock_value = 4 * 60 * 60
+        offer.funds_proof = funds_proof
+        sc.followerFundsProofError = mock.MagicMock(side_effect=[proof_error])
         sc._sc_lock_release_min_margin = sc._sc_lock_spend_min_margin = 3600
         sc.ci = lambda coin: ci
         sc.getTime = lambda: now
@@ -210,15 +219,35 @@ class TestAdsRecoveryCoinALockGate(unittest.TestCase):
         sc.get_short_delay_event_seconds = lambda: 1
         sc.watchXmrSwap = sc.createActionInSession = mock.MagicMock()
         sc.deactivateBidForReason = mock.MagicMock()
-        sc.sendXmrBidCoinALockTx(BID_ID, object())
+        try:
+            sc.sendXmrBidCoinALockTx(BID_ID, object())
+        except TemporaryError:
+            self.assertFalse(ci.publishTx.called)
+            return None
         return ci.publishTx.called, sc.deactivateBidForReason.called
 
     def test_coin_a_is_not_locked_when_the_refund_would_unlock_early(self):
-        self.assertEqual(self.send_with_lagging_median_time(3600), (True, False))
-        self.assertEqual(self.send_with_lagging_median_time(3 * 3600), (False, True))
+        self.assertEqual(self.send_coin_a_lock(), (True, False))
+        self.assertEqual(self.send_coin_a_lock(3 * 3600), (False, True))
         # A lock the node already has must stay watched
+        self.assertEqual(self.send_coin_a_lock(3 * 3600, in_wallet=True), (True, False))
+
+    def test_coin_a_is_not_locked_when_the_followers_funds_proof_fails(self):
+        spent = {"proof_error": "invalid funds proof"}
+        self.assertEqual(self.send_coin_a_lock(**spent), (True, False))
+        self.assertEqual(self.send_coin_a_lock(funds_proof=True), (True, False))
         self.assertEqual(
-            self.send_with_lagging_median_time(3 * 3600, in_wallet=True), (True, False)
+            self.send_coin_a_lock(funds_proof=True, **spent), (False, True)
+        )
+        self.assertEqual(
+            self.send_coin_a_lock(funds_proof=True, in_wallet=True, **spent),
+            (True, False),
+        )
+        # Tried again once the node answers
+        self.assertIsNone(
+            self.send_coin_a_lock(
+                funds_proof=True, proof_error=TemporaryError("no answer")
+            )
         )
 
 

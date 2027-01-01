@@ -115,6 +115,20 @@ class CoinInterface:
     def setTxLockTime(tx, locktime: int) -> None:
         tx.nLockTime = locktime
 
+    @staticmethod
+    def canProveFunds() -> bool:
+        return False
+
+    @staticmethod
+    def fundsProofShowsAddress() -> bool:
+        """Whether a proof names the wallet's main address, not its outputs alone."""
+        return False
+
+    @staticmethod
+    def sharesProvenOutputs() -> bool:
+        """Whether an output can back several open bids, else it's locked for its bid."""
+        return False
+
     def __init__(self, network, **kwargs):
         self.setDefaults()
         self._network = network
@@ -145,13 +159,21 @@ class CoinInterface:
         feerate: int,
         bid_id: bytes = None,
         cursor=None,
+        prevouts=None,
+        avoid=frozenset(),
     ) -> tuple[bytes, int] | None:
         """The signed, unpublished lock tx and its lock output, None when the
         wallet builds and sends it in one call (publishBLockTx)."""
         return None
 
     def fundBLockTxs(
-        self, locks, feerate: int, bid_id: bytes = None, cursor=None
+        self,
+        locks,
+        feerate: int,
+        bid_id: bytes = None,
+        cursor=None,
+        prevouts=None,
+        avoid=frozenset(),
     ) -> bytes | None:
         """The signed, unpublished tx paying every lock, None when the wallet
         builds and sends it in one call (publishBLockTxs)."""
@@ -380,6 +402,15 @@ class CoinInterface:
 
     def unlockOutput(self, txid_hex: str, vout: int, cursor=None) -> None:
         pass
+
+    def lockPrevout(self, prevout: dict, bid_id=None, cursor=None) -> None:
+        self.lockOutput(prevout["txid"], prevout["vout"], bid_id=bid_id, cursor=cursor)
+
+    def thawAfterCall(self) -> None:
+        pass
+
+    def unlockPrevout(self, prevout: dict, cursor=None) -> None:
+        self.unlockOutput(prevout["txid"], prevout["vout"], cursor=cursor)
 
     def getRedeemFeeRate(self):
         """Rate per kB a redeem will pay, when the offer's committed rate does

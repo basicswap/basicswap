@@ -233,11 +233,11 @@ class LTCInterface(BTCInterface):
             return super().getSpendableBalance()
         return super().getSpendableBalance() - self.getMWEBBalance()
 
-    def listUtxos(self):
+    def listUtxos(self, min_conf: int = 1):
         # listunspent names an MWEB output by its mweb address, with no scriptPubKey
         return [
             u
-            for u in super().listUtxos()
+            for u in super().listUtxos(min_conf)
             if not u.get("address", "").startswith(MWEB_ADDRESS_PREFIXES)
         ]
 
