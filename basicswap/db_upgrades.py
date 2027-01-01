@@ -213,6 +213,12 @@ def upgradeDatabaseData(self, data_version):
                 'Debug mode turned off on upgrade, set "debug": true in basicswap.json to turn it back on.'
             )
 
+        if data_version > 0 and data_version < 12:
+            cursor.execute(
+                "UPDATE bidstates SET can_expire = 1 WHERE state_id = :state_id",
+                {"state_id": int(BidStates.CONNECT_REQ_SENT)},
+            )
+
         self.db_data_version = CURRENT_DB_DATA_VERSION
         self.setIntKV("db_data_version", self.db_data_version, cursor)
         self.commitDB()

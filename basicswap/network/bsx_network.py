@@ -1448,6 +1448,35 @@ class BSXNetwork:
         )
         self.commitDB()
 
+    def closeUnusedPendingRoute(
+        self, network_id: int, addr_from: str, addr_to: str, cursor
+    ) -> None:
+        message_route = self.getMessageRoute(
+            network_id, addr_from, addr_to, cursor=cursor
+        )
+        if message_route is None or message_route.active_ind != 2:
+            return
+        num_waiting_bids = cursor.execute(
+            "SELECT COUNT(*) FROM direct_message_route_links rl "
+            "INNER JOIN bids b ON b.bid_id = rl.linked_id "
+            "WHERE rl.direct_message_route_id = :route_id AND rl.linked_type = :link_type_bid "
+            "AND b.state = :waiting_state AND b.expire_at > :now",
+            {
+                "route_id": message_route.record_id,
+                "link_type_bid": int(Concepts.BID),
+                "waiting_state": int(BidStates.CONNECT_REQ_SENT),
+                "now": self.getTime(),
+            },
+        ).fetchone()[0]
+        if num_waiting_bids > 0:
+            return
+        self.closeMessageRoute(
+            message_route.record_id,
+            network_id,
+            json.loads(message_route.route_data.decode("UTF-8")),
+            cursor,
+        )
+
     def checkConnectRequestRateLimit(
         self, network_id: int, addr_from: str, new_route: bool = True
     ) -> None:

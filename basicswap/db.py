@@ -13,7 +13,7 @@ from contextlib import contextmanager
 from enum import IntEnum, auto
 
 CURRENT_DB_VERSION = 48
-CURRENT_DB_DATA_VERSION = 11
+CURRENT_DB_DATA_VERSION = 12
 
 
 class Concepts(IntEnum):

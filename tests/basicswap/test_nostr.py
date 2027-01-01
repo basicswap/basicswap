@@ -2301,8 +2301,12 @@ class TestNostrHandshake(BasicSwapFixture):
     def test_bidder_sends_connect_req_and_completes_on_ack(self):
         from types import SimpleNamespace
         from unittest import mock
-        from basicswap.basicswap_util import ConnectionRequestTypes, MessageNetworks
-        from basicswap.db import Concepts, DirectMessageRouteLink
+        from basicswap.basicswap_util import (
+            BidStates,
+            ConnectionRequestTypes,
+            MessageNetworks,
+        )
+        from basicswap.db import Bid, Concepts, DirectMessageRouteLink
         from basicswap.messages_npb import ConnectReqMessage
 
         net_i = SimpleNamespace(pubkey=self.BIDDER_PUBKEY)
@@ -2363,6 +2367,17 @@ class TestNostrHandshake(BasicSwapFixture):
                         linked_type=Concepts.BID,
                         linked_id=self.bid_id,
                         created_at=self.sc.getTime(),
+                    ),
+                    cursor,
+                )
+                self.sc.add(
+                    Bid(
+                        bid_id=self.bid_id,
+                        offer_id=self.offer_id,
+                        active_ind=1,
+                        state=int(BidStates.CONNECT_REQ_SENT),
+                        created_at=self.sc.getTime(),
+                        expire_at=self.sc.getTime() + 3600,
                     ),
                     cursor,
                 )

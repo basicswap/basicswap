@@ -1715,6 +1715,7 @@ def process_bids(args, config, script_state) -> None:
                 "Abandoned",
                 "Error",
                 "Rejected",
+                "Expired",
             ):
                 print(f"Marking bid inactive {previous_bid_id}, state {bid_state}")
                 previous_bid["active"] = False

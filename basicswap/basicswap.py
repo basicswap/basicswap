@@ -7242,6 +7242,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             return None, False
 
         if network_id == MessageNetworks.NOSTR:
+            self.closeUnusedPendingRoute(network_id, addr_from, addr_to, cursor)
             return prepareNostrMessageRoute(
                 self,
                 net_i,
