@@ -131,6 +131,7 @@ from .util import (
     h2b,
     i2b,
     make_int,
+    toBool,
     zeroIfNone,
 )
 from .util.address import (
@@ -699,6 +700,9 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         )  # Seconds
         self._check_electrum_legacy_funds = self.settings.get(
             "check_electrum_legacy_funds", False
+        )
+        self._swipe_only_with_lock_b = toBool(
+            self.settings.get("swipe_only_with_lock_b", True)
         )
         self._expire_db_records = self.settings.get("expire_db_records", False)
         self._expire_db_records_after = self.get_int_setting(
@@ -9534,6 +9538,44 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             bid_changed = True
         return bid_changed, found_tx is not None and not invalid_tx_found
 
+    def haveSentLockTxB(self, ci_to, xmr_swap, bid, cursor) -> bool:
+        """Raises while a lock tx B with no txid on the bid can't be ruled out."""
+        if bid.xmr_b_lock_tx is not None:
+            return True
+        bid_id: bytes = bid.bid_id
+        if ci_to.watch_blocks_for_scripts():
+            coin_b = ci_to.coin_type()
+            cc_b = self.coin_clients[coin_b]
+            watching: bool = any(
+                ws.bid_id == bid_id and ws.tx_type == TxTypes.XMR_SWAP_B_LOCK
+                for ws in cc_b["watched_scripts"]
+            )
+            if not watching:
+                self.setLastHeightCheckedStart(coin_b, bid.chain_b_height_start, cursor)
+                self.addWatchedScript(
+                    coin_b,
+                    bid_id,
+                    ci_to.getPkDest(xmr_swap.pkbs),
+                    TxTypes.XMR_SWAP_B_LOCK,
+                )
+            if not watching or cc_b["last_height_checked"] < ci_to.getChainHeight():
+                raise ChainNotSyncedError(
+                    f"Waiting for the {ci_to.coin_name()} block scan to look for lock tx B"
+                )
+        if self.findTxB(ci_to, xmr_swap, bid, cursor, True)[0]:
+            self.saveBidInSession(bid_id, bid, cursor, xmr_swap)
+        if (
+            bid.xmr_b_lock_tx is not None
+            or self.countBidEvents(bid, EventLogTypes.LOCK_TX_B_INVALID, cursor) > 0
+            or ci_to.seenTxB(xmr_swap.vkbv, xmr_swap.pkbs, 1, bid.chain_b_height_start)
+        ):
+            return True
+        # A signed tx still in the wallet can confirm later
+        recorded = self.getStringKV(f"b_lock_tx:{bid_id.hex()}", cursor)
+        return recorded is not None and ci_to.isWalletTransaction(
+            bytes.fromhex(json.loads(recorded)["tx"])
+        )
+
     def checkXmrBidState(self, bid_id: bytes, bid, offer):
         rv = False
         state = BidStates(bid.state)
@@ -9556,6 +9598,50 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             )
             xmr_swap = self.queryOne(XmrSwap, cursor, {"bid_id": bid.bid_id})
             ensure(xmr_swap, f"Adaptor-sig swap not found: {self.log.id(bid.bid_id)}.")
+
+            a_lock_refundable: bool = (
+                TxTypes.XMR_SWAP_A_LOCK_REFUND not in bid.txns
+                and ci_from.haveSignedLockRefundTx(xmr_swap)
+                and bid.xmr_a_lock_tx is not None
+                and ci_from.isCsvLockMature(
+                    offer.lock_type,
+                    xmr_offer.lock_time_1,
+                    bid.xmr_a_lock_tx.block_height,
+                    bid.xmr_a_lock_tx.block_time,
+                )
+            )
+            # Publishing the refund or swiping would only cost the leader coin A
+            if (
+                was_sent
+                and not was_received
+                and bid.xmr_b_lock_tx is None
+                and TxTypes.XMR_SWAP_A_LOCK_REFUND_SWIPE not in bid.txns
+                and (
+                    state == BidStates.XMR_SWAP_FAILED
+                    or (
+                        (
+                            a_lock_refundable
+                            or TxTypes.XMR_SWAP_A_LOCK_REFUND in bid.txns
+                        )
+                        and self._swipe_only_with_lock_b
+                    )
+                )
+                and not self.haveDebugInd(
+                    bid_id, DebugTypes.WAIT_FOR_COIN_B_LOCK_BEFORE_PREREFUND
+                )
+                and not self.haveSentLockTxB(ci_to, xmr_swap, bid, cursor)
+            ):
+                self.log.info(
+                    f"No coin B was locked for bid {self.log.id(bid_id)}, nothing to recover."
+                )
+                self.removeQueuedActions(
+                    cursor, bid_id, ActionTypes.SEND_XMR_SWAP_LOCK_TX_B
+                )
+                self.dropRecordedBLockTx(ci_to, bid_id, cursor)
+                bid.setState(BidStates.XMR_SWAP_FAILED_NOTHING_TO_RECOVER)
+                self.saveBidInSession(bid_id, bid, cursor, xmr_swap)
+                self.commitDB()
+                return True  # Remove from swaps_in_progress
 
             if TxTypes.XMR_SWAP_A_LOCK_REFUND in bid.txns:
                 refund_tx = bid.txns[TxTypes.XMR_SWAP_A_LOCK_REFUND]
@@ -9812,17 +9898,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                         self.commitDB()
                     return rv
             else:  # not XMR_SWAP_A_LOCK_REFUND in bid.txns
-                if (
-                    ci_from.haveSignedLockRefundTx(xmr_swap)
-                    and bid.xmr_a_lock_tx is not None
-                    and ci_from.isCsvLockMature(
-                        offer.lock_type,
-                        xmr_offer.lock_time_1,
-                        bid.xmr_a_lock_tx.block_height,
-                        bid.xmr_a_lock_tx.block_time,
-                    )
-                ):
-
+                if a_lock_refundable:
                     try:
                         if bid.xmr_b_lock_tx is None and self.haveDebugInd(
                             bid.bid_id, DebugTypes.WAIT_FOR_COIN_B_LOCK_BEFORE_PREREFUND
@@ -9936,45 +10012,12 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             elif state == BidStates.XMR_SWAP_FAILED_NOTHING_TO_RECOVER:
                 rv = True  # Remove from swaps_in_progress
             elif state == BidStates.XMR_SWAP_FAILED:
-                # Lock tx B may have reached the chain although its publish errored
-                if (
-                    was_sent
-                    and bid.xmr_b_lock_tx is None
-                    and ci_to.watch_blocks_for_scripts()
-                ):
-                    coin_b = ci_to.coin_type()
-                    cc_b = self.coin_clients[coin_b]
-                    if not any(
-                        ws.bid_id == bid_id and ws.tx_type == TxTypes.XMR_SWAP_B_LOCK
-                        for ws in cc_b["watched_scripts"]
+                if was_sent and bid.xmr_b_lock_tx is not None:
+                    if (
+                        not bid.xmr_b_lock_tx.chain_height
+                        and self.findTxB(ci_to, xmr_swap, bid, cursor, was_sent)[0]
                     ):
-                        self.setLastHeightCheckedStart(
-                            coin_b, bid.chain_b_height_start, cursor
-                        )
-                        self.addWatchedScript(
-                            coin_b,
-                            bid_id,
-                            ci_to.getPkDest(xmr_swap.pkbs),
-                            TxTypes.XMR_SWAP_B_LOCK,
-                        )
-                        return rv
-                    if cc_b["last_height_checked"] < ci_to.getChainHeight():
-                        return rv
-                if (
-                    was_sent
-                    and (
-                        bid.xmr_b_lock_tx is None or not bid.xmr_b_lock_tx.chain_height
-                    )
-                    and self.findTxB(ci_to, xmr_swap, bid, cursor, was_sent)[0]
-                ):
-                    self.saveBidInSession(bid_id, bid, cursor, xmr_swap)
-                if bid.xmr_b_lock_tx is None:
-                    # Nothing was locked on chain B, there is nothing to recover.
-                    bid.setState(BidStates.XMR_SWAP_FAILED_NOTHING_TO_RECOVER)
-                    self.saveBidInSession(bid_id, bid, cursor, xmr_swap)
-                    self.commitDB()
-                    rv = True  # Remove from swaps_in_progress
-                elif was_sent:
+                        self.saveBidInSession(bid_id, bid, cursor, xmr_swap)
                     if (
                         self.countQueuedActions(
                             cursor, bid_id, ActionTypes.RECOVER_XMR_SWAP_LOCK_TX_B
@@ -17603,7 +17646,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                         if self.checkBidState(bid_id, bid, offer) is True:
                             to_remove.append((bid_id, bid, offer))
                     except Exception as ex:
-                        if self.debug_logs:
+                        if self.debug_logs and not isinstance(ex, ChainNotSyncedError):
                             self.log.error("checkBidState %s", traceback.format_exc())
                         if self.isBidTransientError(bid_id, ex, None):
                             self.log.warning(

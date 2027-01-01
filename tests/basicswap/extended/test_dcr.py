@@ -631,6 +631,8 @@ def run_test_ads_swipe_refund(
         test_delay_event, swap_clients[id_offerer], bid_id, BidStates.BID_RECEIVED
     )
 
+    # By default a follower that locked no coin B does not swipe
+    swap_clients[id_follower]._swipe_only_with_lock_b = False
     swap_clients[id_follower].setBidDebugInd(
         bid_id, DebugTypes.BID_STOP_AFTER_COIN_A_LOCK
     )

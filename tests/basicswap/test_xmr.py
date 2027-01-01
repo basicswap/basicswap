@@ -34,6 +34,7 @@ from basicswap.basicswap import (
 )
 from basicswap.basicswap_util import (
     TxLockTypes,
+    TxTypes,
     EventLogTypes,
     MessageTypes,
     XmrSplitMsgTypes,
@@ -1806,6 +1807,7 @@ class Test(BaseTest):
         swap_clients = self.swap_clients
 
         swap_clients[1].ci(Coins.PART)._altruistic = False
+        swap_clients[1]._swipe_only_with_lock_b = False
 
         offer_id = swap_clients[0].postOffer(
             Coins.PART,
@@ -1946,6 +1948,68 @@ class Test(BaseTest):
 
         wait_for_none_active(test_delay_event, 1800)
         wait_for_none_active(test_delay_event, 1801)
+
+    def test_03c_follower_nothing_locked(self):
+        logging.info("---------- Test PART to XMR follower locks nothing")
+        swap_clients = self.swap_clients
+
+        swap_clients[1].ci(Coins.PART)._altruistic = False
+        swap_clients[1]._swipe_only_with_lock_b = True
+
+        offer_id = swap_clients[0].postOffer(
+            Coins.PART,
+            Coins.XMR,
+            101 * COIN,
+            0.13 * XMR_COIN,
+            101 * COIN,
+            SwapTypes.XMR_SWAP,
+            lock_type=TxLockTypes.SEQUENCE_LOCK_BLOCKS,
+            lock_value=16,
+        )
+        wait_for_offer(test_delay_event, swap_clients[1], offer_id)
+        offer = swap_clients[1].getOffer(offer_id)
+
+        bid_id = swap_clients[1].postXmrBid(offer_id, offer.amount_from)
+
+        wait_for_bid(
+            test_delay_event,
+            swap_clients[0],
+            bid_id,
+            BidStates.BID_RECEIVED,
+            wait_for=(self.extra_wait_time + 40),
+        )
+
+        bid, xmr_swap = swap_clients[0].getXmrBid(bid_id)
+        assert xmr_swap
+
+        swap_clients[1].setBidDebugInd(bid_id, DebugTypes.DONT_SEND_COIN_B_LOCK, False)
+        swap_clients[0].setBidDebugInd(
+            bid_id, DebugTypes.BID_DONT_SPEND_COIN_A_LOCK_REFUND
+        )
+
+        swap_clients[0].acceptXmrBid(bid_id)
+
+        wait_for_bid(
+            test_delay_event,
+            swap_clients[0],
+            bid_id,
+            BidStates.BID_STALLED_FOR_TEST,
+            wait_for=220,
+        )
+        wait_for_bid(
+            test_delay_event,
+            swap_clients[1],
+            bid_id,
+            BidStates.XMR_SWAP_FAILED_NOTHING_TO_RECOVER,
+            wait_for=80,
+            sent=True,
+        )
+
+        wait_for_none_active(test_delay_event, 1800)
+        wait_for_none_active(test_delay_event, 1801)
+
+        bid, _ = swap_clients[1].getXmrBid(bid_id)
+        assert TxTypes.XMR_SWAP_A_LOCK_REFUND_SWIPE not in bid.txns
 
     def test_04_follower_recover_b_lock_tx(self):
         logging.info("---------- Test PART to XMR follower recovers coin b lock tx")
