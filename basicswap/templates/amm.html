@@ -7,7 +7,8 @@
     stateData: {{ state_data|tojson|safe }},
     configData: {{ config_data|tojson|safe }},
     configContent: {{ config_content|tojson|safe }},
-    coinMinAmounts: {{ coin_min_amounts|tojson|safe }}
+    coinMinAmounts: {{ coin_min_amounts|tojson|safe }},
+    evmCoins: {{ evm_coins|tojson|safe }}
   };
 </script>
 
@@ -1039,32 +1040,32 @@
                       </div>
 
                       <div>
-                        <label for="add-offer-lock-hours" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Contract Lock Period</label>
+                        <label for="add-offer-automation-strategy" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Auto Accept Bids</label>
                         <div class="relative">
                           <svg class="absolute top-1/2 right-3 transform -translate-y-1/2 w-4 h-4 text-gray-400 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
                           </svg>
-                          <select id="add-offer-lock-hours" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500 appearance-none">
-                            <option value="4" selected>4 hours (default)</option>
-                            <option value="8">8 hours</option>
-                            <option value="12">12 hours</option>
-                            <option value="24">24 hours</option>
+                          <select id="add-offer-automation-strategy" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500 appearance-none">
+                            <option value="accept_all">Accept All Bids</option>
+                            <option value="accept_known">Accept Known Identities</option>
+                            <option value="none">No Auto Accept</option>
                           </select>
                         </div>
                       </div>
                     </div>
 
-                    <div class="grid grid-cols-2 gap-4">
+                    <div id="add-offer-lock-field" class="hidden grid grid-cols-2 gap-4">
                     <div>
-                      <label for="add-offer-automation-strategy" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Auto Accept Bids</label>
+                      <label for="add-offer-lock-hours" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Contract Lock Period</label>
                       <div class="relative">
                         <svg class="absolute top-1/2 right-3 transform -translate-y-1/2 w-4 h-4 text-gray-400 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
                         </svg>
-                        <select id="add-offer-automation-strategy" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500 appearance-none">
-                          <option value="accept_all">Accept All Bids</option>
-                          <option value="accept_known">Accept Known Identities</option>
-                          <option value="none">No Auto Accept</option>
+                        <select id="add-offer-lock-hours" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500 appearance-none">
+                          <option value="4" selected>4 hours (default)</option>
+                          <option value="8">8 hours</option>
+                          <option value="12">12 hours</option>
+                          <option value="24">24 hours</option>
                         </select>
                       </div>
                     </div>
@@ -1401,32 +1402,32 @@
                       </div>
 
                       <div>
-                        <label for="edit-offer-lock-hours" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Contract Lock Period</label>
+                        <label for="edit-offer-automation-strategy" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Auto Accept Bids</label>
                         <div class="relative">
                           <svg class="absolute top-1/2 right-3 transform -translate-y-1/2 w-4 h-4 text-gray-400 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
                           </svg>
-                          <select id="edit-offer-lock-hours" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500 appearance-none">
-                            <option value="4">4 hours (default)</option>
-                            <option value="8">8 hours</option>
-                            <option value="12">12 hours</option>
-                            <option value="24">24 hours</option>
+                          <select id="edit-offer-automation-strategy" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500 appearance-none">
+                            <option value="accept_all">Accept All Bids</option>
+                            <option value="accept_known">Accept Known Identities</option>
+                            <option value="none">No Auto Accept</option>
                           </select>
                         </div>
                       </div>
                     </div>
 
-                    <div class="grid grid-cols-2 gap-4">
+                    <div id="edit-offer-lock-field" class="hidden grid grid-cols-2 gap-4">
                     <div>
-                      <label for="edit-offer-automation-strategy" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Auto Accept Bids</label>
+                      <label for="edit-offer-lock-hours" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Contract Lock Period</label>
                       <div class="relative">
                         <svg class="absolute top-1/2 right-3 transform -translate-y-1/2 w-4 h-4 text-gray-400 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
                         </svg>
-                        <select id="edit-offer-automation-strategy" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500 appearance-none">
-                          <option value="accept_all">Accept All Bids</option>
-                          <option value="accept_known">Accept Known Identities</option>
-                          <option value="none">No Auto Accept</option>
+                        <select id="edit-offer-lock-hours" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500 appearance-none">
+                          <option value="4">4 hours (default)</option>
+                          <option value="8">8 hours</option>
+                          <option value="12">12 hours</option>
+                          <option value="24">24 hours</option>
                         </select>
                       </div>
                     </div>

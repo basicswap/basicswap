@@ -120,7 +120,7 @@ from .util import (
     InactiveCoin,
     IncompatibleProtocol,
     LockedCoinError,
-    LockTooShort,
+    NonStandardLock,
     RevokedOffer,
     TemporaryError,
     UnknownCoin,
@@ -260,6 +260,8 @@ MAXPROTO_VERSION = 10
 MIN_PARTICL_VERSION = 27020700
 
 MSG_TIME_LEEWAY = 2 * 60
+DEFAULT_SWAP_LOCK_SECONDS = 2 * 60 * 60
+SWAP_RECLAIM_SECONDS = 12 * 60 * 60
 LATE_PRICE_WAIT_SECONDS = 5 * 60
 LATE_GRACE_MIN_SECONDS = 15 * 60
 LATE_RETRY_SECONDS = 60
@@ -4438,6 +4440,12 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             )
             return
 
+        if swap_type == SwapTypes.XMR_SWAP:
+            ensure(
+                lock_type
+                in (TxLockTypes.SEQUENCE_LOCK_TIME, TxLockTypes.SEQUENCE_LOCK_BLOCKS),
+                "Adaptor-sig offers need a sequence lock",
+            )
         coin_from_has_csv = self.coin_clients[coin_from]["use_csv"]
         coin_to_has_csv = self.coin_clients[coin_to]["use_csv"]
 
@@ -4451,9 +4459,17 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 reverse_bid: bool = self.is_reverse_ads_bid(coin_from, coin_to)
                 itx_coin_has_csv = coin_to_has_csv if reverse_bid else coin_from_has_csv
                 ensure(itx_coin_has_csv, "ITX coin needs CSV activated")
-                min_lock: int = self.getOfferMinLock(coin_from, coin_to)
+                if self.chain != "regtest":
+                    lock_1, _ = self.getStandardLocks(coin_from, coin_to)
+                    if lock_value != lock_1:
+                        raise NonStandardLock(
+                            f"Adaptor-sig offers use the standard lock of {lock_1}s"
+                        )
+                min_lock: int = self.getAdaptorSigMinLock(coin_from, coin_to)
                 if lock_value < min_lock:
-                    raise LockTooShort(f"lock_value too short, minimum {min_lock}s")
+                    raise NonStandardLock(
+                        f"lock_value too short for this node's blocks_confirmed, minimum {min_lock}s"
+                    )
             else:
                 ensure(
                     coin_from_has_csv and coin_to_has_csv,
@@ -4735,10 +4751,8 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 xmr_offer = XmrOffer()
 
                 chain_a_ci = ci_to if reverse_bid else ci_from
-                lock_value_2 = (
-                    lock_value + 1000
-                    if (None, DebugTypes.OFFER_LOCK_2_VALUE_INC) in self._debug_cases
-                    else lock_value
+                lock_value_2: int = self.getRefundSpendLockValue(
+                    coin_from, coin_to, lock_value
                 )
                 # Delay before the chain a lock refund tx can be mined
                 xmr_offer.lock_time_1 = chain_a_ci.getExpectedSequence(
@@ -6496,13 +6510,25 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             return ci_to, ci_from
         return ci_from, ci_to
 
-    def getOfferMinLock(self, coin_from, coin_to) -> int:
-        """Shortest refund timelock an adaptor-sig offer can have."""
-        ci_a, _ = self.getAdaptorSigChains(coin_from, coin_to)
-        return max(
-            self.getAdaptorSigMinLock(coin_from, coin_to),
-            ci_a.chainparams().get("min_lock_seconds", 0),
+    def getStandardLocks(self, coin_from, coin_to) -> tuple[int, int]:
+        """Adaptor-sig lock_value for the lock refund tx and for its refund spend."""
+        lock_1: int = max(
+            self.ci(coin)
+            .chainparams()
+            .get("swap_lock_seconds", DEFAULT_SWAP_LOCK_SECONDS)
+            for coin in (coin_from, coin_to)
         )
+        return lock_1, SWAP_RECLAIM_SECONDS
+
+    def getRefundSpendLockValue(self, coin_from, coin_to, lock_value: int) -> int:
+        lock_value_2: int = (
+            lock_value
+            if self.chain == "regtest"
+            else self.getStandardLocks(coin_from, coin_to)[1]
+        )
+        if (None, DebugTypes.OFFER_LOCK_2_VALUE_INC) in self._debug_cases:
+            lock_value_2 += 1000
+        return lock_value_2
 
     def getAdaptorSigMinLock(self, coin_from, coin_to) -> int:
         """Shortest refund timelock that leaves the coin B lock its margin once
@@ -13114,9 +13140,9 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                     xmr_offer.offer_id = offer_id
 
                     chain_a_ci = ci_to if reverse_bid else ci_from
-                    lock_value_2 = offer_data.lock_value
-                    if (None, DebugTypes.OFFER_LOCK_2_VALUE_INC) in self._debug_cases:
-                        lock_value_2 += 1000
+                    lock_value_2: int = self.getRefundSpendLockValue(
+                        coin_from, coin_to, offer_data.lock_value
+                    )
                     xmr_offer.lock_time_1 = chain_a_ci.getExpectedSequence(
                         offer_data.lock_type, offer_data.lock_value
                     )
@@ -17344,7 +17370,7 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             )
         except RevokedOffer as ex:
             self.log.debug(str(ex))
-        except LockTooShort as ex:
+        except NonStandardLock as ex:
             self.log.debug(f"processMsg {self.log.short_id(msg['msgid'])}: {ex}")
         except IncompatibleProtocol as ex:
             self.log.warning(f"processMsg {self.log.short_id(msg['msgid'])}: {ex}")

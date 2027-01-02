@@ -5058,8 +5058,7 @@ class Test(unittest.TestCase):
         for case in time_locks + block_locks:
             sc.validateOfferLockValue(*case)
 
-        min_lock = sc.getOfferMinLock(Coins.BTC, Coins.XMR)
-        self.assertEqual(min_lock, 4 * 60 * 60)
+        min_lock = sc.getAdaptorSigMinLock(Coins.BTC, Coins.XMR)
         sc.validateOfferLockValue(*seq_time, min_lock)
         self.assertRaisesRegex(
             ValueError,
@@ -5094,8 +5093,22 @@ class Test(unittest.TestCase):
 
         # Block count lock types are only valid on regtest
         sc.chain = "mainnet"
-        for case in time_locks:
-            sc.validateOfferLockValue(*case)
+        lock_1, lock_2 = sc.getStandardLocks(Coins.BTC, Coins.XMR)
+        self.assertEqual((lock_1, lock_2), (4 * 60 * 60, 12 * 60 * 60))
+        self.assertEqual(sc.getStandardLocks(Coins.XMR, Coins.BTC)[0], lock_1)
+        self.assertEqual(
+            sc.getRefundSpendLockValue(Coins.BTC, Coins.XMR, lock_1), lock_2
+        )
+        sc.validateOfferLockValue(*seq_time, lock_1)
+        sc.validateOfferLockValue(*abs_time, 24 * 60 * 60)
+        for lock_value in (lock_1 - 1, lock_1 + 1, 24 * 60 * 60):
+            self.assertRaisesRegex(
+                ValueError,
+                "standard lock",
+                sc.validateOfferLockValue,
+                *seq_time,
+                lock_value,
+            )
         for case in block_locks:
             self.assertRaisesRegex(
                 ValueError,

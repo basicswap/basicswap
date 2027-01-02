@@ -1580,7 +1580,9 @@ const AmmTablesManager = (function() {
                 ['Min swap amount', el('offer-min-swap-amount').value.trim()],
                 ['Minimum balance', `${el('offer-min-coin-from-amt').value.trim() || '0'} ${coinFrom}`],
                 ['Valid for', `${el('offer-valid-seconds').value.trim()} seconds`],
-                ['Contract lock', selectedText('offer-lock-hours')],
+                ...(el('offer-lock-field').classList.contains('hidden')
+                    ? []
+                    : [['Contract lock', selectedText('offer-lock-hours')]]),
                 ['Swap type', selectedText('offer-swap-type')],
                 ['Address', el('offer-address').value.trim() || 'static'],
                 ['Enabled', el('amm-enabled').checked ? 'Yes' : 'No']
@@ -2469,6 +2471,13 @@ const AmmTablesManager = (function() {
         }
 
         swapTypeSelect.dispatchEvent(new Event('change'));
+
+        // Adaptor-sig swaps use the standard lock
+        const evmCoins = window.ammTablesConfig.evmCoins;
+        const picksLock = swapTypeSelect.value === 'seller_first'
+            || evmCoins.includes(coinFromValue) || evmCoins.includes(coinToValue);
+        document.getElementById(swapTypeSelect.id.replace('swap-type', 'lock-field'))
+            .classList.toggle('hidden', !picksLock);
 
         swapTypeSelect.disabled = true;
         swapTypeSelect.classList.add('bg-gray-200', 'dark:bg-gray-600', 'cursor-not-allowed');

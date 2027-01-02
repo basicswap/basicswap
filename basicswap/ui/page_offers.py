@@ -409,6 +409,10 @@ def postNewOfferFromParsed(swap_client, parsed_data):
             lock_type = parsed_data["lock_type"]
         if "lock_blocks" in parsed_data:
             lock_value = parsed_data["lock_blocks"]
+    if swap_type == SwapTypes.XMR_SWAP and swap_client.chain != "regtest":
+        lock_value, _ = swap_client.getStandardLocks(
+            parsed_data["coin_from"], parsed_data["coin_to"]
+        )
 
     if "fee_from_conf" in parsed_data:
         extra_options["from_fee_conf_target"] = parsed_data["fee_from_conf"]
@@ -769,10 +773,20 @@ def page_newoffer(self, url_split, post_string, get_string=""):
         and "swap_type" in parsed_data
         and swap_type_from_string(parsed_data["swap_type"]) == SwapTypes.XMR_SWAP
     ):
-        min_lock: int = swap_client.getOfferMinLock(
-            parsed_data["coin_from"], parsed_data["coin_to"]
-        )
-        page_data["min_lockhrs"] = max(page_data["min_lockhrs"], -(-min_lock // 3600))
+        if swap_client.chain == "regtest":
+            min_lock: int = swap_client.getAdaptorSigMinLock(
+                parsed_data["coin_from"], parsed_data["coin_to"]
+            )
+            page_data["min_lockhrs"] = max(
+                page_data["min_lockhrs"], -(-min_lock // 3600)
+            )
+        else:
+            lock_1, lock_2 = swap_client.getStandardLocks(
+                parsed_data["coin_from"], parsed_data["coin_to"]
+            )
+            page_data["lock_standard"] = True
+            page_data["lockhrs"] = lock_1 // 3600
+            page_data["reclaimhrs"] = lock_2 // 3600
 
     if wizard_step == "review":
         try:
