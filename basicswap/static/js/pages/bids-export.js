@@ -10,7 +10,7 @@ const BidExporter = {
             'Date/Time',
             'Bid ID',
             'Offer ID',
-            'From Address',
+            'Counterparty Address',
             ...(isAllTab ? ['Type'] : []),
             'You Send Amount',
             'You Send Coin',
