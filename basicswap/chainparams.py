@@ -115,6 +115,11 @@ def getCoinIdFromTicker(ticker: str, inc_variant: bool = False) -> str:
         raise ValueError(f"Unknown coin {ticker}")
 
 
+def getTickerFromCoinId(coin: Coins) -> str:
+    """The inverse of getCoinIdFromTicker with inc_variant."""
+    return chainparams[coin]["ticker"] if coin in chainparams else coin.name
+
+
 def getCoinIdFromName(name: str, inc_variant: bool = False) -> Coins:
     lc_name: str = name.lower()
     try:

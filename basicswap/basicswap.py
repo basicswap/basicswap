@@ -70,6 +70,7 @@ from .chainparams import (
     chainparams,
     evm_contract_coins,
     Fiat,
+    getTickerFromCoinId,
     ticker_map,
     coins_without_segwit,
     scriptless_coins,
@@ -241,11 +242,11 @@ import basicswap.protocols.atomic_swap_1 as atomic_swap_1
 import basicswap.protocols.xmr_swap_1 as xmr_swap_1
 import basicswap.protocols.evm_xmr_swap_1 as evm_xmr_swap_1
 
-PROTOCOL_VERSION_SECRET_HASH = 6
-MINPROTO_VERSION_SECRET_HASH = 4
+PROTOCOL_VERSION_SECRET_HASH = 7
+MINPROTO_VERSION_SECRET_HASH = 7
 
-PROTOCOL_VERSION_ADAPTOR_SIG = 9
-MINPROTO_VERSION_ADAPTOR_SIG = 8
+PROTOCOL_VERSION_ADAPTOR_SIG = 10
+MINPROTO_VERSION_ADAPTOR_SIG = 10
 # Peers at these versions or later read smsg 2.3
 PROTOCOL_VERSION_SECRET_HASH_HEADER_SIGNED = 6
 PROTOCOL_VERSION_ADAPTOR_SIG_HEADER_SIGNED = 9
@@ -4681,6 +4682,8 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
                 msg_buf.protocol_version = PROTOCOL_VERSION_SECRET_HASH
             msg_buf.coin_from = int(coin_from)
             msg_buf.coin_to = int(coin_to)
+            msg_buf.ticker_from = getTickerFromCoinId(Coins(coin_from))
+            msg_buf.ticker_to = getTickerFromCoinId(Coins(coin_to))
             msg_buf.amount_from = int(amount)
             msg_buf.amount_to = int(amount_to)
             msg_buf.min_bid_amount = int(min_bid_amount)
@@ -12945,6 +12948,20 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             raise UnknownCoin(
                 f"Offer has an unknown coin: {offer_data.coin_from} to {offer_data.coin_to}"
             ) from None
+        _, min_version = self.headerSignedVersions(offer_data.swap_type)
+        if offer_data.protocol_version < min_version:
+            raise IncompatibleProtocol(
+                "offer", offer_data.protocol_version, min_version
+            )
+        # Forks can use the same id for another coin
+        for coin, ticker in (
+            (coin_from, offer_data.ticker_from),
+            (coin_to, offer_data.ticker_to),
+        ):
+            if ticker != getTickerFromCoinId(coin):
+                raise UnknownCoin(
+                    f"Offer has another coin with the id of {coin.name}: {ticker[:16]!r}"
+                )
         ci_from = self.ci(coin_from)
         ci_to = self.ci(coin_to)
         ensure(offer_data.coin_from != offer_data.coin_to, "coin_from == coin_to")
@@ -12985,10 +13002,6 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         reverse_bid: bool = self.is_reverse_ads_bid(coin_from, coin_to)
 
         if offer_data.swap_type == SwapTypes.SELLER_FIRST:
-            if offer_data.protocol_version < MINPROTO_VERSION_SECRET_HASH:
-                raise IncompatibleProtocol(
-                    "offer", offer_data.protocol_version, MINPROTO_VERSION_SECRET_HASH
-                )
             ensure(len(offer_data.proof_address) == 0, "Unexpected data")
             ensure(len(offer_data.proof_signature) == 0, "Unexpected data")
             ensure(len(offer_data.pkhash_seller) == 0, "Unexpected data")
@@ -12996,10 +13009,6 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
         elif offer_data.swap_type == SwapTypes.BUYER_FIRST:
             raise ValueError("TODO")
         elif offer_data.swap_type == SwapTypes.XMR_SWAP:
-            if offer_data.protocol_version < MINPROTO_VERSION_ADAPTOR_SIG:
-                raise IncompatibleProtocol(
-                    "offer", offer_data.protocol_version, MINPROTO_VERSION_ADAPTOR_SIG
-                )
             if reverse_bid:
                 ensure(
                     ci_to.has_segwit(),
@@ -13012,12 +13021,6 @@ class BasicSwap(BaseApp, BSXNetwork, Onion, UIApp):
             ensure(len(offer_data.pkhash_seller) == 0, "Unexpected data")
             ensure(len(offer_data.secret_hash) == 0, "Unexpected data")
         elif offer_data.swap_type == SwapTypes.EVM_XMR_SWAP:
-            if offer_data.protocol_version < evm_xmr_swap_1.MINPROTO_VERSION_EVM_XMR:
-                raise IncompatibleProtocol(
-                    "offer",
-                    offer_data.protocol_version,
-                    evm_xmr_swap_1.MINPROTO_VERSION_EVM_XMR,
-                )
             ensure(len(offer_data.proof_address) == 0, "Unexpected data")
             ensure(len(offer_data.proof_signature) == 0, "Unexpected data")
             ensure(len(offer_data.pkhash_seller) == 0, "Unexpected data")
